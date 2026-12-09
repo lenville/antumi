@@ -8,7 +8,9 @@ import { hasReadOnlyFence, type Conversation } from './conversation'
 // profile: the saved agent the conversation runs as, as it is now, since the user may have taken
 // that back; left out, the one frozen on the conversation when it started.
 export function canDelegate(conversation: Conversation, squadTask = false, profile: Pick<AgentProfile, 'permissions'> | null = conversation.profile ?? null): boolean {
-  return !(conversation.autoInvestigationId && conversation.workspaceReadOnly) && !isLocked(conversation) && !conversation.parentConversationId && !conversation.discussionId
+  // No automatic analysis, the hub included: it may run where nobody watches, and what it hands out
+  // would start as watched, none of its fences with it.
+  return !conversation.autoInvestigationId && !isLocked(conversation) && !conversation.parentConversationId && !conversation.discussionId
     && !conversation.squadRunId && (!(conversation.routineId || conversation.channel) || Boolean(profile && delegatesUnattended(profile))) && !conversation.helperOf && !squadTask && conversation.archivedAt == null
 }
 

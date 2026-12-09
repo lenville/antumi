@@ -17,6 +17,13 @@ function harness(agent: 'claude' | 'codex', eligibility: PullRequestEligibility 
 }
 
 describe('AgentPullRequests', () => {
+  it('opens none for a task Antumi delivers itself once the user lets it go', async () => {
+    const create = vi.fn(async () => link)
+    const gate = new AgentPullRequests(() => ({ agent: 'claude', taskId: 'task', readOnly: false, delivered: true }), { check: async () => [ready], create }, vi.fn(), 50)
+    await expect(gate.run('c1', fields)).rejects.toMatchObject({ reason: 'pull-request-delivered-by-antumi' })
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('opens straight away for an agent that asks for MCP tools itself', async () => {
     const h = harness('claude')
     expect(await h.gate.run('c1', fields)).toEqual({ outcome: 'created', link })

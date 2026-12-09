@@ -175,7 +175,9 @@ const CMD = /(?:^|[^a-z])cmd(?:\.exe)?$/i
 
 // The script inside a shell wrapper (`/bin/zsh -lc <script>`, `powershell.exe -Command <script>`,
 // `cmd.exe /c <script>`), or null when the argv is not one of those wrappers.
-export function wrappedShellScript(words: readonly string[]): string | null {
+// platform, where given: PowerShell's and cmd's wrappers only where they quote as they do there (a
+// pwsh on macOS reads its script by PowerShell's rules, which the POSIX ones Antumi checks are not).
+export function wrappedShellScript(words: readonly string[], platform?: NodeJS.Platform): string | null {
   if (words.length < 3) return null
   const [shell = '', ...rest] = words
   const script = rest.at(-1)
@@ -184,6 +186,7 @@ export function wrappedShellScript(words: readonly string[]): string | null {
   const last = flags.at(-1)
   const wrapped = POSIX_SHELL.test(shell)
     ? (flags.length === 1 && (last === '-lc' || last === '-c')) || (flags.length === 2 && flags[0] === '-l' && last === '-c')
+    : platform !== undefined && platform !== 'win32' ? false
     : POWERSHELL.test(shell) ? (last === '-command' || last === '-c') && flags.slice(0, -1).every((flag) => /^-(?:nologo|noprofile|noninteractive)$/.test(flag))
       : CMD.test(shell) ? last === '/c' && flags.every((flag) => /^\/[dsc]$/.test(flag))
         : false

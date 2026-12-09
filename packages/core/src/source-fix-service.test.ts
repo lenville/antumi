@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type PullRequestCheck, type PullRequestLink, type PullRequestReview, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
-import { DELIVER_APPROVAL_MESSAGE, OBSERVE_LIMIT_MS, START_APPROVAL_MESSAGE, SourceFixService, type FixContext } from './source-fix-service'
+import { DELIVER_APPROVAL_MESSAGE, OBSERVE_LIMIT_MS, REWORK_APPROVAL_MESSAGE, REWORKING, START_APPROVAL_MESSAGE, SourceFixService, type FixContext } from './source-fix-service'
 import { SourceFixStore, type Reopen } from './source-fix-store'
 import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
@@ -284,22 +284,28 @@ it('starts a task, and pushes what was checked, only on the user\'s word', async
   expect(started).toHaveLength(1)
   turn = 'idle'; await service.tick()
   expect(sequence).toEqual(['check'])
-  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver', revision: 'commit-1', message: DELIVER_APPROVAL_MESSAGE })
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver', revision: 'commit-1', deliverKey: 'commit-1@3', message: DELIVER_APPROVAL_MESSAGE })
   expect(delivered).toBe(0)
-  // A go-ahead for other code than was checked lets nothing out.
+  // A go-ahead for other code or another summary than was checked lets nothing out.
   expect(() => service.approve(id, 'deliver')).toThrow(Rejection)
-  expect(() => service.approve(id, 'deliver', 'commit-0')).toThrow(Rejection)
+  expect(() => service.approve(id, 'deliver', 'commit-1')).toThrow(Rejection)
+  expect(() => service.approve(id, 'deliver', 'commit-0@3')).toThrow(Rejection)
   // The code changed after it was asked about: the go-ahead for the old code lets nothing out; it
   // is checked again, and asked again.
   revision = 'commit-2'
-  service.approve(id, 'deliver', 'commit-1'); await service.tick()
+  service.approve(id, 'deliver', 'commit-1@3'); await service.tick()
   expect(delivered).toBe(0)
-  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver', revision: 'commit-2' })
-  service.approve(id, 'deliver', 'commit-2'); await service.tick()
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver', deliverKey: 'commit-2@3' })
+  // So for the summary that goes on the pull request and the issue.
+  report = { ...report!, updatedAt: 4 }
+  service.approve(id, 'deliver', 'commit-2@3'); await service.tick()
+  expect(delivered).toBe(0)
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver', deliverKey: 'commit-2@4' })
+  service.approve(id, 'deliver', 'commit-2@4'); await service.tick()
   expect(sequence).toEqual(['check', 'check', 'pr', 'review'])
   expect(store.get(id)).toMatchObject({ state: 'ready' })
   expect(store.get(id)?.approval).toBeUndefined()
-  expect(events.list(id).filter((event) => event.kind === 'user-approved').map((event) => event.detail)).toMatchObject([{ step: 'start' }, { step: 'deliver', revision: 'commit-1' }, { step: 'deliver', revision: 'commit-2' }])
+  expect(events.list(id).filter((event) => event.kind === 'user-approved').map((event) => event.detail)).toMatchObject([{ step: 'start' }, { step: 'deliver', revision: 'commit-1@3' }, { step: 'deliver', revision: 'commit-2@3' }, { step: 'deliver', revision: 'commit-2@4' }])
 })
 
 it('checks before opening a PR and enters review only after delivery', async () => {
@@ -1005,6 +1011,24 @@ describe('after the handover', () => {
     await service.tick()
   }
   const kinds = () => events.list(id).map((event) => event.kind)
+
+  it('waits for the user before reworking a task sent back, and before delivering it again', async () => {
+    await handedToQa()
+    // From here, the real service: what anyone may have written since waits on the user's word.
+    service = new SourceFixService(store, testDependencies())
+    await issue('Reopened', 'doing')
+    expect(reopened).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'start', cycle: 2, message: REWORK_APPROVAL_MESSAGE })
+    expect(store.get(id)?.deliverApproved).toBeUndefined()
+    service.approve(id, 'start'); await service.tick()
+    expect(reopened).toEqual([expect.objectContaining({ kind: 'rework', ref: `source-rework:${id}:2` })])
+    expect(store.get(id)).toMatchObject({ state: 'working', message: REWORKING })
+    // The same code with a new summary is asked about again, not let go on the first round's word.
+    report = { text: 'Fixed the redirect again.', updatedAt: Date.now() + 1000, outcome: 'delivered' }
+    turn = 'idle'; await service.tick()
+    expect(delivered).toBe(1)
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver' })
+  })
 
   it('reworks a task sent back to the user, then delivers and hands it over again', async () => {
     await handedToQa()

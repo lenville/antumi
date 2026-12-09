@@ -303,7 +303,7 @@ export function createRpcHandlers(
   }
   // An agent's own pull requests, asked about in the chat where the agent asks nothing for MCP tools.
   const agentPullRequests = pullRequests ? new AgentPullRequests(
-    (id) => { const conversation = conversations.get(id); return { agent: conversation.agent, taskId: conversation.taskId ?? null, readOnly: conversation.workspaceReadOnly ?? false } },
+    (id) => { const conversation = conversations.get(id); return { agent: conversation.agent, taskId: conversation.taskId ?? null, readOnly: conversation.workspaceReadOnly ?? false, delivered: !!conversation.taskId && service.deliveredByCore(conversation.taskId) } },
     pullRequests,
     (id, title, detail) => conversations.askPullRequest(id, title, detail)
   ) : undefined

@@ -113,7 +113,8 @@ export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass
       [OPENCODE_READ_ONLY_AGENT]: {
         description: 'Read-only: reads files and answers; edits nothing (Antumi)',
         mode: 'primary',
-        permissions: [rule('edit', 'deny'), rule('shell', 'ask'), rule('external_directory', 'ask'), ...readable]
+        // Fetching a page or searching asks too: Antumi answers for a run nobody watches, refusing it.
+        permissions: [rule('edit', 'deny'), rule('shell', 'ask'), rule('external_directory', 'ask'), rule('webfetch', 'ask'), rule('websearch', 'ask'), rule('codesearch', 'ask'), ...readable]
       },
       [OPENCODE_AUTO_AGENT]: {
         description: 'Automatic: edits and runs commands in the project; never reaches outside it (Antumi)',

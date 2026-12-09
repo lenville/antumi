@@ -75,10 +75,11 @@ const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, sta
   ...(record.cycle ? { cycle: record.cycle } : {}), ...(record.returned ? { returned: record.returned } : {}),
   ...(record.handbacks ? { handbacks: Object.values(record.handbacks.counts).reduce((sum, count) => sum + count, 0) } : {}),
   ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}),
-  ...(record.approval && record.state === 'waiting-user' ? { approval: record.approval, ...(record.approval === 'deliver' && record.revision ? { revision: record.revision } : {}) } : {}) })
+  ...(record.approval && record.state === 'waiting-user' ? { approval: record.approval, ...(record.approval === 'deliver' && record.deliverKey ? { revision: record.deliverKey } : {}) } : {}) })
 // What an issue anyone may write sets going is never let out of this machine with nobody looking:
 // its agent starts with all it may do, and its branch and pull request go out, only on the user's word.
-export const START_APPROVAL_MESSAGE = '自动分析建了这个任务，你确认后 Agent 才会开始执行。执行时它拥有完整权限，读的是事项里任何人都能写的内容，请先查看任务内容'
+export const START_APPROVAL_MESSAGE = '自动分析建了这个任务，你确认后 Agent 才会开始执行。执行时它拥有完整权限，读的是事项里任何人都能写的内容：它能自己运行 git push、gh 等命令推送代码、在事项或 PR 上发评论，Antumi 只能拦住它经 Antumi 开的 PR。请先查看任务内容'
+export const REWORK_APPROVAL_MESSAGE = '事项被打回或 PR 有新的反馈，这些内容任何人都能写；你确认后 Agent 才会带着完整权限继续返工，请先查看事项'
 export const DELIVER_APPROVAL_MESSAGE = '改动已通过交付检查，你确认后才会推送分支、创建 PR 并按回写规则发总结。请先打开任务查看改动和总结'
 // How long a handed-over task goes between reads of its issue, and how long after its latest
 // handover it is followed at all.
@@ -137,7 +138,7 @@ export class SourceFixService {
   canStart(taskId: string): boolean {
     const record = this.store.forTask(taskId)
     const run = record ? this.deps.candidates().find((each) => each.id === record.id) : undefined
-    return !this.closed && record?.state === 'preparing' && !!run && this.deps.allowed(run) === true
+    return !this.closed && record?.state === 'preparing' && !!record.startApproved && !!run && this.deps.allowed(run) === true
   }
   taskDeleted(taskId: string): void {
     const record = this.store.forTask(taskId)
@@ -347,8 +348,9 @@ export class SourceFixService {
         }
       }
       if ((await this.deps.revision(task)) !== record.revision || this.deps.conversation(task)?.chat?.turn !== 'idle') throw new Rejection('source-fix-changed', '交付前代码或会话发生变化，请人工确认')
-      // Only the code the user let go: changed since, it is checked and asked about again.
-      if (!record.revision || record.deliverApproved !== record.revision) { this.update(record, { state: 'waiting-user', approval: 'deliver', message: DELIVER_APPROVAL_MESSAGE }); return }
+      // Only the code and the summary the user let go: either changed since, it is asked about again.
+      const key = `${record.revision}@${report.updatedAt}`
+      if (!record.revision || record.deliverApproved !== key) { this.update(record, { state: 'waiting-user', approval: 'deliver', deliverKey: key, message: DELIVER_APPROVAL_MESSAGE }); return }
       const delivery = await this.deps.deliver(task)
       this.live(id)
       this.deps.finish(task, delivery)
@@ -636,8 +638,10 @@ export class SourceFixService {
     const startFacts = observed ? { statusCategory: observed.statusCategory, ownership: observed.ownership, assigneeIds: observed.assigneeIds, at } : undefined
     this.event(record.id, SOURCE_RUN_EVENT.issueReturned, { stage: 'execution', from: verdict.from, to: verdict.to }, at)
     // An old report is no delivery: the agent hands in a new one for this round.
-    this.update(record, { state: 'working', cycle, handoff: undefined, observed: undefined, reportAt: at, attempts: 0, revision: null,
-      startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message: REWORKING,
+    // Sent back by whoever can move the issue, with what anyone wrote on it since: the agent works
+    // on it again with all its rights only once the user says so.
+    this.update(record, { state: 'waiting-user', approval: 'start', deliverApproved: undefined, deliverKey: undefined, cycle, handoff: undefined, observed: undefined, reportAt: at, attempts: 0, revision: null,
+      startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message: REWORK_APPROVAL_MESSAGE,
       returned: { from: verdict.from, to: verdict.to, at },
       notice: { kind: 'returned', at, message: `事项被打回（「${statusName(verdict.from)}」→「${statusName(verdict.to)}」），开始第 ${cycle} 轮返工` },
       reopen: { kind: 'rework', ref: reworkRef(record.id, cycle), requestId: randomUUID(), from: verdict.from, to: verdict.to, at, tries: 0 } })
@@ -665,8 +669,8 @@ export class SourceFixService {
     const ids = verdict.ids.slice(0, HANDBACK_IDS)
     const more = verdict.ids.length - ids.length
     const message = `PR #${verdict.number} ${what}已交回 Agent（这个 PR 第 ${count} 次${more ? `，另有 ${more} 项没有列出` : ''}）`
-    this.update(record, { state: 'working', handbacks, ...(observed ? { observed } : {}), reportAt: at, attempts: 0, revision: null,
-      startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message,
+    this.update(record, { state: 'waiting-user', approval: 'start', deliverApproved: undefined, deliverKey: undefined, handbacks, ...(observed ? { observed } : {}), reportAt: at, attempts: 0, revision: null,
+      startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message: `${message}。${REWORK_APPROVAL_MESSAGE}`,
       notice: { kind: 'handed-back', at, message },
       reopen: { kind: 'pull', ref: `source-pull-request:${record.id}:${total}`, repoPath: verdict.repoPath, number: verdict.number, handoff: verdict.handoff, ids, ...(more ? { more } : {}), tries: 0 } })
     this.event(record.id, SOURCE_RUN_EVENT.pullHandedBack, { stage: 'execution', repoPath: verdict.repoPath, number: verdict.number, kind: verdict.handoff, ids: verdict.ids, keys: verdict.keys, count }, at)
@@ -710,11 +714,12 @@ export class SourceFixService {
   approve(id: string, step: 'start' | 'deliver', revision?: string): void {
     const record = this.store.get(id)
     if (record?.state !== 'waiting-user' || record.approval !== step || record.stop) throw new Rejection('invalid-params', '这个任务没有在等你确认这一步')
-    if (step === 'deliver' && (!record.revision || revision !== record.revision)) throw new Rejection('invalid-params', '改动和你查看时不一样了，请重新查看')
+    if (step === 'deliver' && (!record.deliverKey || revision !== record.deliverKey)) throw new Rejection('invalid-params', '改动或总结和你查看时不一样了，请重新查看')
     this.update(record, step === 'start'
-      ? { state: 'preparing', approval: undefined, startApproved: true, message: null }
-      : { state: 'opening-pr', approval: undefined, deliverApproved: record.revision ?? undefined, message: null })
-    this.event(id, SOURCE_RUN_EVENT.userApproved, { stage: 'execution', step, ...(step === 'deliver' ? { revision: record.revision } : {}) })
+      // A rework's go-ahead sends what it owes the agent (reopen); a first one starts the task.
+      ? { state: record.reopen ? 'working' : 'preparing', approval: undefined, startApproved: true, message: record.reopen?.kind === 'rework' ? REWORKING : null }
+      : { state: 'opening-pr', approval: undefined, deliverApproved: record.deliverKey, deliverKey: undefined, message: null })
+    this.event(id, SOURCE_RUN_EVENT.userApproved, { stage: 'execution', step, ...(step === 'deliver' ? { revision: record.deliverKey } : {}) })
     void this.tick()
   }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
@@ -748,7 +753,7 @@ export class SourceFixService {
     const reply = this.deps.questions?.resume(id, 'execution') ?? false
     const ref = current.interrupted && !reply ? continueRefFor(id, current.stop.at) : current.continueRef
     this.update(current, { ...(reply ? { state: 'waiting-user', awaitsReply: true, message: REPLY_GOING_ON } : { state: 'working', message: null }),
-      revision: null, stop: undefined, interrupted: undefined, startFacts, startPending: startFacts ? undefined : true, continueRef: ref })
+      revision: null, deliverApproved: undefined, deliverKey: undefined, stop: undefined, interrupted: undefined, startFacts, startPending: startFacts ? undefined : true, continueRef: ref })
     this.event(id, SOURCE_RUN_EVENT.userContinued, { stage: 'execution', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}), ...(reply ? { reply: true } : {}) }, at)
     void this.tick()
   }

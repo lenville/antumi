@@ -390,9 +390,9 @@ function shellWords(line: string): string[] | null {
 // at all, in single quotes, in double quotes, or both run together); on Windows it is
 // `powershell.exe -NoProfile -Command 'cat x'` or `cmd.exe /c cat x`. The script is what the user
 // reads.
-export function unwrapShell(command: string): string {
+export function unwrapShell(command: string, platform: NodeJS.Platform = process.platform): string {
   const words = shellWords(command)
-  return (words && wrappedShellScript(words)) || command
+  return (words && wrappedShellScript(words, platform)) || command
 }
 
 type CommandAction = NonNullable<Item['commandActions']>[number]

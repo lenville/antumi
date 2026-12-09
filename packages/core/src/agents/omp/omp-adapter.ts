@@ -65,7 +65,9 @@ export const omp: AgentAdapter = {
       const sessions = launch.isolatedHistory ? await prepareIsolatedHistoryHome(stage.sessionsRoot, 'omp') : null
       return {
         command,
-        args: ['--extension', extension, '--config', overlay, ...(note ? ['--append-system-prompt', noteFile] : []), ...(sessions ? ['--session-dir', sessions] : [])],
+        // Nobody watching: none of the extensions a project's .omp folder names, which omp loads
+        // without asking (docs/OMP.md); Antumi's own still loads.
+        args: [...(launch.unwatched ? ['--no-extensions'] : []), '--extension', extension, '--config', overlay, ...(note ? ['--append-system-prompt', noteFile] : []), ...(sessions ? ['--session-dir', sessions] : [])],
         env: { [OMP_CONFIG_ENV]: JSON.stringify(ompExtensionConfig(launch, ompReadyFile(stage))) }
       }
     },

@@ -32,6 +32,7 @@ function FixApproval({ runId, step, revision, message, onContinued, children }: 
   }
   return <div className="source-run-stop">
     <p className="source-fix-reason" data-attention>{message || t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')}</p>
+    {step === 'deliver' && revision && <p className="muted">{t('SourceFix.approveRevision', { revision: revision.split('@')[0]!.slice(0, 12) })}</p>}
     <div className="source-fix-actions">
       {busy ? <span className="muted">{t('SourceRunStop.continuing')}</span>
         : <button type="button" className="button" data-tooltip={t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')} onClick={() => void approve()}>{t(step === 'start' ? 'SourceFix.approveStart' : 'SourceFix.approveDeliver')}</button>}

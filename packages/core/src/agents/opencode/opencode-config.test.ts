@@ -10,7 +10,10 @@ describe('OpenCode config Antumi adds', () => {
     expect(agents({})[OPENCODE_READ_ONLY_AGENT]).toEqual(expect.objectContaining({ mode: 'primary', permissions: [
       { action: 'edit', resource: '*', effect: 'deny' },
       { action: 'shell', resource: '*', effect: 'ask' },
-      { action: 'external_directory', resource: '*', effect: 'ask' }
+      { action: 'external_directory', resource: '*', effect: 'ask' },
+      { action: 'webfetch', resource: '*', effect: 'ask' },
+      { action: 'websearch', resource: '*', effect: 'ask' },
+      { action: 'codesearch', resource: '*', effect: 'ask' }
     ] }))
   })
 

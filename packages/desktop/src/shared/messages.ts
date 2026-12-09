@@ -464,6 +464,7 @@ export const MESSAGES = {
   "SourceFix.approveStart": {"zh": "开始执行", "en": "Start"},
   "SourceFix.approveStartHint": {"zh": "让 Agent 以完整权限执行这个任务", "en": "Let the agent work on this task with all it may do"},
   "SourceFix.approveDeliver": {"zh": "推送并创建 PR", "en": "Push and open PR"},
+  "SourceFix.approveRevision": {"zh": "确认的是提交 {revision} 和 Agent 最新的总结，之后有变化会再问你", "en": "This lets go commit {revision} and the agent’s latest summary; any change after that is asked about again"},
   "SourceFix.approveDeliverHint": {"zh": "推送检查过的改动、创建 PR，并按回写规则发总结", "en": "Push the checked change, open its pull request and post the summary as the writeback rules say"},
   "SourceQuestion.review": {"zh": "Agent 想在事项上问下面这个问题。没人看着的 Agent 可能读过本机上的任何文件，请确认问题里没有不该公开的内容再发出", "en": "The agent wants to ask this on the issue. An agent nobody watches may have read any file on this machine, so check the question holds nothing that should stay private before it goes"},
   "SourceQuestion.ask": {"zh": "在事项上提问", "en": "Ask on the issue"},

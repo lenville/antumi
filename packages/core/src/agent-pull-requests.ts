@@ -4,7 +4,7 @@ import { TERMINAL_DECISION_WAIT_MS } from './agent-terminals'
 import type { PullRequestService } from './pull-request-service'
 import { Rejection } from './rejection'
 
-type Owner = { agent: AgentKind; taskId: string | null; readOnly: boolean }
+type Owner = { agent: AgentKind; taskId: string | null; readOnly: boolean; delivered?: boolean }
 type Fields = { repoPath?: string; base?: string; title: string; body: string; draft: boolean }
 
 const BLOCKED: Record<Exclude<PullRequestBlocker, 'existing-pr' | 'base-missing'>, string> = {
@@ -33,6 +33,8 @@ export class AgentPullRequests {
     const owner = this.owner(conversationId)
     if (!owner.taskId) throw new Rejection('pull-request-not-task', '这条会话不是任务，没有可开 PR 的分支。')
     if (owner.readOnly) throw new Rejection('read-only-workspace', '只读的会话不能开 PR。')
+    // An automatic fix is delivered by Antumi once the user lets the checked code go: not by its agent.
+    if (owner.delivered) throw new Rejection('pull-request-delivered-by-antumi', '这是自动执行的任务，PR 由 Antumi 在用户确认交付后创建，不要自己开 PR。')
     const [eligibility] = await this.pullRequests.check(owner.taskId, fields.repoPath)
     if (!eligibility) throw new Rejection('repo-not-found', '任务没有这个项目。')
     if (eligibility.blocker === 'existing-pr') {

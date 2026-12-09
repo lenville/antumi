@@ -107,6 +107,8 @@ type InvestigationTaskHooks = {
   transfer(task: Task, toTask: boolean): TaskWriteLink | null
   transferred?(task: Task): void
   beforeDelete(task: Task): void | Promise<void>
+  // Whether core delivers the task itself (an automatic fix): its agent opens no pull request of its own.
+  delivered?(task: Task): boolean
 }
 
 type TaskDraftSource = {
@@ -130,6 +132,10 @@ type SquadOpeningHooks = {
 export class TaskService {
   private investigationTasks: InvestigationTaskHooks | null = null
   setInvestigationTasks(hooks: InvestigationTaskHooks): void { this.investigationTasks = hooks }
+  deliveredByCore(taskId: string): boolean {
+    const task = this.store.get(taskId)
+    return !!task && !!this.investigationTasks?.delivered?.(task)
+  }
   taskForInvestigation(id: string): Task | null { return this.store.taskForInvestigation(id) }
   sourceRepairDraftId(id: string): string | null { return this.store.sourceRepairDraftId(id) }
 

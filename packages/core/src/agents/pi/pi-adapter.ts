@@ -69,7 +69,7 @@ export const pi: AgentAdapter = {
       const command = await requirePi()
       const sessions = launch.isolatedHistory ? await prepareIsolatedHistoryHome(stage.sessionsRoot, 'pi') : null
       // Nobody watching: no extension but Antumi's, none a project's .pi folder names (code that runs as Pi starts).
-      return { command, args: [...(launch.unwatched ? ['--no-extensions', '--extension', 'builtin:mcp'] : []), '--extension', await writePiExtension(stage), ...(sessions ? ['--session-dir', sessions] : [])] }
+      return { command, args: [...(launch.unwatched ? ['--no-extensions', '--extension', 'builtin:mcp', '--no-approve', '--offline'] : []), '--extension', await writePiExtension(stage), ...(sessions ? ['--session-dir', sessions] : [])] }
     },
     ready: async (stage, signal) => {
       if (!await mcpReadyWithin(readyFile(stage), MCP_WAIT_MS, signal)) {

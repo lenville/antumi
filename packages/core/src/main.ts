@@ -1424,6 +1424,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
 })
 
 service.setInvestigationTasks({
+  delivered: (task) => !!sourceFixes?.taskRun(task.id),
   ref: (task) => {
     const run = sourceFixes?.taskRun(task.id)
     return run ? `source-fix:${run}` : `source-draft-start:${task.id}`

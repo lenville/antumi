@@ -236,6 +236,10 @@ async function resolveProjects(projectPaths: readonly string[], taken: readonly 
 // A request an agent left for the user, as ownerAsked is told of it.
 export type OwnerRequest = { requestId: string; kind: 'approval' | 'question' }
 
+// The agents that read launch.unwatched and keep a project's own configuration, plugins, hooks and
+// MCP servers from running: each one's adapter says how.
+export const UNWATCHED_AGENTS: ReadonlySet<AgentKind> = new Set<AgentKind>(['claude', 'codex', 'opencode', 'pi', 'omp', 'dsh'])
+
 // Antumi's MCP server for a run nobody watches that may only read: its read-only tools alone, so
 // none of an agent's own approvals (Codex's, OpenCode's) stands between the run and the browser's
 // navigate, type and click.
@@ -2158,6 +2162,11 @@ export class ConversationService {
     // answered by what it launched with (see answerUnattended), so a server started showing all
     // its tools never has one let through unasked.
     const run = this.unattended.get(id) ?? this.automaticInvestigation?.unattended?.(id)
+    // Nobody watching what it reads go through: only an agent whose project configuration, plugins
+    // and own servers Antumi can keep from running (launch.unwatched) starts so.
+    if (run?.reads && !UNWATCHED_AGENTS.has(agent)) {
+      throw new Rejection('agent-unwatched-unsupported', `${agentDescriptor(agent).label} 在无人值守的只读运行里关不掉项目自带的配置、插件和 MCP 服务，自动分析和只读定时任务请改用 ${[...UNWATCHED_AGENTS].map((kind) => agentDescriptor(kind).label).join('、')}`)
+    }
     const readsOnly = userMcpReadOnly(current, stage) || Boolean(run?.reads)
     this.mcpReadOnlyStages.set(stage.id, new Set())
     try {
@@ -2294,9 +2303,7 @@ export class ConversationService {
           text: JSON.stringify({ event: `${agent}-lifecycle`, phase: 'process-spawned', sessionId })
         }])
       }
-      const chat = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
-      // Numbered from 0: an agent that filters its commands' environment may not pass the ones before.
-      const opened = readsOnly ? { ...chat, options: { ...chat.options, commandEnv: readOnlyAgentEnv({}), ...(run?.reads ? { unwatched: true } : {}) } } : chat
+      const opened = this.readingStage(current, stage, this.chatStage(current, stage, forkAt, knowledgeBase, userMcp))
       if (pending) pending.opening = opening
       try {
         await this.chats.open(opened, sessionId, 0, true)
@@ -2511,6 +2518,15 @@ export class ConversationService {
     if (conversation.agentCallId || (conversation.taskId && this.handedOutTask?.(conversation))) notes.push(askCallerNote(tool))
     if (memory) notes.push(memory)
     return notes.filter(Boolean).join('\n\n')
+  }
+
+  // A stage that only reads, opened or opened again: its commands get the variables that keep git
+  // and the shell to what they say (numbered from 0: an agent that filters its commands' environment
+  // may not pass the ones before), and one nobody watches none of the agent's own servers.
+  private readingStage(conversation: Conversation, stage: ConversationStage, chat: ChatStage): ChatStage {
+    const run = this.unattended.get(conversation.id) ?? this.automaticInvestigation?.unattended?.(conversation.id)
+    if (!userMcpReadOnly(conversation, stage) && !run?.reads) return chat
+    return { ...chat, options: { ...chat.options, commandEnv: readOnlyAgentEnv({}), ...(run?.reads ? { unwatched: true } : {}) } }
   }
 
   private delegatesFrom(conversation: Conversation): boolean {
@@ -4198,7 +4214,8 @@ export class ConversationService {
           const launched = { sessionsRoot: this.sessionsRoot, conversationId: conversation.id, stageId: stage.id }
           if (info.exited) await removeLaunch(launched).catch((error: unknown) => console.error(`[antumi-core] removing launch files of stage ${stage.id} failed`, error))
           else this.launches.set(info.sessionId, { ...launched, at: stage.startedAt })
-          await this.chats.open(this.chatStage(conversation, stage), info.sessionId, this.store.chatOffset(stage.id), false)
+          // As it was started: a run that only reads keeps its fences over a restart of core.
+          await this.chats.open(this.readingStage(conversation, stage, this.chatStage(conversation, stage)), info.sessionId, this.store.chatOffset(stage.id), false)
           // A question left open across a restart has no browser navigation waiting on it now.
           if (!info.exited) this.chats.cancelAsks(conversation.id)
           if (info.exited) this.handleExit(info.sessionId, info.exitCode ?? -1)

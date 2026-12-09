@@ -90,7 +90,7 @@ describe('wrappedShellScript', () => {
 describe('readOnlyCommand', () => {
   it('lets reading, searching and git and gh reads through, piped or chained', () => {
     for (const command of [
-      'gh issue view 26 --repo flyhero/antumi', 'gh pr diff 12', 'gh search issues crash is:open', 'gh pr list --json number,title -L 5',
+      'gh issue view 26 --repo flyhero/antumi', 'gh pr diff 12', 'gh pr list --json number,title -L 5',
       'git log --oneline -5', 'git --no-pager show HEAD', 'git diff HEAD~1', 'git show --stat HEAD~3', 'git log -S foo', 'git log -Sfoo',
       'git status --porcelain', 'git status -sb', 'git branch -a', 'git branch --list "feat*"', 'git tag -l', 'git remote -v', 'git stash list',
       'git log --format="%h %s" -n 20', "git log --pretty=format:'%h %an' --since=2.weeks", 'git blame -L 1,20 src/a.ts', 'git grep -n foo -- src',
@@ -174,7 +174,7 @@ describe('readOnlyCommand', () => {
       'gh issue view 1 -R 127.0.0.1:18443/SECRET/r', 'gh issue view 1 --repo=evil.test/o/r', 'gh issue view 1 -Revil.test/o/r',
       'gh repo view evil.test/o/r', 'gh issue view https://evil.test/o/r/issues/1', 'gh issue view 1 --web', 'gh pr view 2 -w'
     ]) expect(readOnlyCommand(command), command).toBe(false)
-    for (const command of ['gh issue view 1 -R flyhero/antumi', 'gh repo view flyhero/antumi', 'gh search issues is:open label:a/b/c crash']) {
+    for (const command of ['gh issue view 1 -R flyhero/antumi', 'gh repo view flyhero/antumi']) {
       expect(readOnlyCommand(command), command).toBe(true)
     }
   })
@@ -200,6 +200,15 @@ describe('readOnlyCommand, round six', () => {
   it('takes rg only with a path, where it would otherwise search its input', () => {
     for (const command of ['rg foo src', 'rg -e foo src', 'rg --files', 'git log | rg foo']) expect(readOnlyCommand(command), command).toBe(true)
     expect(readOnlyCommand('rg foo')).toBe(false)
+  })
+
+  it('refuses a device however spelled, input from an option\'s value, and gh search', () => {
+    for (const command of ['cat /DEV/zero', 'cat /Dev/stdin', 'rg x /DEV/stdin', 'grep -r hi', 'head --lines 1', 'file --files-from=-', 'cmp -n 5 f',
+      'cut --fields 1', 'diff --from-file=- a', 'du --files0-from=-', 'gh search code secret']) expect(readOnlyCommand(command), command).toBe(false)
+    for (const command of ['grep -r hi .', 'head --lines 1 a.txt', 'cmp -n 5 a b', 'cut --fields 1 a.csv', 'git log | grep -r x']) expect(readOnlyCommand(command), command).toBe(true)
+    const windows = new Function('process', `${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)({ platform: 'win32' }) as (command: string) => boolean
+    for (const command of ['cat CON', 'cat nul.txt', 'rg x COM1', 'cat sub\\aux', 'cat env:GH_TOKEN', 'cat HKLM:x']) expect(windows(command), command).toBe(false)
+    for (const command of ['cat C:a.txt', 'cat console.log', 'cat src/a.ts']) expect(windows(command), command).toBe(true)
   })
 
   it('takes a gh jq filter only as a path', () => {
