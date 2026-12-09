@@ -388,6 +388,32 @@ describe('CodexAppServer commands', () => {
     expect(driver.sessionLost()).toBe(lost)
   })
 
+  it('opens the thread once the user\'s config is read, with the variables its commands must see by Codex\'s own policy', () => {
+    const env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit' }
+    const opened = (policy: unknown) => {
+      const driver = new CodexAppServer('stage-1', { ...OPTIONS, commandEnv: env })
+      driver.due().forEach((frame) => driver.apply({ dir: 'out', at, frame }))
+      driver.apply({ dir: 'in', at, frame: { id: 'antumi-init', result: {} } })
+      const first = driver.due() as Array<{ method?: string }>
+      // Not before the config's answer: its include_only decides what goes with them.
+      expect(first.map((frame) => frame.method)).not.toContain('thread/start')
+      first.forEach((frame) => driver.apply({ dir: 'out', at, frame }))
+      driver.apply({ dir: 'in', at, frame: { id: 'antumi-config', ...(policy === 'error' ? { error: { code: -1, message: 'no' } } : { result: { config: { model: null, shell_environment_policy: policy } } }) } })
+      const thread = (driver.due() as Array<{ method?: string; params?: { config?: Record<string, unknown> } }>).find((frame) => frame.method === 'thread/start')
+      return thread?.params?.config
+    }
+    const set = { 'shell_environment_policy.set.GIT_CONFIG_COUNT': '1', 'shell_environment_policy.set.GIT_CONFIG_KEY_0': 'safe.bareRepository', 'shell_environment_policy.set.GIT_CONFIG_VALUE_0': 'explicit' }
+    expect(opened({ include_only: ['PATH', 'HOME'] })).toEqual({ ...set, 'shell_environment_policy.include_only': ['PATH', 'HOME', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'] })
+    expect(opened(null)).toEqual(set)
+    expect(opened('error')).toEqual(set)
+    // Without such variables, as before: the thread does not wait on the config.
+    const plain = new CodexAppServer('stage-1', OPTIONS)
+    plain.due().forEach((frame) => plain.apply({ dir: 'out', at, frame }))
+    plain.apply({ dir: 'in', at, frame: { id: 'antumi-init', result: {} } })
+    const open = (plain.due() as Array<{ method?: string; params?: Record<string, unknown> }>).find((frame) => frame.method === 'thread/start')
+    expect(open?.params).not.toHaveProperty('config')
+  })
+
   const handshake = (driver: CodexAppServer, threadId = 'thread-1', thread: Record<string, unknown> = {}, answerSkills = true) => {
     driver.due().forEach((frame) => driver.apply({ dir: 'out', at, frame }))
     driver.apply({ dir: 'in', at, frame: { id: 'antumi-init', result: {} } })

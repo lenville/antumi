@@ -13,6 +13,7 @@ export const SOURCE_RUN_EVENT = {
   // dropped as the user took over.
   questionAsked: 'question-asked',
   questionNotAsked: 'question-not-asked',
+  questionApproved: 'question-approved',
   questionAnswered: 'question-answered',
   questionExpired: 'question-expired',
   questionUndelivered: 'question-undelivered',

@@ -1547,6 +1547,10 @@ export function createRpcHandlers(
       if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
       return sources.automatic.proceed(id)
     },
+    'sources.askOnIssue': ({ id, stage }) => {
+      if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
+      return sources.automatic.askOnIssue(id, stage)
+    },
     'sources.saveSettings': (params) => sources.saveSettings(params),
     'sources.login': ({ provider, instance, flowId }, connection) => ({
       flowId: sources.login(connection, provider, instance, flowId)

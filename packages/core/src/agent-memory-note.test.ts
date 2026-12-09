@@ -108,7 +108,11 @@ describe('the notes an agent starts with', () => {
     const asked = (method: string) => daemon.written(sessionId).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
     while (!asked('initialize')) await settle()
     daemon.emit(sessionId, { id: 'antumi-init', result: {} })
-    while (!asked('thread/start') && !asked('thread/resume')) await settle()
+    // A read-only stage opens its thread once its config is read.
+    for (let configured = false; !asked('thread/start') && !asked('thread/resume');) {
+      if (!configured && asked('config/read')) { daemon.emit(sessionId, { id: 'antumi-config', result: { config: {} } }); configured = true }
+      await settle()
+    }
     daemon.emit(sessionId, { id: 'antumi-thread', result: { thread: { id: thread } } })
     return starting
   }

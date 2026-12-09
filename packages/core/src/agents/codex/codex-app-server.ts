@@ -194,7 +194,10 @@ function inputText(params: unknown): string {
 // Of the effective config, only the model: the rest may hold secrets and stays out of the log.
 // thread/backgroundTerminals/list (experimental): each running terminal's item and process.
 const TerminalList = z.looseObject({ data: z.array(z.looseObject({ itemId: z.string(), processId: z.string() })) })
-const ConfigRead = z.looseObject({ config: z.looseObject({ model: z.string().nullish() }) })
+const ConfigRead = z.looseObject({ config: z.looseObject({
+  model: z.string().nullish(),
+  shell_environment_policy: z.looseObject({ include_only: z.array(z.string()).nullish() }).nullish()
+}) })
 const ErrorEvent = z.looseObject({
   error: z.looseObject({ message: z.string().optional(), codexErrorInfo: z.unknown().optional() }).catch({}),
   willRetry: z.boolean().optional(),
@@ -547,6 +550,9 @@ export class CodexAppServer implements ChatDriver {
   private readonly queue = new ChatQueue()
   private modelsRequested = false
   private configRequested = false
+  // Its answer, and the variables its commands' environment keeps whatever else it holds (include_only).
+  private configAnswered = false
+  private includeOnly: readonly string[] | null = null
   private skillsRequested = false
   private skills: CodexSkill[] | null = null
   private catalog: ModelEntry[] = []
@@ -654,7 +660,9 @@ export class CodexAppServer implements ChatDriver {
     }
     if (!this.initialized || this.startError) return frames
     if (!this.initializedSent) frames.push({ method: 'initialized' })
-    if (!this.threadRequested) frames.push(this.openThread())
+    // Variables its commands must see go in by its own policy, which the thread is opened with
+    // once the user's is known.
+    if (!this.threadRequested && (!this.options.commandEnv || this.configAnswered)) frames.push(this.openThread())
     if (!this.modelsRequested) frames.push({ id: 'antumi-models', method: 'model/list', params: {} })
     if (!this.configRequested) frames.push({ id: 'antumi-config', method: 'config/read', params: { cwd: this.options.cwd } })
     if (!this.options.lockdown && !this.skillsRequested) frames.push({ id: 'antumi-skills', method: 'skills/list', params: { cwds: [this.options.cwd] } })
@@ -1057,11 +1065,21 @@ export class CodexAppServer implements ChatDriver {
   private openThread(): unknown {
     const { cwd, resume, fork } = this.options
     const { approvalPolicy, sandbox } = this.mode()
-    const common = { cwd, approvalPolicy, sandbox, ...(this.chosen.model ? { model: this.chosen.model } : {}), ...(this.options.lockdown ? { baseInstructions: this.options.instructions, developerInstructions: '' } : {}) }
+    const common = { cwd, approvalPolicy, sandbox, ...(this.chosen.model ? { model: this.chosen.model } : {}), ...(this.options.lockdown ? { baseInstructions: this.options.instructions, developerInstructions: '' } : {}),
+      ...(this.options.commandEnv ? { config: this.commandConfig(this.options.commandEnv) } : {}) }
     if (resume && fork) return { id: 'antumi-thread', method: 'thread/fork', params: { threadId: resume, lastTurnId: fork, ...common, excludeTurns: true } }
     return resume
       ? { id: 'antumi-thread', method: 'thread/resume', params: { threadId: resume, ...common, excludeTurns: true } }
       : { id: 'antumi-thread', method: 'thread/start', params: { ...common, ...(this.options.lockdown ? { environments: [] } : {}) } }
+  }
+
+  // Codex gives its commands only what its shell_environment_policy keeps of its environment: its
+  // default excludes drop any *KEY* (GIT_CONFIG_KEY_0), and include_only all it does not name. What
+  // set holds comes after the excludes; include_only, the user's names with these, after that.
+  private commandConfig(env: Readonly<Record<string, string>>): Record<string, unknown> {
+    const config: Record<string, unknown> = Object.fromEntries(Object.entries(env).map(([name, value]) => [`shell_environment_policy.set.${name}`, value]))
+    if (this.includeOnly?.length) config['shell_environment_policy.include_only'] = [...new Set([...this.includeOnly, ...Object.keys(env)])]
+    return config
   }
 
   private answerBody(pending: Pending, answer: ChatAnswer): unknown {
@@ -1134,7 +1152,10 @@ export class CodexAppServer implements ChatDriver {
       const list = ModelList.safeParse(frame.result)
       if (list.success && !this.options.providerModels) this.catalog = this.modelEntries(list.data.data)
     } else if (method === 'config/read') {
-      this.configModel = ConfigRead.safeParse(frame.result).data?.config.model ?? null
+      const config = ConfigRead.safeParse(frame.result).data?.config
+      this.configModel = config?.model ?? null
+      this.includeOnly = config?.shell_environment_policy?.include_only ?? null
+      this.configAnswered = true
     } else if (method === 'skills/list') {
       if (!error || this.skills === null) this.skills = this.skillEntries(frame.result)
     } else if (method && TURN_METHODS.has(method)) {

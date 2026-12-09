@@ -120,6 +120,9 @@ export type ChatStageOptions = {
   // The stage works read-only in its folders, in the agent's readOnlyMode: a member of a caller
   // that only reads, or a read-only agent's own conversation, which does its work rather than plans it.
   readOnly?: boolean
+  // Variables its commands must see, set on the agent's process too. For an agent that picks what
+  // of its own environment its commands get (Codex's shell_environment_policy), which would drop them.
+  commandEnv?: Readonly<Record<string, string>>
   // Whether the agent, one that can, suggests the user's next message after each turn.
   promptSuggestions?: boolean
   // Stores an image a tool result carries in its bytes (base64), for the chat to show; null when it

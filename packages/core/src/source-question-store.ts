@@ -49,6 +49,9 @@ export const SourceQuestion = z.object({
   retryAt: z.number().optional(),
   failure: z.string().optional(),
   answeredAt: z.number().optional(),
+  // The user let it go on the issue. An agent nobody watches may have read anything on this machine
+  // its tools reach, so what it asks goes out only once the user has read it.
+  approved: z.boolean().optional(),
   updatedAt: z.number()
 })
 export type SourceQuestion = z.infer<typeof SourceQuestion>

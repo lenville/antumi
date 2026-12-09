@@ -17,6 +17,7 @@ import { SourceQuestionLoop } from './source-question-loop'
 import { SourceQuestionStore } from './source-question-store'
 import { REPLY_WINDOW_MS } from './source-question'
 import type { StoredComment } from './source-update-store'
+import { ApprovingQuestionLoop } from './question-fixtures'
 
 const source = { provider: 'demo', instance: 'default', key: 'D-1', name: 'Demo', url: 'https://demo.test/D-1' }
 const snapshot = SourceSnapshot.parse({ markdown: 'A reproducible defect', fetchedAt: 1, images: [] })
@@ -678,7 +679,7 @@ describe('asking on the issue', () => {
   // How a try at sending the reply comes back.
   let sending: SourceDelivery['state'] | Error
   let now: number
-  const loop = () => new SourceQuestionLoop(questionStore, {
+  const loop = () => new ApprovingQuestionLoop(questionStore, {
     options: () => askOptions,
     ask: async (target, request) => {
       await Promise.resolve()

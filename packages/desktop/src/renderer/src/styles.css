@@ -6584,6 +6584,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .source-fix-status > :is(.source-run-stop, .source-question) { display: flex; flex-direction: column; gap: 4px; }
 /* Alone beside an analysis' state in the issue list, the notice takes a line of its own. */
 .source-run-stop, .source-question { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.source-question-text { margin: 0; padding: 4px 8px; border-left: 2px solid var(--border); color: var(--text); white-space: pre-wrap; max-height: 160px; overflow: auto; }
 .inbox-row-automation > :is(.source-run-stop, .source-question) { flex-basis: 100%; }
 /* Above the write-back, in the source pane and a task's details, set apart from it. */
 .source-writeback > .source-fix-status { padding-bottom: 8px; border-bottom: 1px solid var(--border); }

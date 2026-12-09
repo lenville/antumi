@@ -12,6 +12,7 @@ import { Rejection } from './rejection'
 import { SourceRunEvents } from './source-run-events'
 import { REPLY_WINDOW_MS } from './source-question'
 import type { QuestionRequest } from './source-writeback'
+import { ApprovingQuestionLoop } from './question-fixtures'
 
 const source: TaskSource = { provider: 'demo', instance: 'default', key: 'D-1', name: 'Demo', url: 'https://example.test/D-1' }
 const runId = '20000000-0000-4000-8000-000000000001'
@@ -48,7 +49,7 @@ describe('questions on the issue', () => {
     reason: state === 'skipped' ? '演练模式，没有在事项上提问' : state === 'failed' ? '没有写权限' : null, createdAt: clock, updatedAt: clock, purpose: 'question',
     ...(state === 'skipped' ? { planned: true } : {})
   })
-  const make = () => new SourceQuestionLoop(store, deps(), () => clock)
+  const make = () => new ApprovingQuestionLoop(store, deps(), () => clock)
   const deps = (): ConstructorParameters<typeof SourceQuestionLoop>[1] => ({
     options: () => options,
     // Queued behind the issue's other writes, as SourceWriteback does.
@@ -120,17 +121,48 @@ describe('questions on the issue', () => {
     expect(loop.wanted('demo', 'default')).toBe(false)
   })
 
+  it('holds what an agent nobody watched would ask until the user has read it and lets it go', async () => {
+    loop = new SourceQuestionLoop(store, deps(), () => clock)
+    expect(loop.state(subject())).toMatchObject({ kind: 'review' })
+    await settled()
+    expect(asked).toHaveLength(0)
+    // What the user reads before it goes, and nothing yet waited on on the issue.
+    expect(loop.view(runId, 'analysis')).toMatchObject({ state: 'review', text: 'Which browser shows it?', url: null })
+    expect(loop.awaiting()).toEqual([])
+    expect(loop.approve(runId, 'execution')).toBe(false)
+    clock += 60_000
+    expect(loop.approve(runId, 'analysis')).toBe(true)
+    expect(loop.approve(runId, 'analysis')).toBe(false)
+    expect(loop.state(subject())).toEqual({ kind: 'asking' })
+    await settled()
+    expect(asked.map((request) => request.text)).toEqual(['Which browser shows it?'])
+    // The reply window starts once it is let go.
+    expect(loop.state(subject())).toMatchObject({ kind: 'waiting', question: { approved: true, deadline: clock + REPLY_WINDOW_MS } })
+    expect(events.list(runId).map((event) => event.kind)).toEqual(['question-approved', 'question-asked'])
+  })
+
+  it('hands a question nobody let go back to the user at its deadline, never posting it', async () => {
+    loop = new SourceQuestionLoop(store, deps(), () => clock)
+    loop.state(subject())
+    clock += REPLY_WINDOW_MS
+    expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没有确认在事项上提问' })
+    expect(loop.approve(runId, 'analysis')).toBe(false)
+    await settled()
+    expect(asked).toHaveLength(0)
+  })
+
   it('posts a report\'s question once, and waits on it across a restart', async () => {
     expect(loop.state(subject())).toEqual({ kind: 'asking' })
     expect(loop.state(subject())).toEqual({ kind: 'asking' })
     await settled()
     expect(asked).toHaveLength(1)
-    expect(changes).toBe(1)
+    // Once as the user let it go, once as it went.
+    expect(changes).toBe(2)
     const state = loop.state(subject())
     expect(state).toMatchObject({ kind: 'waiting', question: { posted: true, commentId: 'c-q', mentions: [pm], reporter: pm, viewerId: 'me', askedAt: clock, deadline: clock + REPLY_WINDOW_MS, text: 'Which browser shows it?' } })
     expect(loop.handled(runId, 'analysis', 10)).toBe(true)
     expect(loop.view(runId, 'analysis')).toEqual({ state: 'asked', askedAt: clock, deadline: clock + REPLY_WINDOW_MS, mentions: [pm], url: 'https://example.test/D-1#c-q' })
-    expect(events.list(runId)).toMatchObject([{ kind: 'question-asked', detail: { stage: 'analysis', commentId: 'c-q', mentions: [pm] } }])
+    expect(events.list(runId)).toMatchObject([{ kind: 'question-approved' }, { kind: 'question-asked', detail: { stage: 'analysis', commentId: 'c-q', mentions: [pm] } }])
     loop = make()
     expect(loop.state(subject())).toMatchObject({ kind: 'waiting' })
     expect(asked).toHaveLength(1)
@@ -159,8 +191,8 @@ describe('questions on the issue', () => {
     outcome = 'skipped'
     loop.state(subject(30)); await settled()
     expect(loop.state(subject(30))).toEqual({ kind: 'unasked', reason: '演练模式，没有在事项上提问' })
-    expect(events.list(runId).map((event) => event.kind)).toEqual(['question-not-asked', 'question-not-asked', 'question-not-asked'])
-    expect(events.list(runId)[2]).toMatchObject({ detail: { planned: '@PM Which browser shows it?' } })
+    expect(events.list(runId).map((event) => event.kind)).toEqual(['question-approved', 'question-not-asked', 'question-approved', 'question-not-asked', 'question-approved', 'question-not-asked'])
+    expect(events.list(runId)[5]).toMatchObject({ detail: { planned: '@PM Which browser shows it?' } })
     // None of them counts against the cycle.
     expect(store.posted(runId, 1)).toBe(0)
   })
@@ -185,9 +217,9 @@ describe('questions on the issue', () => {
   })
 
   it('takes a source that throws before it answers (not connected) as a failed try, and settles', async () => {
-    loop = new SourceQuestionLoop(store, { ...deps(), ask: () => { asked.push({ writeId: '', text: '', posting: () => {} }); throw new Rejection('source-writeback-unavailable', '来源不支持回写，或还没有连接') } }, () => clock)
+    loop = new ApprovingQuestionLoop(store, { ...deps(), ask: () => { asked.push({ writeId: '', text: '', posting: () => {} }); throw new Rejection('source-writeback-unavailable', '来源不支持回写，或还没有连接') } }, () => clock)
     expect(loop.state(subject())).toEqual({ kind: 'asking' }); await settled()
-    expect(changes).toBe(1)
+    expect(changes).toBe(2)
     for (const wait of [60_000, 5 * 60_000]) { clock += wait; loop.state(subject()); await settled() }
     expect(asked).toHaveLength(3)
     expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没能在事项上提问：来源不支持回写，或还没有连接' })
@@ -206,7 +238,7 @@ describe('questions on the issue', () => {
     outcome = 'uncertain'
     loop.state(subject()); await settled()
     expect(loop.state(subject())).toMatchObject({ kind: 'waiting', question: { posted: true, commentId: null, url: null } })
-    expect(events.list(runId)).toMatchObject([{ kind: 'question-asked', detail: { uncertain: true } }])
+    expect(events.list(runId)).toMatchObject([{ kind: 'question-approved' }, { kind: 'question-asked', detail: { uncertain: true } }])
   })
 
   it('asks three times a cycle, and tells the run of a fourth', async () => {
@@ -541,7 +573,7 @@ describe('questions on the issue', () => {
     it('does not count a second post it could not try, and tries on a later sync', async () => {
       const writeId = await uncertain()
       const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-      loop = new SourceQuestionLoop(store, { ...deps(), repost: () => { throw new Error('offline') } }, () => clock)
+      loop = new ApprovingQuestionLoop(store, { ...deps(), repost: () => { throw new Error('offline') } }, () => clock)
       for (let i = 0; i < 2; i++) { clock += 2 * 60_000; loop.synced([{ kind: 'conversation', id: runId }], clock); await settled() }
       expect(store.forRun(runId)[0]?.resent).toBeUndefined()
       expect(store.forRun(runId)[0]?.misses).toBeUndefined()

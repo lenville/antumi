@@ -114,7 +114,11 @@ describe('ConversationService', () => {
     const asked = (method: string) => daemon.written(sessionId).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
     while (!asked('initialize')) await settle()
     daemon.emit(sessionId, { id: 'antumi-init', result: {} })
-    while (!asked('thread/start') && !asked('thread/resume')) await settle()
+    // A read-only stage opens its thread once its config is read.
+    for (let configured = false; !asked('thread/start') && !asked('thread/resume');) {
+      if (!configured && asked('config/read')) { daemon.emit(sessionId, { id: 'antumi-config', result: { config: {} } }); configured = true }
+      await settle()
+    }
     daemon.emit(sessionId, { id: 'antumi-thread', result: { thread: { id: thread } } })
     return starting
   }
@@ -1551,7 +1555,11 @@ describe('ConversationService', () => {
     const asked = (method: string) => daemon.written(resuming).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
     while (!asked('initialize')) await settle()
     daemon.emit(resuming, { id: 'antumi-init', result: {} })
-    while (!asked('thread/resume')) await settle()
+    // A read-only stage opens its thread once its config is read.
+    for (let configured = false; !asked('thread/resume');) {
+      if (!configured && asked('config/read')) { daemon.emit(resuming, { id: 'antumi-config', result: { config: {} } }); configured = true }
+      await settle()
+    }
     daemon.emit(resuming, { id: 'antumi-thread', error: { code: -32600, message: 'no rollout found for thread id unsaved' } })
     const next = await codexOpens(starting, 'saved')
     expect(daemon.written(next.sessionId!).some((frame) => JSON.stringify(frame).includes('"method":"thread/start"'))).toBe(true)

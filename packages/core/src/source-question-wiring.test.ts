@@ -12,6 +12,7 @@ import { SourceQuestionStore } from './source-question-store'
 import { REPLY_INTRO, SourceQuestionLoop, type QuestionSubject } from './source-question-loop'
 import { SourceRunEvents } from './source-run-events'
 import { REPLY_WINDOW_MS } from './source-question'
+import { ApprovingQuestionLoop } from './question-fixtures'
 
 // The question loop with the real SourceWriteback.ask and SourceUpdates.send behind it, joined as
 // main.ts joins them; only the tracker (a plugin's writer and comments) and the chat are stand-ins.
@@ -108,7 +109,7 @@ describe('asking on the issue, wired as core runs it', () => {
     }, () => clock)
     updates.initial(target, source, snapshot())
 
-    loop = new SourceQuestionLoop(questionStore, {
+    loop = new ApprovingQuestionLoop(questionStore, {
       options: () => options,
       ask: (to, request) => writeback.ask(to, request),
       write: (id) => writeback.write(id),
@@ -165,7 +166,7 @@ describe('asking on the issue, wired as core runs it', () => {
     connected = false
     expect(loop.state(subject())).toEqual({ kind: 'asking' })
     await settled()
-    expect(changes).toBe(1)
+    expect(changes).toBe(2)
     for (const wait of [60_000, 5 * 60_000]) { clock += wait; loop.state(subject()); await settled() }
     expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没能在事项上提问：来源不支持回写，或还没有连接' })
     expect(tracker).toEqual([])

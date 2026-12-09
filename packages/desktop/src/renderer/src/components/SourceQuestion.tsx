@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { SOURCE_RUN_AWAITING_REPLY, type AutoInvestigationRun, type SourceRunQuestion, type SourceUpdateTarget } from '@antumi/protocol'
-import { selectConversation, selectTask, showSourceUpdates } from '../core-store'
+import { perform, selectConversation, selectTask, showSourceUpdates } from '../core-store'
 import { t } from '../i18n'
 
 // Where a reply nobody can be told the author of is sent on: the issue's comment updates.
@@ -26,8 +26,30 @@ export function SourceQuestionNotice({ question, updates, children }: { question
   </div>
 }
 
+// What a run would ask on its issue, held until the user has read it: an agent nobody watches may
+// have read anything on this machine, and the issue is public to whoever wrote it.
+export function SourceQuestionReview({ runId, stage, question, children }: { runId: string; stage: 'analysis' | 'execution'; question: SourceRunQuestion; children?: ReactNode }) {
+  const [busy, setBusy] = useState(false)
+  const ask = async () => {
+    if (busy) return
+    setBusy(true)
+    try { await perform((rpc) => rpc.call('sources.askOnIssue', { id: runId, stage })) }
+    finally { setBusy(false) }
+  }
+  return <div className="source-question">
+    <p className="source-fix-reason" data-attention>{t('SourceQuestion.review')}</p>
+    <blockquote className="source-question-text">{question.text}</blockquote>
+    <div className="source-fix-actions">
+      {busy ? <span className="muted">{t('SourceQuestion.asking')}</span>
+        : <button type="button" className="button" data-tooltip={t('SourceQuestion.askHint')} onClick={() => void ask()}>{t('SourceQuestion.ask')}</button>}
+      {children}
+    </div>
+  </div>
+}
+
 // The question an analysis waits on, if it waits on one; nothing for any other state.
 export function AnalysisQuestion({ run }: { run: AutoInvestigationRun }) {
   if (run.status !== 'waiting-user' || run.reason !== SOURCE_RUN_AWAITING_REPLY) return null
+  if (run.question?.state === 'review') return <SourceQuestionReview runId={run.id} stage="analysis" question={run.question} />
   return run.question?.state === 'asked' ? <SourceQuestionNotice question={run.question} updates={run.conversationId ? { kind: 'conversation', id: run.conversationId } : undefined} /> : <div className="source-question"><p className="source-fix-reason">{t('SourceQuestion.asking')}</p></div>
 }

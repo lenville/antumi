@@ -2287,7 +2287,9 @@ export class ConversationService {
           text: JSON.stringify({ event: `${agent}-lifecycle`, phase: 'process-spawned', sessionId })
         }])
       }
-      const opened = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
+      const chat = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
+      // Numbered from 0: an agent that filters its commands' environment may not pass the ones before.
+      const opened = readsOnly ? { ...chat, options: { ...chat.options, commandEnv: readOnlyAgentEnv({}) } } : chat
       if (pending) pending.opening = opening
       try {
         await this.chats.open(opened, sessionId, 0, true)

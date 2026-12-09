@@ -942,7 +942,11 @@ describe('TaskService', () => {
     const asked = (method: string) => daemon.written(codexSession).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
     while (!asked('initialize')) await settle()
     daemon.emit(codexSession, { id: 'antumi-init', result: {} })
-    while (!asked('thread/start')) await settle()
+    // A read-only stage opens its thread once its config is read.
+    for (let configured = false; !asked('thread/start');) {
+      if (!configured && asked('config/read')) { daemon.emit(codexSession, { id: 'antumi-config', result: { config: {} } }); configured = true }
+      await settle()
+    }
     daemon.emit(codexSession, { id: 'antumi-thread', result: { thread: { id: 'thread-1' } } })
     const handed = await handing
     expect(handed).toMatchObject({ agent: 'codex', status: status === 'pending' ? 'pending' : 'running' })
@@ -1251,7 +1255,11 @@ describe('TaskService', () => {
     const asked = (method: string) => daemon.written(codexSession).some((frame) => JSON.stringify(frame).includes(`"method":"${method}"`))
     while (!asked('initialize')) await settle()
     daemon.emit(codexSession, { id: 'antumi-init', result: {} })
-    while (!asked('thread/start')) await settle()
+    // A read-only stage opens its thread once its config is read.
+    for (let configured = false; !asked('thread/start');) {
+      if (!configured && asked('config/read')) { daemon.emit(codexSession, { id: 'antumi-config', result: { config: {} } }); configured = true }
+      await settle()
+    }
     daemon.emit(codexSession, { id: 'antumi-thread', result: { thread: { id: 'thread-1' } } })
     const handed = await handing
     expect(conversations.get(handed.conversationId ?? '')).toMatchObject({ agent: 'codex', modelProvider: null, route: null })

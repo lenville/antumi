@@ -94,7 +94,7 @@ describe('readOnlyCommand', () => {
       'git log --oneline -5', 'git --no-pager show HEAD', 'git diff HEAD~1', 'git show --stat HEAD~3', 'git log -S foo', 'git log -Sfoo',
       'git status --porcelain', 'git status -sb', 'git branch -a', 'git branch --list "feat*"', 'git tag -l', 'git remote -v', 'git stash list',
       'git log --format="%h %s" -n 20', "git log --pretty=format:'%h %an' --since=2.weeks", 'git blame -L 1,20 src/a.ts', 'git grep -n foo -- src',
-      'rg "a|b" src 2>/dev/null', 'rg -n -C 3 foo src', 'cat package.json | jq .version', "jq -r '.a[] | .b' f.json",
+      'rg "a|b" src 2>/dev/null', 'rg -n -C 3 foo src', 'cat package.json | jq .version', "jq -r '.a[]' f.json", "jq '.[\"a b\"][0].c' f",
       'grep -rn takeover src | head -20', 'find . -name "*.ts" -newer x', 'find . -mtime -7 -type f', 'ls -la\nwc -l README.md',
       'cat ~/notes.md', 'echo "a b" && pwd', 'tail -n 20 log.txt', 'tail -20 log.txt', 'sort -u in | uniq -c', 'uniq -f 1 in', 'tree -a -L 2 src',
       "printf '%s\\n' x", 'ls >/dev/null 2>&1', 'rg x src 2> /dev/null', 'head -n 5 a b', 'diff -u a b', 'file -b x'
@@ -145,11 +145,26 @@ describe('readOnlyCommand', () => {
     }
   })
 
+  it('refuses what never ends: a device, a backtracking pattern, a jq program, the agent\'s own input', () => {
+    for (const command of [
+      'grep x /dev/zero', 'cat /dev/zero', 'rg x --file=/dev/stdin', 'cat /proc/self/fd/0', "grep -E '(a*)*\\1x' f", 'git log -G"(a)\\1"',
+      'grep -P x f', 'rg --engine=pcre2 x', 'git grep -P x', "jq -n 'last(range(1e18))'", "jq '[range(1e10)]' f", "jq '.a | .b' f",
+      'jq -f prog.jq f', "jq --arg x y '.a' f",
+      // With no file of its own a tool reads the agent's input, which may never close.
+      'cat', 'cat -', 'grep x', 'tr a b', 'head -n 5', 'sort -k 2', 'jq .a', 'cmp a', 'git cat-file --batch', 'git shortlog'
+    ]) expect(readOnlyCommand(command), command).toBe(false)
+    for (const command of ['cat f | head -5', 'echo x | tr a-z A-Z', 'rg -n x src | sort | uniq -c', 'grep -rn x src', 'grep -e x f', 'jq -n .', 'ls >/dev/null']) {
+      expect(readOnlyCommand(command), command).toBe(true)
+    }
+  })
+
   it('on Windows, takes no cmd switch, UNC path, PowerShell parameter or quote but plain ASCII', () => {
     const windows = new Function('process', `${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)({ platform: 'win32' }) as (command: string) => boolean
     for (const command of [
       'echo "a\u201d ; calc ; \u201c"', 'echo "a\u2013b"', 'sort /O x f', 'find /v x f', 'cat //host@SSL/x', 'rg x //host/share',
-      'cat -Wait f', 'ls -ErrorAction Inquire', 'echo -OutVariable x', "cat 'f'", 'echo %PATH%'
+      'cat -Wait f', 'ls -ErrorAction Inquire', 'echo -OutVariable x', "cat 'f'", 'echo %PATH%',
+      // PowerShell's array operator: a,--pre=x reaches rg as two arguments.
+      'rg x .,--pre=node', 'git log a,--output=C:/x'
     ]) expect(windows(command), command).toBe(false)
     for (const command of ['cat f', 'git log -1 --oneline', 'rg -n foo src', 'echo "a b"', 'ls src']) expect(windows(command), command).toBe(true)
   })

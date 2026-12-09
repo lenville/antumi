@@ -40,7 +40,8 @@ export function automationGroup(run: AutoInvestigationRun): AutomationGroup | nu
   // Once a task is opened, it is what the run stands at.
   if (fix && fix.state !== 'skipped') return fixGroup(fix)
   if (RUN_WORKING.has(run.status)) return 'working'
-  if (run.status === 'waiting-user') return run.reason === SOURCE_RUN_AWAITING_REPLY && !run.question?.unattributed ? 'awaiting' : 'attention'
+  // A question held for the user to read is on the user, not waiting on the issue.
+  if (run.status === 'waiting-user') return run.reason === SOURCE_RUN_AWAITING_REPLY && !run.question?.unattributed && run.question?.state !== 'review' ? 'awaiting' : 'attention'
   return run.status === 'failed' ? 'attention' : null
 }
 

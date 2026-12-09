@@ -14,6 +14,7 @@ import { SourceQuestionStore } from './source-question-store'
 import { REPLY_WINDOW_MS } from './source-question'
 import type { StoredComment } from './source-update-store'
 import { proposalExecutor } from './source-hub'
+import { ApprovingQuestionLoop } from './question-fixtures'
 
 const issue = (key: string): SourceIssue => ({ key, title: `Bug ${key}`, url: `https://example.test/${key}`, status: 'Open', statusCategory: 'todo', type: 'Bug', priority: null, updatedAt: null })
 const enabled = AutoInvestigationConfig.parse({ enabled: true, agent: 'cursor', projectPaths: ['/project'], note: 'Check related tests', model: 'model', effort: 'high' })
@@ -102,7 +103,7 @@ describe('automatic source investigations', () => {
         idle.add(id); edit(id, { sessionId: `session-${id}`, starting: undefined, chat: { turn: 'idle' } })
       },
       analysisContinued: (id, startFacts) => { continuedWith.push([id, startFacts]) },
-      questions: new SourceQuestionLoop(questionStore, {
+      questions: new ApprovingQuestionLoop(questionStore, {
         options: () => askOptions,
         ask: async (target, request) => {
           await Promise.resolve()
@@ -1245,7 +1246,7 @@ describe('automatic source investigations', () => {
       await settle()
       expect(delivered).toHaveLength(1)
       expect(store.run(id)).toMatchObject({ status: 'running', reason: null, question: { state: 'answered', answeredBy: 'PM' } })
-      expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'question-asked', 'question-answered'])
+      expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'question-approved', 'question-asked', 'question-answered'])
       makeService(); service.reconciled()
       await settle()
       expect(delivered).toHaveLength(1)
@@ -1364,7 +1365,7 @@ describe('automatic source investigations', () => {
       expect(delivered).toHaveLength(1)
       expect(sends).toEqual([])
       expect(store.run(id)).toMatchObject({ status: 'running', question: { state: 'answered' } })
-      expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'question-asked', 'question-held', 'reconcile-stopped', 'user-continued', 'question-answered'])
+      expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'question-approved', 'question-asked', 'question-held', 'reconcile-stopped', 'user-continued', 'question-answered'])
     })
 
     it('starts the agent again where it exited while waiting, then delivers', async () => {

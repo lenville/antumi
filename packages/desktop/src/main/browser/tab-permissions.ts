@@ -100,7 +100,9 @@ export function askingOnce(ask: TabPermissionAsk, now: () => number = Date.now):
 
 // A request for the camera or the microphone names them; one that names neither, or more, is for
 // the screen or the system's sound (getUserMedia with chromeMediaSource: 'desktop'), which the
-// dialog would show as the camera.
+// dialog would show as the camera. Checked on Electron 44: the screen alone, getDisplayMedia
+// included, comes with mediaTypes [], and the microphone with the screen or a tab in one request
+// never comes here, as Chromium ends the page's renderer for it.
 function devicesNamed(request: TabPermissionRequest): boolean {
   if (request.permission !== 'media') return true
   const types = request.mediaTypes ?? []

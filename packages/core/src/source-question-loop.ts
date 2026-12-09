@@ -19,6 +19,8 @@ export type QuestionStage = 'analysis' | 'execution'
 export type QuestionSubject = { runId: string; stage: QuestionStage; target: SourceUpdateTarget; source: TaskSource; report: SourceReport & { question: string }; cycle?: number }
 export type QuestionState =
   | { kind: 'asking' }
+  // Not posted until the user has read it and lets it go (approve).
+  | { kind: 'review'; question: SourceQuestion }
   | { kind: 'waiting'; question: SourceQuestion }
   // Someone it may hear from replied: the run goes on once the reply is delivered. due: a failed
   // try's wait is over, so the services try now.
@@ -73,6 +75,7 @@ export function waitingMessage(question: SourceQuestion): string {
   const waiting = names ? `已在事项上提问，等 ${names} 回复` : '已在事项上提问，等回复'
   return question.unattributed ? `${waiting}；有新回复但看不出是谁写的，请在「来源更新」里查看` : waiting
 }
+export const REVIEW_MESSAGE = 'Agent 想在事项上提问，你确认后才会发出'
 export const unaskedMessage = (reason: string) => `Agent 需要你补充信息：${reason}`
 export const REPLY_GOING_ON = '事项上的回复正在交给 Agent'
 export const EXPIRED_MESSAGE = '事项上的提问 72 小时没有能接着做的回复，需要你处理'
@@ -133,6 +136,8 @@ export class SourceQuestionLoop {
 
   // The latest question of a run in a stage, as the run shows it.
   view(runId: string, stage: QuestionStage): SourceRunQuestion | undefined {
+    const held = this.store.forRun(runId).find((each) => each.stage === stage && each.state === QUESTION_STATE.asked && !each.posted && !each.approved)
+    if (held) return { state: 'review', askedAt: held.askedAt, deadline: held.deadline, mentions: [], url: null, text: held.text.slice(0, 20000) }
     const question = this.store.forRun(runId).find((each) => each.stage === stage && each.posted)
     if (!question) return undefined
     return {
@@ -141,6 +146,17 @@ export class SourceQuestionLoop {
       ...(question.unattributed ? { unattributed: true } : {}),
       ...(question.state === QUESTION_STATE.answered && question.wake ? { answeredBy: question.wake.author || question.wake.authorId } : {})
     }
+  }
+
+  // The user read the question a run holds in a stage and lets it go on the issue, with a whole
+  // reply window from now. False where none is held.
+  approve(runId: string, stage: QuestionStage): boolean {
+    const held = this.store.forRun(runId).find((each) => each.stage === stage && each.state === QUESTION_STATE.asked && !each.posted && !each.approved)
+    if (!held) return false
+    const approved = this.save({ ...held, approved: true, deadline: this.now() + REPLY_WINDOW_MS })
+    this.event(approved, SOURCE_RUN_EVENT.questionApproved, {})
+    this.deps.changed()
+    return true
   }
 
   // The targets whose issues a run waits on a reply from, read every two minutes.
@@ -304,7 +320,8 @@ export class SourceQuestionLoop {
       const write = this.deps.write(question.writeId)
       if (write && write.state !== 'pending') return this.stateOf(this.settle(question, write))
       // Never out in all the time a reply had: the run is the user's again.
-      if (this.now() >= question.deadline && !this.asking.has(question.id)) return this.stateOf(this.unasked(question, '一直没能在事项上提问'))
+      if (this.now() >= question.deadline && !this.asking.has(question.id)) return this.stateOf(this.unasked(question, question.approved ? '一直没能在事项上提问' : '没有确认在事项上提问'))
+      if (!question.approved) return { kind: 'review', question }
       this.post(question)
       return { kind: 'asking' }
     }
@@ -425,4 +442,4 @@ export class SourceQuestionLoop {
 }
 
 // What a service asks of the loop.
-export type QuestionDesk = Pick<SourceQuestionLoop, 'wanted' | 'handled' | 'state' | 'deliver' | 'missed' | 'hold' | 'resume' | 'cancel' | 'view'>
+export type QuestionDesk = Pick<SourceQuestionLoop, 'approve' | 'wanted' | 'handled' | 'state' | 'deliver' | 'missed' | 'hold' | 'resume' | 'cancel' | 'view'>

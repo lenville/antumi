@@ -20,6 +20,9 @@ describe('the automation view', () => {
     ['an analysis waiting to retry', run({ status: 'retry-wait' }), 'working'],
     ['an analysis waiting on a reply on the issue', run({ status: 'waiting-user', reason: 'tracker-reply' }), 'awaiting'],
     ['an analysis holding a reply it cannot attribute', run({ status: 'waiting-user', reason: 'tracker-reply', question: { ...question, unattributed: true } }), 'attention'],
+    // What it would ask waits on the user to read it, not on the issue.
+    ['an analysis holding its question for the user', run({ status: 'waiting-user', reason: 'tracker-reply', question: { ...question, state: 'review', text: 'Which browser?' } }), 'attention'],
+    ['a task holding its question for the user', run({ fix: fix({ state: 'waiting-user', question: { ...question, state: 'review', text: 'Which browser?' } }) }), 'attention'],
     ['an analysis stopped for its issue', run({ status: 'waiting-user', reason: 'issue-changed' }), 'attention'],
     ['an analysis that failed', run({ status: 'failed' }), 'attention'],
     ['an analysis that only answered', run({ status: 'completed' }), null],

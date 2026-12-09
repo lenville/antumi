@@ -3,7 +3,7 @@ import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, type AutoInvestigationRu
 import { selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
 import { SourceRunStopNotice } from './SourceRunStop'
-import { AnalysisQuestion, SourceQuestionNotice } from './SourceQuestion'
+import { AnalysisQuestion, SourceQuestionNotice, SourceQuestionReview } from './SourceQuestion'
 import { autoInvestigationReason, autoInvestigationStatus } from './AutoInvestigationSettings'
 import { automationGroup, fixStateText, fixTone, reworkFacts, settledText, type AutomationTone } from '../source-automation'
 
@@ -24,6 +24,8 @@ export function SourceFixStatus({ info, showTaskLink = true, runId, onContinued 
   const stop = runId && info.state === 'waiting-user' ? info.stop : undefined
   // Waiting on a reply to what it asked on the issue: told as such, not as needing the user.
   const asked = info.state === 'waiting-user' && !stop && info.question?.state === 'asked' ? info.question : undefined
+  // Held until the user has read it and lets it go on the issue.
+  const review = runId && info.state === 'waiting-user' && !stop && info.question?.state === 'review' ? info.question : undefined
   // No longer followed in review: why, in place of the message that said so.
   const settled = info.state === 'ready' && info.settled ? info.settled : undefined
   const tone = fixTone(info)
@@ -34,6 +36,7 @@ export function SourceFixStatus({ info, showTaskLink = true, runId, onContinued 
   </>
   return <AutomationStatus tone={tone} state={fixStateText(info)} facts={reworkFacts(info)}>
     {stop && runId ? <SourceRunStopNotice runId={runId} stop={stop} message={info.message} onContinued={onContinued}>{links}</SourceRunStopNotice>
+      : review && runId ? <SourceQuestionReview runId={runId} stage="execution" question={review}>{links}</SourceQuestionReview>
       : asked ? <SourceQuestionNotice question={asked} updates={info.taskId ? { kind: 'task', id: info.taskId } : undefined}>{links}</SourceQuestionNotice>
       : <>
         {settled ? <p className="source-fix-reason" data-attention={settled.attention || undefined}>{settledText(settled, info.message)}</p>

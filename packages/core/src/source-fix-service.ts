@@ -6,7 +6,7 @@ import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord, type Reopen } from './source-fix-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerdict, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
-import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import { EXPIRED_MESSAGE, REPLY_GOING_ON, REVIEW_MESSAGE, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
 import { HANDBACK_IDS, PULL_VERDICTS, decide, handoffFacts, pullKey, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
 
@@ -441,8 +441,8 @@ export class SourceFixService {
     }
     const state = questions.state({ runId: id, stage: 'execution', target: { kind: 'task', id: task.id }, source: task.source, report: { ...report, question: report.question }, cycle: record.cycle ?? 1 })
     const question = questions.view(id, 'execution')
-    if (state.kind === 'asking' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {
-      const message = state.kind === 'waiting' ? waitingMessage(state.question) : state.kind === 'wake' ? retryingMessage(state.question) : '正在事项上提问'
+    if (state.kind === 'asking' || state.kind === 'review' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {
+      const message = state.kind === 'waiting' ? waitingMessage(state.question) : state.kind === 'wake' ? retryingMessage(state.question) : state.kind === 'review' ? REVIEW_MESSAGE : '正在事项上提问'
       if (record.message !== message || JSON.stringify(record.question) !== JSON.stringify(question)) this.update(record, { message, question })
     } else if (state.kind === 'unasked') settle({ message: unaskedMessage(state.reason) })
     else if (state.kind === 'expired') settle({ message: EXPIRED_MESSAGE })

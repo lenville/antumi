@@ -9,7 +9,7 @@ import { normalizeRepoPath } from './workspace'
 import { SourceInvestigationStore, investigationInstance, type InvestigationRun, type InvestigationSettings } from './source-investigation-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
-import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import { EXPIRED_MESSAGE, REPLY_GOING_ON, REVIEW_MESSAGE, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
 import { HUB_UNFIT } from './source-hub'
 
@@ -692,8 +692,8 @@ export class SourceInvestigationService {
     }
     const state = questions.state({ runId: id, stage: 'analysis', target: { kind: 'conversation', id }, source: conversation.source, report: { ...report, question: report.question } })
     const question = questions.view(id, 'analysis')
-    if (state.kind === 'asking' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {
-      const message = state.kind === 'waiting' ? waitingMessage(state.question) : state.kind === 'wake' ? retryingMessage(state.question) : '正在事项上提问'
+    if (state.kind === 'asking' || state.kind === 'review' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {
+      const message = state.kind === 'waiting' ? waitingMessage(state.question) : state.kind === 'wake' ? retryingMessage(state.question) : state.kind === 'review' ? REVIEW_MESSAGE : '正在事项上提问'
       if (run.message !== message || JSON.stringify(run.question) !== JSON.stringify(question)) this.update(run, { message, question })
     } else if (state.kind === 'unasked') ended('question-not-asked', unaskedMessage(state.reason))
     else if (state.kind === 'expired') ended('reply-expired', EXPIRED_MESSAGE)
@@ -788,6 +788,13 @@ export class SourceInvestigationService {
     this.continuing.add(run.id)
     try { await this.deps.send(run.id, CONTINUE_INSTRUCTION, ref) }
     finally { this.continuing.delete(run.id); void this.tick() }
+  }
+  // The user read what a run would ask on its issue, in either stage, and lets it go.
+  askOnIssue(id: string, stage: 'analysis' | 'execution'): AutoInvestigationRun {
+    this.require(id)
+    if (!this.deps.questions?.approve(id, stage)) throw new Rejection('invalid-params', '这个事项没有等你确认的提问')
+    void this.tick()
+    return AutoInvestigationRun.parse(this.require(id))
   }
   // The user going on from a stop for the issue's change, in whichever stage it is: the issue as it
   // is now becomes the run's start, so the same change does not stop it again.

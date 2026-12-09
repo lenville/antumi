@@ -11,8 +11,9 @@
 // as an option, which can only refuse more.
 export const READ_ONLY_COMMAND_SOURCE = String.raw`
 const READ_ONLY_WINDOWS = typeof process !== 'undefined' && process.platform === 'win32'
-// What a word may hold unquoted. cmd expands %NAME%, so not on Windows.
-const READ_ONLY_BARE = READ_ONLY_WINDOWS ? /^[A-Za-z0-9_.\/:=@,+~-]$/ : /^[A-Za-z0-9_.\/:=@%,+~-]$/
+// What a word may hold unquoted. On Windows no % (cmd expands %NAME%) and no comma: PowerShell
+// passes a,--pre=x on as two arguments, the second an option this never saw.
+const READ_ONLY_BARE = READ_ONLY_WINDOWS ? /^[A-Za-z0-9_.\/:=@+~-]$/ : /^[A-Za-z0-9_.\/:=@%,+~-]$/
 // Inside double quotes the shell still expands $ and backquotes, and reads \ and ! (history).
 // PowerShell also takes curly quotes as quotes and dashes as -, so there only printable ASCII.
 const READ_ONLY_DOUBLE_QUOTED = READ_ONLY_WINDOWS ? /[^\x20-\x7e]|[$\x60\\!%^]/ : /[\x00-\x1f\x7f$\x60\\!]/
@@ -28,6 +29,8 @@ const READ_ONLY_POWERSHELL_ALIASES = new Set(['cat', 'ls', 'echo', 'sort', 'diff
 function readOnlyParts(command) {
   if (typeof command !== 'string' || command.length > 8000) return null
   const parts = [[]]
+  // Which parts read the one before through a pipe, rather than the agent's own input.
+  const piped = [false]
   let text = ''
   let started = false
   let quoted = false
@@ -45,14 +48,17 @@ function readOnlyParts(command) {
     if (char === ' ' || char === '\t') {
       end()
     } else if (char === '\n' || char === ';' || char === '|') {
+      const pipe = char === '|' && next !== '|'
       if (char === '|' && next === '|') at++
       end()
       parts.push([])
+      piped.push(pipe)
     } else if (char === '&') {
       if (next === '&') {
         at++
         end()
         parts.push([])
+        piped.push(false)
       } else if (started && !quoted && text.endsWith('>')) {
         // 2>&1: a redirection, judged as a whole word below.
         text += char
@@ -95,7 +101,7 @@ function readOnlyParts(command) {
   }
   end()
   const out = []
-  for (const part of parts) {
+  for (const [at, part] of parts.entries()) {
     const words = []
     for (let index = 0; index < part.length; index++) {
       const word = part[index]
@@ -110,6 +116,7 @@ function readOnlyParts(command) {
       index++
     }
     if (words.length === 0) return null
+    words.piped = piped[at]
     out.push(words)
   }
   return out
@@ -129,7 +136,7 @@ const READ_ONLY_ANY = () => true
 // git grep reads as flags). None names a prefix of an option that runs or writes (--text would
 // abbreviate blame's --textconv).
 const READ_ONLY_GIT_WORDS = [
-  '--', '-p', '-u', '-s', '-z', '-n', '-l', '-L', '-v', '-q', '-w', '-b', '-i', '-E', '-F', '-P', '-h', '-H', '-c', '-r', '-t',
+  '--', '-p', '-u', '-s', '-z', '-n', '-l', '-L', '-v', '-q', '-w', '-b', '-i', '-E', '-F', '-h', '-H', '-c', '-r', '-t',
   '-a', '-M', '-C', '-B', '-A', '-U', '-e', '-W', '-m', '-g', '-x', '-o', '-S', '-G', '-sb',
   '--oneline', '--stat', '--shortstat', '--numstat', '--dirstat', '--name-only', '--name-status', '--patch', '--no-patch', '--raw',
   '--summary', '--cached', '--staged', '--graph', '--decorate', '--no-decorate', '--all', '--branches', '--tags', '--remotes',
@@ -143,8 +150,8 @@ const READ_ONLY_GIT_WORDS = [
   '--exclude-standard', '--stage', '--recursive', '--full-tree', '--always', '--left-right', '--cherry-pick', '--cherry-mark',
   '--boundary', '--relative', '--minimal', '--histogram', '--patience', '--no-ext-diff', '--no-textconv', '--root', '--parents',
   '--children', '--source', '--date-order', '--topo-order', '--author-date-order', '--numbered', '--email', '--extended-regexp',
-  '--fixed-strings', '--perl-regexp', '--basic-regexp', '--word-regexp', '--invert-match', '--null', '--and', '--or', '--not',
-  '--all-match', '--is-ancestor', '--independent', '--exact-match', '--batch', '--batch-check', '--no-notes', '--cc',
+  '--fixed-strings', '--basic-regexp', '--word-regexp', '--invert-match', '--null', '--and', '--or', '--not',
+  '--all-match', '--is-ancestor', '--independent', '--exact-match', '--no-notes', '--cc',
   '--format', '--pretty', '--author', '--committer', '--grep', '--since', '--until', '--after', '--before', '--date',
   '--max-count', '--skip', '--abbrev', '--diff-filter', '--unified', '--contains', '--merged', '--no-merged', '--points-at', '--sort'
 ]
@@ -153,7 +160,7 @@ const READ_ONLY_GIT_NUMBERS = /^-(\d+|[nUm]\d+|[ABC]\d+|[MCB]\d*%?)$/
 const READ_ONLY_GIT_DIFF = readOnlyOptions('', READ_ONLY_GIT_WORDS, [READ_ONLY_GIT_VALUES, READ_ONLY_GIT_NUMBERS, /^-[SGL]./])
 const READ_ONLY_GIT_OTHER = readOnlyOptions('', READ_ONLY_GIT_WORDS, [READ_ONLY_GIT_VALUES, READ_ONLY_GIT_NUMBERS])
 const READ_ONLY_GIT = {
-  log: READ_ONLY_GIT_DIFF, show: READ_ONLY_GIT_DIFF, diff: READ_ONLY_GIT_DIFF, blame: READ_ONLY_GIT_DIFF, shortlog: READ_ONLY_GIT_DIFF,
+  log: READ_ONLY_GIT_DIFF, show: READ_ONLY_GIT_DIFF, diff: READ_ONLY_GIT_DIFF, blame: READ_ONLY_GIT_DIFF,
   status: READ_ONLY_GIT_OTHER, 'rev-parse': READ_ONLY_GIT_OTHER, 'ls-files': READ_ONLY_GIT_OTHER, 'ls-tree': READ_ONLY_GIT_OTHER,
   grep: READ_ONLY_GIT_OTHER, describe: READ_ONLY_GIT_OTHER, 'merge-base': READ_ONLY_GIT_OTHER, 'cat-file': READ_ONLY_GIT_OTHER,
   stash: READ_ONLY_GIT_DIFF,
@@ -240,25 +247,40 @@ const READ_ONLY_TAIL_WORDS = (args) => args.every((word, index) => !word.startsW
 const READ_ONLY_SED_WORDS = (args) => args[0] === '-n' && /^(?:\d+|\$)(?:,(?:\d+|\$))?p$/.test(args[1] || '') && args.length > 2 &&
   args.slice(2).every((word) => !word.startsWith('-'))
 
-const READ_ONLY_GREP = readOnlyOptions('EFGPiywxvnclLhHsoqrRIabzUT', [
+const READ_ONLY_GREP = readOnlyOptions('EFGiywxvnclLhHsoqrRIabzUT', [
   '--', '-e', '-f', '-A', '-B', '-C', '-m', '-d', '-D', '--include', '--exclude', '--exclude-dir', '--color', '--colour',
   '--ignore-case', '--recursive', '--dereference-recursive', '--line-number', '--count', '--files-with-matches',
   '--files-without-match', '--only-matching', '--invert-match', '--word-regexp', '--line-regexp', '--fixed-strings',
-  '--extended-regexp', '--basic-regexp', '--perl-regexp', '--no-filename', '--with-filename', '--quiet', '--silent', '--null',
+  '--extended-regexp', '--basic-regexp', '--no-filename', '--with-filename', '--quiet', '--silent', '--null',
   '--null-data', '--no-messages', '--byte-offset', '--initial-tab', '--regexp', '--max-count', '--context'
 ], [/^-([ABCm]?\d+)$/, /^--(include|exclude|exclude-dir|color|colour|context|after-context|before-context|max-count|regexp|file|directories|devices|binary-files|label)=/])
+
+const READ_ONLY_JQ_STEP = '(?:\\.[A-Za-z_][A-Za-z0-9_]*|\\[\\d{0,6}\\]|\\["[^"\\\\]*"\\])'
+const READ_ONLY_JQ_PATH = new RegExp('^\\.(?:[A-Za-z_][A-Za-z0-9_]*|\\[\\d{0,6}\\]|\\["[^"\\\\]*"\\])?' + READ_ONLY_JQ_STEP + '*$')
+
+// How many operands a part has: words not starting with -, the values of the options named left out.
+function readOnlyOperands(args, valued) {
+  return args.filter((word, index) => !word.startsWith('-') && !valued.includes(args[index - 1])).length
+}
+// grep with nothing to search but its input: no file, no -r.
+const READ_ONLY_GREP_VALUED = ['-e', '-f', '-A', '-B', '-C', '-m', '-d', '-D', '--include', '--exclude', '--exclude-dir', '--regexp', '--max-count', '--context']
+const READ_ONLY_GREP_INPUT = (args) => args.some((word) => /^-[a-zA-Z]*[rR]/.test(word) || word === '--recursive' || word === '--dereference-recursive') ||
+  readOnlyOperands(args, READ_ONLY_GREP_VALUED) >= (args.some((word) => /^(-e|-f|--regexp|--file)/.test(word)) ? 1 : 2)
+const readOnlyInput = (count, valued = []) => (args) => readOnlyOperands(args, valued) >= count
 
 // Each reading tool, and the options it may be given (any, for those with none that writes or runs
 // anything), with a check of its words where the options are not enough.
 const READ_ONLY_TOOLS = {
-  ls: { options: READ_ONLY_ANY }, cat: { options: READ_ONLY_ANY }, head: { options: READ_ONLY_ANY }, wc: { options: READ_ONLY_ANY },
+  ls: { options: READ_ONLY_ANY }, cat: { options: READ_ONLY_ANY, input: readOnlyInput(1) },
+  head: { options: READ_ONLY_ANY, input: readOnlyInput(1, ['-n', '-c']) }, wc: { options: READ_ONLY_ANY, input: readOnlyInput(1) },
   stat: { options: READ_ONLY_ANY }, du: { options: READ_ONLY_ANY }, df: { options: READ_ONLY_ANY }, which: { options: READ_ONLY_ANY },
   basename: { options: READ_ONLY_ANY }, dirname: { options: READ_ONLY_ANY }, realpath: { options: READ_ONLY_ANY },
   readlink: { options: READ_ONLY_ANY }, pwd: { options: READ_ONLY_ANY }, uname: { options: READ_ONLY_ANY },
-  whoami: { options: READ_ONLY_ANY }, cut: { options: READ_ONLY_ANY }, tr: { options: READ_ONLY_ANY }, cmp: { options: READ_ONLY_ANY },
+  whoami: { options: READ_ONLY_ANY }, cut: { options: READ_ONLY_ANY, input: readOnlyInput(1, ['-d', '-f', '-b', '-c']) },
+  tr: { options: READ_ONLY_ANY, input: () => false }, cmp: { options: READ_ONLY_ANY, input: readOnlyInput(2) },
   diff: { options: READ_ONLY_DIFF }, echo: { options: READ_ONLY_ANY }, true: { options: READ_ONLY_ANY },
   // Not -f or -F: they never end.
-  tail: { options: readOnlyOptions('qvr', ['--', '-n', '-c', '--quiet', '--silent', '--verbose'], [/^-[nc]?\+?\d+[bkmKMG]?$/, /^--(lines|bytes)=\+?\d+$/]), words: READ_ONLY_TAIL_WORDS },
+  tail: { options: readOnlyOptions('qvr', ['--', '-n', '-c', '--quiet', '--silent', '--verbose'], [/^-[nc]?\+?\d+[bkmKMG]?$/, /^--(lines|bytes)=\+?\d+$/]), words: READ_ONLY_TAIL_WORDS, input: readOnlyInput(1, ['-n', '-c']) },
   sed: { options: (word) => word === '-n', words: READ_ONLY_SED_WORDS },
   // printf -v sets a variable instead of printing, and its name may run a command: -v 'a[$(id)]'.
   printf: { options: READ_ONLY_ANY, words: (args) => args.length > 0 && !args[0].startsWith('-') },
@@ -272,9 +294,10 @@ const READ_ONLY_TOOLS = {
       '--column', '--byte-offset', '--stats', '--no-messages', '--glob', '--iglob', '--type', '--type-not', '--max-count',
       '--max-depth', '--context', '--after-context', '--before-context', '--regexp', '--sort', '--sortr', '--color', '--replace',
       '--max-columns', '--max-filesize'
-    ], [/^-[ABCmMdj]\d+$/, /^--(glob|iglob|type|type-not|max-count|max-depth|context|after-context|before-context|regexp|sort|sortr|color|replace|max-columns|max-filesize|threads|encoding|engine)=/])
+    ], [/^-[ABCmMdj]\d+$/, /^--(glob|iglob|type|type-not|max-count|max-depth|context|after-context|before-context|regexp|sort|sortr|color|replace|max-columns|max-filesize|threads|encoding)=/])
   },
-  grep: { options: READ_ONLY_GREP }, egrep: { options: READ_ONLY_GREP }, fgrep: { options: READ_ONLY_GREP },
+  grep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT }, egrep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT },
+  fgrep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT },
   find: {
     options: readOnlyOptions('', [
       '--', '-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex', '-regextype', '-type', '-xtype',
@@ -304,21 +327,26 @@ const READ_ONLY_TOOLS = {
       '--', '-k', '-t', '--key', '--field-separator', '--numeric-sort', '--general-numeric-sort', '--human-numeric-sort',
       '--month-sort', '--version-sort', '--random-sort', '--reverse', '--unique', '--ignore-case', '--ignore-leading-blanks',
       '--dictionary-order', '--stable', '--check', '--zero-terminated'
-    ], [/^-k[0-9.,a-zA-Z]+$/, /^-t.$/, /^--(key|field-separator|sort)=/])
+    ], [/^-k[0-9.,a-zA-Z]+$/, /^-t.$/, /^--(key|field-separator|sort)=/]),
+    input: readOnlyInput(1, ['-k', '-t', '--key', '--field-separator'])
   },
   uniq: {
     options: readOnlyOptions('cdiuDz', [
       '-f', '-s', '-w', '--count', '--repeated', '--unique', '--ignore-case', '--zero-terminated', '--all-repeated', '--group',
       '--skip-fields', '--skip-chars', '--check-chars'
     ], [/^-[fsw]\d+$/, /^--(skip-fields|skip-chars|check-chars|all-repeated|group)=/]),
-    words: readOnlyUniq
+    words: readOnlyUniq,
+    input: readOnlyInput(1, ['-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'])
   },
+  // jq only to pick a path out (.a.b[0], .[]): its language loops (range, recurse, def), builds
+  // strings of any size and runs regular expressions that backtrack, and -f reads it from a file.
   jq: {
-    options: readOnlyOptions('rcesnSjaCMR', [
-      '--', '--arg', '--argjson', '--slurpfile', '--rawfile', '--args', '--jsonargs', '-f', '--from-file', '--indent',
+    options: readOnlyOptions('rcesnSjaCM', [
       '--raw-output', '--compact-output', '--slurp', '--null-input', '--sort-keys', '--tab', '--exit-status', '--join-output',
-      '--raw-input', '--ascii-output', '--seq', '--color-output', '--monochrome-output', '--raw-output0'
-    ], [])
+      '--ascii-output', '--color-output', '--monochrome-output', '--raw-output0'
+    ], []),
+    words: (args) => READ_ONLY_JQ_PATH.test(args.find((word) => !word.startsWith('-')) || ''),
+    input: (args) => args.includes('-n') || args.includes('--null-input') || readOnlyOperands(args, []) >= 2
   },
   git: { options: READ_ONLY_ANY, words: readOnlyGit },
   gh: { options: READ_ONLY_ANY, words: readOnlyGh }
@@ -330,12 +358,20 @@ const READ_ONLY_TOOLS = {
 //
 // On Windows no word is a cmd switch (sort /O writes a file) or a UNC path (//host/share, which
 // reaches that host and hands it the user's NTLM hash), and PowerShell's own commands get no options.
+//
+// Nothing that never ends either: no device or process file (/dev/zero, /proc/self/fd/0) but
+// /dev/null, no backreference (\1: grep backtracks on it without end), and a tool that would read
+// the agent's own input, which may never close, only from a pipe: given no file of its own (cat
+// alone, grep x), or - for one.
 function readOnlyCommand(command) {
   const parts = readOnlyParts(command)
   if (!parts) return false
-  return parts.every(([tool, ...args]) => {
+  return parts.every((part) => {
+    const [tool, ...args] = part
     const spec = Object.prototype.hasOwnProperty.call(READ_ONLY_TOOLS, tool) ? READ_ONLY_TOOLS[tool] : null
     if (!spec) return false
+    if (args.some((word) => (/(?:^|=)\/(?:dev|proc)\//.test(word) && word !== '/dev/null') || /\\[1-9]/.test(word))) return false
+    if (!part.piped && (args.includes('-') || (spec.input && !spec.input(args)))) return false
     if (READ_ONLY_WINDOWS && args.some((word) => word.startsWith('/') || word.includes('//') ||
       (READ_ONLY_POWERSHELL_ALIASES.has(tool) && word.startsWith('-')))) return false
     if (!args.every((word) => !word.startsWith('-') || word === '-' || spec.options(word))) return false

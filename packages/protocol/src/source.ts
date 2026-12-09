@@ -152,7 +152,9 @@ export const SourceRunQuestion = z.object({
   // it on from the issue's updates.
   unattributed: z.boolean().optional(),
   // Who answered, by the name the tracker gives.
-  answeredBy: z.string().max(500).optional()
+  answeredBy: z.string().max(500).optional(),
+  // With state review: what the agent would ask, held until the user lets it go on the issue.
+  text: z.string().max(20000).optional()
 })
 export type SourceRunQuestion = z.infer<typeof SourceRunQuestion>
 
