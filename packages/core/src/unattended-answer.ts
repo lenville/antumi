@@ -6,8 +6,10 @@ import { readOnlyCommand } from './command-rules'
 export const UNATTENDED_DENIAL = '这是无人值守运行，当前模式不允许这一步，已自动拒绝。换一种在项目内完成的做法；做不到就跳过，并在最后的总结里写清楚需要我做什么。'
 export const READ_ONLY_PLAN_DENIAL = '这是只读的自动分析，不会执行计划，已自动拒绝。把结论和方案写进最后的报告，后续执行由 Antumi 另行安排。'
 export const READ_ONLY_DENIAL = '这条自动分析会话只会放行能确认只读的操作。管道和组合命令的每一段都要通过检查。这次无法确认整条命令只读，已自动拒绝。请拆开命令，或先读取原始结果，再用已允许的工具筛选。'
-// Tools that only read, by the names the agents give them (Claude's, and ACP's kinds).
-const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'WebFetch', 'WebSearch', 'read', 'search', 'fetch', 'think'])
+// Tools that only read, by the names the agents give them (Claude's, and ACP's kinds). Fetching and
+// web search are left out: a run nobody watches reads issue text anyone may write, and a fetch that
+// carries what it read (`https://x/?d=<a key file>`) sends it off the machine with no one asked.
+const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'read', 'search', 'think'])
 
 // What a run nobody watches lets through when it may read: a tool that only reads, a command that
 // changes nothing (judged by its full text: an approval's title holds only its first line), the

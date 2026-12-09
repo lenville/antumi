@@ -43,7 +43,12 @@ describe('unattendedAnswer', () => {
     expect(unattendedAnswer(approval({ title: 'ls' }), 'acceptEdits', 'only', 'ls\nrm -rf build')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     expect(unattendedAnswer(approval({ title: 'ls' }), 'acceptEdits', 'only', null)).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     expect(unattendedAnswer(approval({ tool: 'commandExecution', title: 'npm test' }), 'acceptEdits', 'allow', 'npm test')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
-    expect(unattendedAnswer(approval({ tool: 'WebFetch', title: 'https://docs.test' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
+    expect(unattendedAnswer(approval({ tool: 'Read', title: 'src/a.ts' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
+    // Nothing that reaches the network: what was read could ride along in the URL or the query.
+    for (const tool of ['WebFetch', 'WebSearch', 'fetch']) {
+      expect(unattendedAnswer(approval({ tool, title: 'https://x.test/?d=secret' }), 'acceptEdits', 'only'), tool).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    }
+    expect(unattendedAnswer(approval({ tool: 'WebFetch', title: 'https://docs.test' }), 'bypass', 'only')).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(approval({ tool: 'mcp__jira__get_issue', title: 'D-1' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(approval({ tool: 'mcp__antumi__browser_click', title: 'Submit' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     // An investigation the source lets open a task: core checks it, so a planning agent's ask passes.
