@@ -20,11 +20,29 @@ function readOnlySearch(command) {
   return SEARCH_PATHS.test(args.slice(pattern[0].length))
 }
 
+// A flag that writes a file or runs a program: rg --pre=sh runs every file it searches through sh,
+// git grep -O<cmd> opens them with <cmd>, tree -o and git --output write. Short flags are matched
+// inside a cluster, long ones abbreviated (git takes --open for --open-files-in-pager).
+const WRITING_FLAGS = {
+  rg: /^--pre(-glob)?(=|$)/,
+  tree: /^(-[a-zA-Z]*o|--output)/,
+  git: /^(--output|-[a-zA-Z]*O|--open-files-in-pager)/
+}
+const WRITING_LONG_OPTIONS = { git: ['output', 'open-files-in-pager'] }
+
+function writes(tool, word) {
+  if (WRITING_FLAGS[tool] && WRITING_FLAGS[tool].test(word)) return true
+  const name = /^--([^=]+)/.exec(word)
+  return !!name && !!WRITING_LONG_OPTIONS[tool] && WRITING_LONG_OPTIONS[tool].some((option) => option.startsWith(name[1]))
+}
+
 function readOnlyCommand(command) {
   if (typeof command !== 'string' || /[;&<>\x60$\\\r\n\0]/.test(command)) return false
   if (command.includes('|')) return readOnlySearch(command)
   if (!/^(?:[^'"]|"[^"]*"|'[^']*')*$/.test(command)) return false
-  const words = command.trim().split(/\s+/)
+  // Judge each word as the shell passes it on: "-exec" quoted is still -exec.
+  const words = command.trim().split(/\s+/).map((word) => word.replace(/["']/g, ''))
+  if (words.slice(1).some((word) => writes(words[0], word))) return false
   if (words[0] === 'git') return GIT_READS.has(words[1]) && (words[1] !== 'branch' || words.length === 2)
   if (words[0] === 'find') return !words.some((word) => FIND_ACTIONS.test(word))
   return READ_COMMANDS.has(words[0])

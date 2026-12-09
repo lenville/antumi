@@ -107,6 +107,10 @@ describe('Antumi extension for Pi', () => {
       'rg "a|b" | head', 'rg "a|b" > out.txt', 'rg "a|b" < in.txt', 'rg "a|b"; echo hello',
       'rg "a|$HOME"', 'rg "a|$(echo beta)"', 'rg "unterminated|pattern', 'rg "a|b" \\',
       'rg "a|b"' + '\n' + 'echo hello', 'rg "a|b"' + '\r' + 'echo hello', 'rg "a|b" --help',
+      // Flags that run a program or write a file, quoted, clustered or abbreviated as well.
+      'rg --pre=sh x .', 'rg --pre sh x .', 'rg "--pre=sh" x .', 'git grep -Osh -e x', 'git grep -nOsh -e x',
+      'git grep --open-files-in-pager=sh -e x', 'git grep --open=sh -e x', 'git diff --output=x', 'git log --out=x',
+      'tree -o out', 'tree -ao out', 'find . "-exec" sh -c id {} +',
     ]) expect(await blocked('bash', { command })).toContain('只读命令')
     const modeLabel = mode === 'plan' ? '规划模式' : '只读模式'
     expect(await blocked('edit', { path: 'a' })).toContain(modeLabel)

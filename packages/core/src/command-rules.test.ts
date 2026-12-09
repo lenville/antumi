@@ -100,7 +100,14 @@ describe('readOnlyCommand', () => {
       'npm test', 'git push', 'git checkout main', 'git branch new-feature', 'git -c core.pager=sh log', 'git log --output=x',
       'gh api repos/x -X POST', 'gh pr checkout 3', 'find . -delete', 'find . -exec rm {} ;', 'rg --pre ./x foo', 'sort -o out in',
       'echo hi > file', 'cat x >> y', 'ls; rm -rf build', 'ls && curl evil.test', 'cat $(which sh)', 'ls `pwd`', 'sleep 5 &',
-      'FOO=1 ls', 'python3 -c "print(1)"', 'cat "unclosed', ''
+      'FOO=1 ls', 'python3 -c "print(1)"', 'cat "unclosed', '',
+      // Flags that run a program or write a file, clustered, abbreviated or quoted.
+      'git grep -Osh -e x', 'git grep -nOsh -e x', 'git grep --open=sh -e x', 'git grep --open-files-in-pager=sh -e x',
+      'git log --out=x', 'git diff --outp x', 'rg "--pre=sh" x .', 'tree -ao out', 'tree -o out',
+      'sort --compress-program=sh in', 'sort --compress=sh in', 'sort --out=x in', 'uniq in out', 'uniq -f 1 in out'
     ]) expect(readOnlyCommand(command), command).toBe(false)
+    for (const command of ['git log --oneline -5', 'sort -u in | uniq -c', 'uniq -f 1 in', 'uniq in 2>/dev/null', 'tree -a src']) {
+      expect(readOnlyCommand(command), command).toBe(true)
+    }
   })
 })

@@ -196,12 +196,37 @@ const READ_COMMANDS = new Set([
   'du', 'df', 'find', 'sort', 'uniq', 'cut', 'tr', 'diff', 'cmp', 'basename', 'dirname', 'realpath', 'readlink',
   'jq', 'echo', 'printf', 'true', 'whoami', 'uname', 'git', 'gh'
 ])
+// Short flags are matched inside a cluster too: `git grep -nOsh` is `-n -Osh`, `tree -ao f` is `-a -o f`.
 const WRITING_FLAGS: Record<string, RegExp> = {
   find: /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/,
   rg: /^--pre(-glob)?(=|$)/,
-  sort: /^(-[a-zA-Z]*o|--output)/,
-  tree: /^(-o|--output)/,
-  git: /^(--output|-O$|--open-files-in-pager)/
+  sort: /^(-[a-zA-Z]*o|--output|--compress-program)/,
+  tree: /^(-[a-zA-Z]*o|--output)/,
+  git: /^(--output|-[a-zA-Z]*O|--open-files-in-pager)/
+}
+// Long options git and GNU getopt take abbreviated, so `--open=sh` is `--open-files-in-pager=sh`.
+const WRITING_LONG_OPTIONS: Record<string, readonly string[]> = {
+  git: ['output', 'open-files-in-pager'],
+  sort: ['output', 'compress-program']
+}
+function writes(tool: string, arg: string): boolean {
+  if (WRITING_FLAGS[tool]?.test(arg)) return true
+  const name = /^--([^=]+)/.exec(arg)?.[1]
+  return !!name && !!WRITING_LONG_OPTIONS[tool]?.some((option) => option.startsWith(name))
+}
+// GNU uniq writes its second operand: `uniq in out`. These flags take the next word as a number.
+const UNIQ_VALUE_FLAGS = new Set(['-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'])
+function uniqOperands(args: readonly string[]): number {
+  let count = 0
+  for (const [index, arg] of args.entries()) {
+    const previous = args[index - 1] ?? ''
+    if (arg.startsWith('-') && arg !== '-') continue
+    // A redirection readsOnly already vetted, and the target a bare `>` or `&>` names.
+    if (/^\d?>>?|^&>/.test(arg) || /^(\d?>>?|&>)$/.test(previous)) continue
+    if (UNIQ_VALUE_FLAGS.has(previous)) continue
+    count++
+  }
+  return count
 }
 const GIT_READS = new Set(['log', 'diff', 'show', 'status', 'blame', 'rev-parse', 'ls-files', 'ls-tree', 'grep', 'describe', 'shortlog', 'cat-file', 'merge-base'])
 // Subcommands that only list when given no more than these flags.
@@ -225,11 +250,12 @@ function readsOnly(words: readonly string[]): boolean {
   const [tool = '', ...args] = words
   if (!READ_COMMANDS.has(tool)) return false
   for (const [index, arg] of args.entries()) {
-    if (WRITING_FLAGS[tool]?.test(arg)) return false
+    if (writes(tool, arg)) return false
     if (!/^\d?>>?/.test(arg) && arg !== '&>') continue
     const target = /^\d?>>?(.+)$/.exec(arg)?.[1] ?? args[index + 1] ?? ''
     if (!/^(&\d|\/dev\/null)$/.test(target)) return false
   }
+  if (tool === 'uniq' && uniqOperands(args) > 1) return false
   if (tool === 'git') {
     // -C <dir> picks the repository; any other flag first (-c core.pager=…) could run a program.
     const rest = args[0] === '-C' ? args.slice(2) : args[0] === '--no-pager' ? args.slice(1) : args
