@@ -129,10 +129,14 @@ describe('questions on the issue', () => {
     // What the user reads before it goes, and nothing yet waited on on the issue.
     expect(loop.view(runId, 'analysis')).toMatchObject({ state: 'review', text: 'Which browser shows it?', url: null })
     expect(loop.awaiting()).toEqual([])
-    expect(loop.approve(runId, 'execution')).toBe(false)
+    const id = loop.view(runId, 'analysis')?.id ?? ''
+    expect(id).not.toBe('')
+    expect(loop.approve(runId, 'execution', id)).toBe(false)
+    // Only the question the user read.
+    expect(loop.approve(runId, 'analysis', 'another-question')).toBe(false)
     clock += 60_000
-    expect(loop.approve(runId, 'analysis')).toBe(true)
-    expect(loop.approve(runId, 'analysis')).toBe(false)
+    expect(loop.approve(runId, 'analysis', id)).toBe(true)
+    expect(loop.approve(runId, 'analysis', id)).toBe(false)
     expect(loop.state(subject())).toEqual({ kind: 'asking' })
     await settled()
     expect(asked.map((request) => request.text)).toEqual(['Which browser shows it?'])
@@ -144,9 +148,10 @@ describe('questions on the issue', () => {
   it('hands a question nobody let go back to the user at its deadline, never posting it', async () => {
     loop = new SourceQuestionLoop(store, deps(), () => clock)
     loop.state(subject())
+    const id = loop.view(runId, 'analysis')?.id ?? ''
     clock += REPLY_WINDOW_MS
     expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没有确认在事项上提问' })
-    expect(loop.approve(runId, 'analysis')).toBe(false)
+    expect(loop.approve(runId, 'analysis', id)).toBe(false)
     await settled()
     expect(asked).toHaveLength(0)
   })

@@ -53,6 +53,8 @@ type Deps = {
   // Starts the agent again where core's stop ended its process.
   resume?(id: string): Promise<void>
   continueFix?(id: string): Promise<void>
+  // The user's go-ahead for a task that waits on it: to start, or to deliver what was checked.
+  approveFix?(id: string, step: 'start' | 'deliver', revision?: string): void
   // The analysis went on from these facts: a task it opened starts from them too.
   analysisContinued?(id: string, startFacts: SourceRunFacts | undefined): void
   // Asking on the issue when the analysis needs input, by the report it saved.
@@ -789,10 +791,17 @@ export class SourceInvestigationService {
     try { await this.deps.send(run.id, CONTINUE_INSTRUCTION, ref) }
     finally { this.continuing.delete(run.id); void this.tick() }
   }
-  // The user read what a run would ask on its issue, in either stage, and lets it go.
-  askOnIssue(id: string, stage: 'analysis' | 'execution'): AutoInvestigationRun {
+  // The user lets the run's task start, or its checked change go out.
+  approveFix(id: string, step: 'start' | 'deliver', revision?: string): AutoInvestigationRun {
     this.require(id)
-    if (!this.deps.questions?.approve(id, stage)) throw new Rejection('invalid-params', '这个事项没有等你确认的提问')
+    if (!this.deps.approveFix) throw new Rejection('invalid-configuration', '自动执行尚未就绪')
+    this.deps.approveFix(id, step, revision)
+    return AutoInvestigationRun.parse(this.require(id))
+  }
+  // The user read what a run would ask on its issue, in either stage, and lets it go.
+  askOnIssue(id: string, stage: 'analysis' | 'execution', question: string): AutoInvestigationRun {
+    this.require(id)
+    if (!this.deps.questions?.approve(id, stage, question)) throw new Rejection('invalid-params', '这个提问已经不在等你确认，请重新查看')
     void this.tick()
     return AutoInvestigationRun.parse(this.require(id))
   }

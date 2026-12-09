@@ -51,12 +51,12 @@ describe('a Claude whose reads go through unasked', () => {
   it('loads no MCP server but those it is given, nor the account\'s connectors or the user\'s browser', () => {
     const launch = { providerSessionId: 's1', resume: false, handoffPath: null, extraProjects: [], userBrowser: false, userMcp: [{ name: 'jira', type: 'stdio' as const, command: 'node', args: ['mcp.mjs'] }] }
     const { args, env } = claudeCommand({ ...launch, unwatched: true })
-    expect(args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--no-chrome', '--setting-sources', 'user']))
-    // Not a project's settings, whose hooks run at start and whose allow rules skip Antumi's asking.
-    expect(JSON.parse(args[args.indexOf('--settings') + 1]!)).toEqual({ disableAllHooks: true })
-    const remembering = claudeCommand({ ...launch, unwatched: true, nativeMemory: 'off' }).args
-    expect(remembering.filter((arg) => arg === '--settings')).toHaveLength(1)
-    expect(JSON.parse(remembering[remembering.indexOf('--settings') + 1]!)).toMatchObject({ disableAllHooks: true, autoMemoryEnabled: false })
+    // No settings file, whose hooks run at start and whose allow rules skip Antumi's asking; nor
+    // skills, whose allowed-tools do too. What it keeps of the user's comes as a file of its own.
+    expect(args[args.indexOf('--setting-sources') + 1]).toBe('')
+    expect(args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--no-chrome', '--disable-slash-commands']))
+    expect(args).not.toContain('--settings')
+    expect(claudeCommand({ ...launch, unwatched: true, nativeMemory: 'off' }).args).not.toContain('--settings')
     expect(env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' })
     const attended = claudeCommand(launch)
     expect(attended.args).not.toContain('--strict-mcp-config')

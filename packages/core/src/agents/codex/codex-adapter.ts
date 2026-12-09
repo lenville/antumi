@@ -8,6 +8,7 @@ import { codexAccounts, codexDefaultHome } from './codex-account'
 import { codexCommand } from './codex-command'
 import { prepareCodexLockdown } from './codex-lockdown'
 import { prepareCodexHistory } from './codex-history'
+import { prepareCodexUnwatched } from './codex-unwatched'
 import { codexProviderModels } from './codex-provider'
 import { codexTranscripts } from './codex-transcripts'
 import { codexAuthentication, hasCodexCredentials, readCodexUsage, useCodexResetCredit } from './codex-usage'
@@ -22,7 +23,8 @@ export const codex: AgentAdapter = {
   command: codexCommand,
   launch: {
     mcp: (server) => server,
-    prepare: (stage, _mcp, launch) => launch.lockdown ? prepareCodexLockdown(stage, launch) : prepareCodexHistory(stage, launch),
+    // Nobody watching: on a copy of the user's config with no trusted project, MCP server or hook of its own.
+    prepare: async (stage, _mcp, launch) => launch.lockdown ? prepareCodexLockdown(stage, launch) : prepareCodexUnwatched(stage, launch, await prepareCodexHistory(stage, launch)),
     ready: async () => {}
   },
   providerModels: codexProviderModels,

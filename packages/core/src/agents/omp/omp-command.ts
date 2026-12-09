@@ -31,7 +31,8 @@ export function ompExtensionConfig(launch: AgentLaunch, readyFile: string): OmpE
     noEdit: [...(fenced?.dirs ?? []), ...(launch.references ?? []), ...(knowledgeBase && !knowledgeBase.write ? [knowledgeBase.path] : [])],
     workDirs: [...launch.extraProjects, ...(knowledgeBase?.write ? [knowledgeBase.path] : [])],
     readTools: mcp ? antumiReadTools(todos).map((tool) => ompMcpToolName(RESERVED_MCP_SERVER_NAME, tool)) : [],
-    readyFile
+    readyFile,
+    ...(launch.unwatched ? { offline: true } : {})
   }
 }
 

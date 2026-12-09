@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, type AutoInvestigationRun, type SourceFixInfo } from '@antumi/protocol'
-import { selectTask, useCore } from '../core-store'
+import { perform, selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
 import { SourceRunStopNotice } from './SourceRunStop'
 import { AnalysisQuestion, SourceQuestionNotice, SourceQuestionReview } from './SourceQuestion'
@@ -16,6 +16,27 @@ export function AutomationStatus({ tone, state, facts = [], children }: { tone: 
       {facts.map((fact) => <span key={fact} className="source-fix-fact">{fact}</span>)}
     </div>
     {children}
+  </div>
+}
+
+// A task that waits on the user's go-ahead: to start, or to push what was checked. Why, and the way on.
+function FixApproval({ runId, step, revision, message, onContinued, children }: { runId: string; step: 'start' | 'deliver'; revision?: string; message: string | null; onContinued?: (run: AutoInvestigationRun) => void; children?: ReactNode }) {
+  const [busy, setBusy] = useState(false)
+  const approve = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const run = await perform((rpc) => rpc.call('sources.approveFix', { id: runId, step, ...(revision ? { revision } : {}) }))
+      if (run) onContinued?.(run)
+    } finally { setBusy(false) }
+  }
+  return <div className="source-run-stop">
+    <p className="source-fix-reason" data-attention>{message || t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')}</p>
+    <div className="source-fix-actions">
+      {busy ? <span className="muted">{t('SourceRunStop.continuing')}</span>
+        : <button type="button" className="button" data-tooltip={t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')} onClick={() => void approve()}>{t(step === 'start' ? 'SourceFix.approveStart' : 'SourceFix.approveDeliver')}</button>}
+      {children}
+    </div>
   </div>
 }
 
@@ -36,6 +57,7 @@ export function SourceFixStatus({ info, showTaskLink = true, runId, onContinued 
   </>
   return <AutomationStatus tone={tone} state={fixStateText(info)} facts={reworkFacts(info)}>
     {stop && runId ? <SourceRunStopNotice runId={runId} stop={stop} message={info.message} onContinued={onContinued}>{links}</SourceRunStopNotice>
+      : runId && info.state === 'waiting-user' && info.approval ? <FixApproval runId={runId} step={info.approval} revision={info.revision} message={info.message} onContinued={onContinued}>{links}</FixApproval>
       : review && runId ? <SourceQuestionReview runId={runId} stage="execution" question={review}>{links}</SourceQuestionReview>
       : asked ? <SourceQuestionNotice question={asked} updates={info.taskId ? { kind: 'task', id: info.taskId } : undefined}>{links}</SourceQuestionNotice>
       : <>

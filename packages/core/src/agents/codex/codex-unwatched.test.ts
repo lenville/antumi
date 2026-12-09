@@ -1,0 +1,48 @@
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import type { AgentLaunch, AgentStage } from '../agent-adapter'
+import { prepareCodexUnwatched } from './codex-unwatched'
+
+const base: AgentLaunch = { providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] }
+let root: string
+let account: string
+let stage: AgentStage
+beforeEach(() => {
+  root = mkdtempSync(path.join(os.tmpdir(), 'antumi-codex-unwatched-'))
+  account = path.join(root, 'account')
+  mkdirSync(account)
+  stage = { sessionsRoot: path.join(root, 'sessions'), conversationId: 'conversation', stageId: 'stage', planOnly: false }
+})
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+it('runs on the user\'s config without trusted projects, MCP servers, hooks or web search', async () => {
+  writeFileSync(path.join(account, 'config.toml'), 'model = "gpt-x"\n[projects."/repo"]\ntrust_level = "trusted"\n[mcp_servers.x]\ncommand = "x"\n[hooks]\nstop = "x"\n')
+  writeFileSync(path.join(account, 'AGENTS.md'), 'be brief')
+  writeFileSync(path.join(account, 'auth.json'), '{}')
+  const prepared = await prepareCodexUnwatched(stage, { ...base, unwatched: true, account: { id: 'work', env: { CODEX_HOME: account } } }, {})
+  const home = prepared.env?.CODEX_HOME ?? ''
+  expect(home).not.toBe(account)
+  expect(readFileSync(path.join(home, 'config.toml'), 'utf8').trim()).toBe('model = "gpt-x"')
+  expect(readFileSync(path.join(home, 'AGENTS.md'), 'utf8')).toBe('be brief')
+  // The user's threads and credentials, linked rather than copied.
+  expect(lstatSync(path.join(home, 'auth.json')).isSymbolicLink()).toBe(true)
+  expect(lstatSync(path.join(home, 'sessions')).isSymbolicLink()).toBe(true)
+  expect(existsSync(path.join(account, 'sessions'))).toBe(true)
+  expect(prepared.env?.CODEX_SQLITE_HOME).toBe(account)
+  expect(prepared.args).toEqual(['-c', `sqlite_home=${JSON.stringify(account)}`, '-c', `log_dir=${JSON.stringify(path.join(account, 'log'))}`, '-c', 'web_search="disabled"'])
+})
+
+it('builds on the isolated history home, and leaves a watched run as it was', async () => {
+  const earlier = { env: { CODEX_HOME: account, CODEX_SQLITE_HOME: account }, args: ['-c', 'sqlite_home="h"'] }
+  expect(await prepareCodexUnwatched(stage, base, earlier)).toBe(earlier)
+  const prepared = await prepareCodexUnwatched(stage, { ...base, unwatched: true }, earlier)
+  expect(prepared.env).toMatchObject({ CODEX_SQLITE_HOME: account })
+  expect(prepared.args).toEqual(['-c', 'sqlite_home="h"', '-c', 'web_search="disabled"'])
+})
+
+it('does not start on a config it cannot read', async () => {
+  writeFileSync(path.join(account, 'config.toml'), '[[broken')
+  await expect(prepareCodexUnwatched(stage, { ...base, unwatched: true, account: { id: 'work', env: { CODEX_HOME: account } } }, {})).rejects.toMatchObject({ reason: 'codex-config-unreadable' })
+})

@@ -3,6 +3,7 @@ import { parseClaudeQuick } from '../../model-metering'
 import type { AgentAdapter } from '../agent-adapter'
 import { claudeAccounts, claudeDefaultHome } from './claude-account'
 import { claudeCommand } from './claude-command'
+import { prepareClaudeUnwatched } from './claude-unwatched'
 import { claudeProviderModels, matchClaudeProviderModel } from './claude-provider'
 import { CLAUDE_MODE_NAMES, ClaudeStream } from './claude-stream'
 import { claudeTranscripts } from './claude-transcripts'
@@ -15,6 +16,11 @@ export const claude: AgentAdapter = {
   createDriver: (stageId, options) => new ClaudeStream(stageId, options),
   discoversCommands: true,
   command: claudeCommand,
+  launch: {
+    mcp: (server) => server,
+    prepare: (stage, _mcp, launch) => prepareClaudeUnwatched(stage, launch),
+    ready: async () => {}
+  },
   providerModels: claudeProviderModels,
   matchProviderModel: matchClaudeProviderModel,
   permissionModes: Object.keys(CLAUDE_MODE_NAMES),

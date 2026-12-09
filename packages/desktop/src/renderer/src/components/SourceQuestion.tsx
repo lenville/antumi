@@ -33,7 +33,7 @@ export function SourceQuestionReview({ runId, stage, question, children }: { run
   const ask = async () => {
     if (busy) return
     setBusy(true)
-    try { await perform((rpc) => rpc.call('sources.askOnIssue', { id: runId, stage })) }
+    try { await perform((rpc) => rpc.call('sources.askOnIssue', { id: runId, stage, question: question.id ?? '' })) }
     finally { setBusy(false) }
   }
   return <div className="source-question">

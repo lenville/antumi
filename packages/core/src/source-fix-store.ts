@@ -21,7 +21,10 @@ export type Reopen = z.infer<typeof Reopen>
 const Handbacks = z.object({ counts: z.record(z.string(), z.number().int().nonnegative()), checks: z.array(z.string()).max(500), reviews: z.array(z.string()).max(500),
   merged: z.array(z.string()).max(100).optional().catch(undefined), noted: z.array(z.string()).max(500).optional().catch(undefined) })
 
-const Record = SourceFixInfo.extend({ id: z.string().uuid(), attempts: z.number().int().nonnegative(), revision: z.string().nullable(), transferred: z.boolean().optional(), reportAt: z.number().optional(), awaitsAnswer: z.boolean().optional(), awaitsReply: z.boolean().optional(), proposal: SourceTaskProposal.optional(), startFacts: SourceRunFacts.optional().catch(undefined), startPending: z.boolean().optional(), interrupted: z.boolean().optional(), continueRef: z.string().optional(),
+const Record = SourceFixInfo.extend({ id: z.string().uuid(), attempts: z.number().int().nonnegative(), revision: z.string().nullable(), transferred: z.boolean().optional(), reportAt: z.number().optional(), awaitsAnswer: z.boolean().optional(), awaitsReply: z.boolean().optional(),
+  // The user let the task start, and let the revision named go out (approve).
+  startApproved: z.boolean().optional(), deliverApproved: z.string().optional(),
+  proposal: SourceTaskProposal.optional(), startFacts: SourceRunFacts.optional().catch(undefined), startPending: z.boolean().optional(), interrupted: z.boolean().optional(), continueRef: z.string().optional(),
   // After the handover (docs/SOURCE-AUTO-INVESTIGATION.md, 交接之后): the round the task is in (1 when
   // absent), the issue as it was handed over, and as last seen. Unreadable, they read as not there.
   cycle: z.number().int().positive().optional().catch(undefined), handoff: HandoffFacts.optional().catch(undefined), observed: HandoffFacts.optional().catch(undefined),

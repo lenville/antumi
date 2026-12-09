@@ -53,7 +53,7 @@ describe('Antumi extension for omp', () => {
         'git diff HEAD', 'git status', 'ls -la', 'rg TODO src', 'find . -name "*.ts"',
         'rg -n "alpha|beta" README.md', 'grep -nE "(a|b)" "file name"', 'rg -in -e "a|b" src',
         // Each part of a pipe or a list is held to the same whitelist.
-        'find . -name "a|b"', 'rg foo | head', 'rg "a|b" | head', 'rg "a|b"; echo hello', 'rg "a|b"' + '\n' + 'echo hello',
+        'find . -name "a|b"', 'rg foo src | head', 'rg "a|b" src | head', 'rg "a|b" src; echo hello', 'rg "a|b" src' + '\n' + 'echo hello',
       ]) expect(await blocked('bash', { command })).toBeNull()
       const singleQuoted = await blocked('bash', { command: "rg -n 'alpha|beta' README.md" })
       if (process.platform === 'win32') expect(singleQuoted).toContain('只读命令')

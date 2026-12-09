@@ -159,7 +159,8 @@ describe('Antumi management MCP', () => {
     expect(listed?.result).toMatchObject({ tools: expect.arrayContaining(Object.values(MANAGEMENT_TOOLS).map((name) => expect.objectContaining({ name }))) })
     for (const entry of tools) {
       const readOnly = MANAGEMENT_READ_TOOLS.includes(entry.spec.name)
-      expect(antumiReadTools(true).includes(entry.spec.name)).toBe(readOnly)
+      // Skill search reads, but from the network: a run nobody watches does not get it unasked.
+      expect(antumiReadTools(true).includes(entry.spec.name)).toBe(readOnly && entry.spec.name !== MANAGEMENT_TOOLS.skillSearch)
       expect(entry.spec.annotations.readOnlyHint).toBe(readOnly)
       const edit = MANAGEMENT_EDIT_TOOLS.includes(entry.spec.name)
       expect(entry.spec.annotations.idempotentHint).toBe(readOnly || edit || entry.spec.name === MANAGEMENT_TOOLS.skillSetActivation)

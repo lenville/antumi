@@ -216,6 +216,9 @@ function readOnlyGh(args) {
     if (word.startsWith('-') && !READ_ONLY_GH(word)) return false
     const repo = word === '-R' || word === '--repo' ? args[index + 1] || '' : (/^--repo=(.+)$/.exec(word) || [])[1]
     if (repo !== undefined && !READ_ONLY_GH_REPO.test(repo)) return false
+    // Its jq filter as jq's own: a path, nothing that runs on and on.
+    const filter = word === '-q' || word === '--jq' ? args[index + 1] || '' : (/^--jq=(.*)$/.exec(word) || [])[1]
+    if (filter !== undefined && !READ_ONLY_JQ_PATH.test(filter)) return false
     // A search's words are its query (is:open, label:x/y), sent to gh's own host.
     if (!search && !word.startsWith('-') && (word.includes(':') || (word.match(/\//g) || []).length > 1)) return false
   }
@@ -267,6 +270,27 @@ const READ_ONLY_GREP_VALUED = ['-e', '-f', '-A', '-B', '-C', '-m', '-d', '-D', '
 const READ_ONLY_GREP_INPUT = (args) => args.some((word) => /^-[a-zA-Z]*[rR]/.test(word) || word === '--recursive' || word === '--dereference-recursive') ||
   readOnlyOperands(args, READ_ONLY_GREP_VALUED) >= (args.some((word) => /^(-e|-f|--regexp|--file)/.test(word)) ? 1 : 2)
 const readOnlyInput = (count, valued = []) => (args) => readOnlyOperands(args, valued) >= count
+// rg given no path searches its input, not the folder, where that is no terminal.
+const READ_ONLY_RG_VALUED = ['-e', '-f', '-g', '-t', '-T', '-m', '-A', '-B', '-C', '-d', '-M', '-r', '-j', '--glob', '--iglob', '--type',
+  '--type-not', '--max-count', '--max-depth', '--context', '--after-context', '--before-context', '--regexp', '--sort', '--sortr',
+  '--color', '--replace', '--max-columns', '--max-filesize']
+const READ_ONLY_RG_INPUT = (args) => args.includes('--files') || args.includes('--type-list') ||
+  readOnlyOperands(args, READ_ONLY_RG_VALUED) >= (args.some((word) => /^(-e|-f|--regexp)/.test(word)) ? 1 : 2)
+
+// A device or process file however its path is spelled (//dev/stdin, /./dev/zero, ../../dev/stdin,
+// --file=/dev/stdin, -f/dev/stdin), but /dev/null. A plain path down the folder (scripts/dev) is none.
+function readOnlySystemFile(word) {
+  const segments = word.split('/').flatMap((segment) => segment.split('='))
+  if (!segments.includes('dev') && !segments.includes('proc')) return false
+  const plain = !word.startsWith('/') && !word.startsWith('-') && !word.startsWith('~') && !word.includes('=') && !segments.includes('..')
+  if (plain) return false
+  const kept = []
+  for (const segment of word.split('/')) {
+    if (segment === '..') kept.pop()
+    else if (segment && segment !== '.') kept.push(segment)
+  }
+  return !(word.startsWith('/') && kept.join('/') === 'dev/null')
+}
 
 // Each reading tool, and the options it may be given (any, for those with none that writes or runs
 // anything), with a check of its words where the options are not enough.
@@ -294,7 +318,8 @@ const READ_ONLY_TOOLS = {
       '--column', '--byte-offset', '--stats', '--no-messages', '--glob', '--iglob', '--type', '--type-not', '--max-count',
       '--max-depth', '--context', '--after-context', '--before-context', '--regexp', '--sort', '--sortr', '--color', '--replace',
       '--max-columns', '--max-filesize'
-    ], [/^-[ABCmMdj]\d+$/, /^--(glob|iglob|type|type-not|max-count|max-depth|context|after-context|before-context|regexp|sort|sortr|color|replace|max-columns|max-filesize|threads|encoding)=/])
+    ], [/^-[ABCmMdj]\d+$/, /^--(glob|iglob|type|type-not|max-count|max-depth|context|after-context|before-context|regexp|sort|sortr|color|replace|max-columns|max-filesize|threads|encoding)=/]),
+    input: READ_ONLY_RG_INPUT
   },
   grep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT }, egrep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT },
   fgrep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT },
@@ -370,7 +395,7 @@ function readOnlyCommand(command) {
     const [tool, ...args] = part
     const spec = Object.prototype.hasOwnProperty.call(READ_ONLY_TOOLS, tool) ? READ_ONLY_TOOLS[tool] : null
     if (!spec) return false
-    if (args.some((word) => (/(?:^|=)\/(?:dev|proc)\//.test(word) && word !== '/dev/null') || /\\[1-9]/.test(word))) return false
+    if (args.some((word) => readOnlySystemFile(word) || /\\[1-9]/.test(word))) return false
     if (!part.piped && (args.includes('-') || (spec.input && !spec.input(args)))) return false
     if (READ_ONLY_WINDOWS && args.some((word) => word.startsWith('/') || word.includes('//') ||
       (READ_ONLY_POWERSHELL_ALIASES.has(tool) && word.startsWith('-')))) return false

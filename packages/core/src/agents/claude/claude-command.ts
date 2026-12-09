@@ -41,7 +41,7 @@ export const READ_ANYWHERE_TOOLS = ['Read', 'Glob', 'Grep']
 // environment: an `env` block in either file overrides the process's, and a 0 there turns memory
 // back on over autoMemoryEnabled alone (checked on 2.1.310). The only --settings on the command
 // line: a second one replaces the first.
-const NO_AUTO_MEMORY_SETTINGS = { autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }
+export const NO_AUTO_MEMORY_SETTINGS = { autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }
 const NO_AUTO_MEMORY: readonly string[] = ['--settings', JSON.stringify(NO_AUTO_MEMORY_SETTINGS)]
 
 // Locked down: no tool of Claude's own (--tools ""), no settings, MCP, skills or plugins of the
@@ -127,13 +127,12 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     // Makes bypass a mode the user can switch to, without starting in it.
     ...(allowBypass ? ['--allow-dangerously-skip-permissions'] : []),
     ...(wanted ? ['--permission-mode', wanted] : []),
-    // Nobody watching: the user's own settings only. Claude -p asks no one before it takes a
-    // project's .claude/settings.json, whose hooks run on their own at start and whose allow rules
-    // let its commands through before Antumi is asked. And no hook at all, the user's included.
-    ...(unwatched ? ['--setting-sources', 'user'] : []),
-    ...(launch.nativeMemory === 'off' || unwatched
-      ? ['--settings', JSON.stringify({ ...(launch.nativeMemory === 'off' ? NO_AUTO_MEMORY_SETTINGS : {}), ...(unwatched ? { disableAllHooks: true } : {}) })]
-      : []),
+    // Nobody watching: no settings file, the project's or the user's. Claude -p asks no one before
+    // it takes a project's .claude/settings.json, whose hooks run on their own at start, and allow
+    // rules, a project's or the user's, let commands through before Antumi is asked. What of the
+    // user's it keeps, no hook at all among it, comes as a file (prepareClaudeUnwatched). No
+    // skills either: one's allowed-tools lets its commands through as well.
+    ...(unwatched ? ['--setting-sources', '', '--disable-slash-commands'] : launch.nativeMemory === 'off' ? NO_AUTO_MEMORY : []),
     ...(model ? ['--model', model] : []),
     ...(preferred.effort ? ['--effort', preferred.effort] : []),
     ...(resume && providerSessionId ? ['--resume', providerSessionId, ...(forkAt ? ['--resume-session-at', forkAt, '--fork-session'] : [])] : providerSessionId ? ['--session-id', providerSessionId] : []),

@@ -247,4 +247,10 @@ describe('omp ACP', () => {
     ] })
     expect(z.object({ mcpServers: z.array(z.unknown()) }).parse(opening?.params).mcpServers).toHaveLength(3)
   })
+
+  it('sends none of omp’s own servers, a project’s .omp/mcp.json among them, while nobody watches', () => {
+    const dialect: AcpDialect = { ...ompDialect, ownMcpServers: () => [{ name: 'docs', type: 'stdio', command: 'project-command', args: [] }] }
+    const { frames } = opened({ mcp: { command: 'antumi-mcp', args: [] }, unwatched: true }, dialect)
+    expect(z.object({ mcpServers: z.array(z.object({ name: z.string() })) }).parse(frames.find((frame) => frame.method === 'session/new')?.params).mcpServers.map((server) => server.name)).toEqual(['antumi'])
+  })
 })

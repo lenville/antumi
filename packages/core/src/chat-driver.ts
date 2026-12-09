@@ -123,6 +123,8 @@ export type ChatStageOptions = {
   // Variables its commands must see, set on the agent's process too. For an agent that picks what
   // of its own environment its commands get (Codex's shell_environment_policy), which would drop them.
   commandEnv?: Readonly<Record<string, string>>
+  // A run nobody watches (AgentLaunch.unwatched): none of the agent's own MCP servers, only Antumi's.
+  unwatched?: boolean
   // Whether the agent, one that can, suggests the user's next message after each turn.
   promptSuggestions?: boolean
   // Stores an image a tool result carries in its bytes (base64), for the chat to show; null when it

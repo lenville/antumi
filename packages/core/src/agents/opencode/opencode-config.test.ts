@@ -90,3 +90,9 @@ describe('OpenCode config Antumi adds', () => {
     ])
   })
 })
+
+it('leaves out the project\'s own config, whose plugins run as a session opens, while nobody watches', () => {
+  const launch = { providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] }
+  expect(adapterOf('opencode').command({ ...launch, unwatched: true }).env).toMatchObject({ OPENCODE_DISABLE_PROJECT_CONFIG: '1' })
+  expect(adapterOf('opencode').command(launch).env).not.toHaveProperty('OPENCODE_DISABLE_PROJECT_CONFIG')
+})

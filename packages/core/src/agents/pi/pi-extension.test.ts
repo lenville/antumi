@@ -97,7 +97,7 @@ describe('Antumi extension for Pi', () => {
     for (const tool of ['read', 'grep', 'find', 'ls', 'mcp__antumi__show_preview']) expect(await blocked(tool, { path: 'a' })).toBeNull()
     for (const command of [
       'git log --oneline', 'git status', 'ls -la', 'rg TODO src', 'find . -name "*.ts"', 'cat ~/notes.md',
-      'rg -n "alpha|beta" README.md', 'grep -nE "(a|b)" "file name"', 'rg -in -e "a|b" src', 'rg foo | head', 'find . -name "a|b"',
+      'rg -n "alpha|beta" README.md', 'grep -nE "(a|b)" "file name"', 'rg -in -e "a|b" src', 'rg foo src | head', 'find . -name "a|b"',
     ]) expect(await blocked('bash', { command })).toBeNull()
     const singleQuoted = await blocked('bash', { command: "rg -n 'alpha|beta' README.md" })
     if (process.platform === 'win32') expect(singleQuoted).toContain('只读命令')

@@ -17,6 +17,8 @@ export type OmpExtensionConfig = {
   readTools: string[]
   // Written once the extension is loaded: without it the process runs unguarded, so it never starts.
   readyFile: string
+  // Nobody watching: web_search is no read then, its query a way out for what the run read.
+  offline?: boolean
 }
 
 export const OMP_CONFIG_ENV = 'ANTUMI_OMP'
@@ -81,7 +83,7 @@ function refusal(name, input) {
     const outside = paths.find((file) => ![process.cwd(), ...(config.workDirs || [])].some((dir) => inside(file, dir)))
     return outside ? { reason: outside + ' 在项目外，自动模式下不能修改（Antumi）' } : null
   }
-  if (READ_TOOLS.has(name) || (config.readTools || []).includes(name)) return null
+  if ((READ_TOOLS.has(name) && !(config.offline && name === 'web_search')) || (config.readTools || []).includes(name)) return null
   if (name === 'bash' && readOnlyCommand(input.command)) return null
   if (files && files.length && files.every((target) => scheme(target) === 'local://')) return null
   if (mode === 'ask') return { ask: true }

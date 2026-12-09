@@ -236,6 +236,13 @@ async function resolveProjects(projectPaths: readonly string[], taken: readonly 
 // A request an agent left for the user, as ownerAsked is told of it.
 export type OwnerRequest = { requestId: string; kind: 'approval' | 'question' }
 
+// Antumi's MCP server for a run nobody watches that may only read: its read-only tools alone, so
+// none of an agent's own approvals (Codex's, OpenCode's) stands between the run and the browser's
+// navigate, type and click.
+function readingMcp(server: McpServer): McpServer {
+  return server.args.includes('--plan-only') ? server : { ...server, args: [...server.args, '--plan-only'] }
+}
+
 export class ConversationService {
   private importHooks: { before(id: string, agent: AgentKind, nativeId: string): Promise<void>; after(id: string): Promise<void> } | null = null
   setImportHooks(hooks: NonNullable<ConversationService['importHooks']>): void { this.importHooks = hooks }
@@ -2202,7 +2209,7 @@ export class ConversationService {
       ...(referencePaths.length ? { references: referencePaths } : {}),
       forkAt,
       // As its adapter starts it, for an agent that takes it on its command (OpenCode's config).
-      ...(this.mcp ? { mcp: launch ? launch.mcp(this.mcp(id), agentStage) : this.mcp(id) } : {}),
+      ...(this.mcp ? { mcp: ((server: McpServer) => launch ? launch.mcp(server, agentStage) : server)(run?.reads ? readingMcp(this.mcp(id)) : this.mcp(id)) } : {}),
       ...(userMcp.length ? { userMcp } : {}),
       // A run nobody watches, whose reads go through unasked: no MCP server but those given here
       // (none of the agent's own configuration, nor its connectors), and not the user's own browser.
@@ -2289,7 +2296,7 @@ export class ConversationService {
       }
       const chat = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
       // Numbered from 0: an agent that filters its commands' environment may not pass the ones before.
-      const opened = readsOnly ? { ...chat, options: { ...chat.options, commandEnv: readOnlyAgentEnv({}) } } : chat
+      const opened = readsOnly ? { ...chat, options: { ...chat.options, commandEnv: readOnlyAgentEnv({}), ...(run?.reads ? { unwatched: true } : {}) } } : chat
       if (pending) pending.opening = opening
       try {
         await this.chats.open(opened, sessionId, 0, true)
@@ -2533,7 +2540,9 @@ export class ConversationService {
     const chosen = this.store.chatOptions(conversation.id)
     // Locked down for an asker: the channel it answers, whose tools and prompt it runs with.
     const locked = isLocked(conversation) ? conversation.channel : null
-    const mcp = locked ? this.channelTools?.mcp(conversation.id) : this.mcp?.(conversation.id)
+    const reading = this.unattended.get(conversation.id) ?? this.automaticInvestigation?.unattended?.(conversation.id)
+    const served = locked ? this.channelTools?.mcp(conversation.id) : this.mcp?.(conversation.id)
+    const mcp = served && reading?.reads ? readingMcp(served) : served
     let permissionMode = isHelper(conversation) && chosen.permissionMode && !helperAllowsMode(chosen.permissionMode) ? 'ask' : chosen.permissionMode
     const adapter = adapterOf(stage.agent)
     const { fallbackMode, launch, providerModels } = adapter

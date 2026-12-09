@@ -1,0 +1,60 @@
+import { mkdir, readFile, rm, stat, symlink } from 'node:fs/promises'
+import path from 'node:path'
+import { parse, stringify } from 'smol-toml'
+import { Rejection } from '../../rejection'
+import { launchDir, privateDir, writePrivateFile } from '../../stage-launch'
+import type { AgentLaunch, AgentStage } from '../agent-adapter'
+import { codexDefaultHome } from './codex-account'
+
+// What of the user's config a run nobody watches goes without. projects: which folders they trust,
+// and Codex takes a trusted project's own .codex/config.toml, whose MCP servers it starts unsandboxed
+// as the thread opens (checked on 0.130.0; -c projects=... does not untrust one). mcp_servers and
+// hooks: commands it runs of its own, as Claude goes without the user's (--strict-mcp-config).
+const LEFT_OUT = ['projects', 'mcp_servers', 'hooks'] as const
+
+function missing(error: unknown): undefined {
+  if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
+  throw error
+}
+
+// The user's config with those left out, as a home of its own for the stage. Its threads, their
+// index and its database stay the user's, so a run the user takes over goes on where it was.
+export async function prepareCodexUnwatched(stage: AgentStage, launch: AgentLaunch, earlier: { env?: Record<string, string>; args?: string[] }): Promise<{ env?: Record<string, string>; args?: string[] }> {
+  if (!launch.unwatched || launch.lockdown) return earlier
+  const source = earlier.env?.CODEX_HOME ?? launch.account?.env.CODEX_HOME ?? codexDefaultHome()
+  const home = path.join(launchDir(stage), 'codex-unwatched')
+  await rm(home, { recursive: true, force: true })
+  await privateDir(home)
+  const text = await readFile(path.join(source, 'config.toml'), 'utf8').catch(missing)
+  if (text !== undefined) {
+    let config: Record<string, unknown>
+    // Unreadable, it may hold anything: the run does not start, rather than start with it whole.
+    try { config = parse(text) as Record<string, unknown> }
+    catch (error) { throw new Rejection('codex-config-unreadable', `读不懂 Codex 的 config.toml，无人值守的运行不启动：${error instanceof Error ? error.message : String(error)}`) }
+    for (const key of LEFT_OUT) delete config[key]
+    await writePrivateFile(path.join(home, 'config.toml'), stringify(config))
+  }
+  for (const name of ['AGENTS.md', 'AGENTS.override.md']) {
+    const instructions = await readFile(path.join(source, name), 'utf8').catch(missing)
+    if (instructions !== undefined) await writePrivateFile(path.join(home, name), instructions)
+  }
+  const links = ['sessions', 'archived_sessions', 'session_index.jsonl', ...(launch.provider ? [] : ['auth.json', 'auth.lock'])]
+  for (const name of links) {
+    const target = path.join(source, name)
+    const kind = name.includes('.') ? 'file' : 'dir'
+    if (kind === 'dir') await mkdir(target, { recursive: true, mode: 0o700 })
+    else if (!(await stat(target).catch(missing))?.isFile()) continue
+    await symlink(target, path.join(home, name), kind === 'dir' && process.platform === 'win32' ? 'junction' : kind).catch((error: unknown) => {
+      if (process.platform === 'win32' && error instanceof Error && 'code' in error && error.code === 'EPERM') {
+        throw new Rejection('codex-unwatched-link', '无人值守的 Codex 无法链接登录凭据。请启用 Windows 开发人员模式，或使用已配置的模型服务商。')
+      }
+      throw error
+    })
+  }
+  // Its database and logs stay where they were: the history home's (whose -c args say so) or the user's.
+  return {
+    env: { ...earlier.env, CODEX_HOME: home, CODEX_SQLITE_HOME: earlier.env?.CODEX_SQLITE_HOME ?? source },
+    // No web search either: a query is a way out for what it read.
+    args: [...(earlier.args ?? ['-c', `sqlite_home=${JSON.stringify(source)}`, '-c', `log_dir=${JSON.stringify(path.join(source, 'log'))}`]), '-c', 'web_search="disabled"']
+  }
+}

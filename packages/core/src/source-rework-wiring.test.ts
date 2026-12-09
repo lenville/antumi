@@ -24,6 +24,7 @@ import { sourceFixReopener } from './source-fix-reopen'
 import { InvestigationRun } from './source-investigation-store'
 import { reworkIntro } from './source-rework'
 import { Rejection } from './rejection'
+import { ApprovingFixService } from './fix-fixtures'
 
 // After the handover, with the real SourceWriteback (its intents, rules and writes), SourceUpdates
 // (its comments and deliveries), PullRequestService (its hand-back), TaskService's acceptance and
@@ -108,7 +109,8 @@ describe('after the handover, wired as core runs it', () => {
     await settled()
     await updates.poll()
   }
-  const kinds = () => events.list(runId).map((event) => event.kind)
+  // What came after the handover; the user's go-aheads (ApprovingFixService gives them) are left out.
+  const kinds = () => events.list(runId).map((event) => event.kind).filter((kind) => kind !== 'user-approved')
   const qaComment = (text: string) => {
     clock += 1000
     tracker.push({ id: `c-${tracker.length}`, author: 'QA', authorId: 'qa', createdAt: clock, updatedAt: null, url: `https://example.test/D-1#c-${tracker.length}`, markdown: text, truncated: false })
@@ -198,7 +200,7 @@ describe('after the handover, wired as core runs it', () => {
         }
       })
 
-    fixes = new SourceFixService(fixStore, {
+    fixes = new ApprovingFixService(fixStore, {
       candidates: () => [run()],
       allowed: () => true,
       task: (id) => tasks.get(id),

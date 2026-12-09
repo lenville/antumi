@@ -74,7 +74,12 @@ const stopped = (record: FixRecord) => record.state === 'waiting-user' && !!reco
 const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}), ...(record.question ? { question: record.question } : {}),
   ...(record.cycle ? { cycle: record.cycle } : {}), ...(record.returned ? { returned: record.returned } : {}),
   ...(record.handbacks ? { handbacks: Object.values(record.handbacks.counts).reduce((sum, count) => sum + count, 0) } : {}),
-  ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}) })
+  ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}),
+  ...(record.approval && record.state === 'waiting-user' ? { approval: record.approval, ...(record.approval === 'deliver' && record.revision ? { revision: record.revision } : {}) } : {}) })
+// What an issue anyone may write sets going is never let out of this machine with nobody looking:
+// its agent starts with all it may do, and its branch and pull request go out, only on the user's word.
+export const START_APPROVAL_MESSAGE = '自动分析建了这个任务，你确认后 Agent 才会开始执行。执行时它拥有完整权限，读的是事项里任何人都能写的内容，请先查看任务内容'
+export const DELIVER_APPROVAL_MESSAGE = '改动已通过交付检查，你确认后才会推送分支、创建 PR 并按回写规则发总结。请先打开任务查看改动和总结'
 // How long a handed-over task goes between reads of its issue, and how long after its latest
 // handover it is followed at all.
 export const OBSERVE_INTERVAL_MS = 15 * 60_000
@@ -268,6 +273,7 @@ export class SourceFixService {
         // Old tasks already having a chat may have attempted delivery before this version.
         if (receipt === null && (reused ? task.status === 'pending' || task.status === 'running' : !task.conversationId && task.status === 'pending')) {
           if (!record.proposal) { this.update(record, { state: 'waiting-user', message: '缺少任务参数，等待人工处理' }); return }
+          if (!record.startApproved) { this.update(record, { state: 'waiting-user', approval: 'start', message: START_APPROVAL_MESSAGE }); return }
           if (!this.deps.capacity(record.proposal, reused)) { if (record.message !== '等待执行 Agent 空出位置') this.update(record, { message: '等待执行 Agent 空出位置' }); return }
           await this.deps.validate(record.proposal, run)
           this.live(id)
@@ -341,6 +347,8 @@ export class SourceFixService {
         }
       }
       if ((await this.deps.revision(task)) !== record.revision || this.deps.conversation(task)?.chat?.turn !== 'idle') throw new Rejection('source-fix-changed', '交付前代码或会话发生变化，请人工确认')
+      // Only the code the user let go: changed since, it is checked and asked about again.
+      if (!record.revision || record.deliverApproved !== record.revision) { this.update(record, { state: 'waiting-user', approval: 'deliver', message: DELIVER_APPROVAL_MESSAGE }); return }
       const delivery = await this.deps.deliver(task)
       this.live(id)
       this.deps.finish(task, delivery)
@@ -697,6 +705,18 @@ export class SourceFixService {
     if (delay === undefined) { this.update(current, { state: 'waiting-user', reopen: undefined, message: `没能把${what}交给 Agent：${failure}` }); return }
     this.update(current, { reopen: { ...step, tries, retryAt: this.now() + delay }, message: `${what}还没能交给 Agent，稍后再试：${failure}` })
   }
+  // The user's go-ahead for what a task waits on: its start, or its delivery as it was checked.
+  // A delivery's go-ahead names the code the user looked at: changed since, it lets nothing out.
+  approve(id: string, step: 'start' | 'deliver', revision?: string): void {
+    const record = this.store.get(id)
+    if (record?.state !== 'waiting-user' || record.approval !== step || record.stop) throw new Rejection('invalid-params', '这个任务没有在等你确认这一步')
+    if (step === 'deliver' && (!record.revision || revision !== record.revision)) throw new Rejection('invalid-params', '改动和你查看时不一样了，请重新查看')
+    this.update(record, step === 'start'
+      ? { state: 'preparing', approval: undefined, startApproved: true, message: null }
+      : { state: 'opening-pr', approval: undefined, deliverApproved: record.revision ?? undefined, message: null })
+    this.event(id, SOURCE_RUN_EVENT.userApproved, { stage: 'execution', step, ...(step === 'deliver' ? { revision: record.revision } : {}) })
+    void this.tick()
+  }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
   // and the agent, started again if the stop ended it, is told to go on where its turn was cut short.
   async proceed(id: string): Promise<void> {
@@ -750,7 +770,8 @@ export class SourceFixService {
     // A step begun before the stop must not undo it.
     const stored = this.store.get(record.id)
     if (stored && stopped(stored) && !record.stop) throw new Rejection('source-fix-taken-over')
-    const next = this.store.save({ ...record, ...patch })
+    // A change of state ends what waited on the user's go-ahead, unless it is what waits now.
+    const next = this.store.save({ ...record, ...('state' in patch && !('approval' in patch) ? { approval: undefined } : {}), ...patch })
     this.deps.changed(next.id, info(next))
     return next
   }

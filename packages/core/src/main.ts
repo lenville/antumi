@@ -1203,6 +1203,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   sent: sourceRunDelivered,
   resume: async (id) => { await conversations.continue(id) },
   continueFix: (id) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); return sourceFixes.proceed(id) },
+  approveFix: (id, step, revision) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); sourceFixes.approve(id, step, revision) },
   analysisContinued: (id, startFacts) => sourceFixes?.analysisContinued(id, startFacts),
   questions: sourceQuestions,
   report: (id) => writeback.draft({ kind: 'conversation', id }),

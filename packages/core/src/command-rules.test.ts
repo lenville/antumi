@@ -188,3 +188,22 @@ describe('readOnlyAgentEnv', () => {
     expect(readOnlyAgentEnv({}, 'win32')).toMatchObject({ NoDefaultCurrentDirectoryInExePath: '1' })
   })
 })
+
+describe('readOnlyCommand, round six', () => {
+  it('refuses a device or process file however its path is spelled', () => {
+    for (const command of ['cat //dev/stdin', 'cat /./dev/zero', 'cat ../../dev/stdin', 'grep -f ../../dev/stdin x a.ts', 'grep --file=/dev/stdin a.ts', 'cat /proc/self/environ']) {
+      expect(readOnlyCommand(command), command).toBe(false)
+    }
+    for (const command of ['cat /dev/null', 'cat //dev/null', 'cat scripts/dev/a.ts']) expect(readOnlyCommand(command), command).toBe(true)
+  })
+
+  it('takes rg only with a path, where it would otherwise search its input', () => {
+    for (const command of ['rg foo src', 'rg -e foo src', 'rg --files', 'git log | rg foo']) expect(readOnlyCommand(command), command).toBe(true)
+    expect(readOnlyCommand('rg foo')).toBe(false)
+  })
+
+  it('takes a gh jq filter only as a path', () => {
+    for (const command of ['gh pr view 1 --json title -q .title', 'gh pr view 1 --json title --jq=.title']) expect(readOnlyCommand(command), command).toBe(true)
+    for (const command of ['gh pr view 1 --json title -q "[.[] | .x] | until(false; .)"', 'gh pr view 1 --json t --jq="def f: f; f"']) expect(readOnlyCommand(command), command).toBe(false)
+  })
+})

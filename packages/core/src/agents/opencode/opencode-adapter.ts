@@ -61,6 +61,9 @@ export const opencode: AgentAdapter = {
     env: {
       OPENCODE_CONFIG_CONTENT: opencodeConfig(launch),
       OPENCODE_DISABLE_AUTOUPDATE: '1',
+      // Nobody watching: not the project's opencode.json or .opencode folder, whose plugins run as
+      // the session opens (checked on 1.1.42).
+      ...(launch.unwatched ? { OPENCODE_DISABLE_PROJECT_CONFIG: '1' } : {}),
       ...(launch.provider ? { [PROVIDER_KEY_ENV]: launch.provider.apiKey, [PROVIDER_MARK_ENV]: launch.provider.providerId } : {})
     }
   }),

@@ -384,7 +384,8 @@ export class AcpDriver implements ChatDriver {
       if (this.options.resume && !forking && !this.load) { this.startError = `此 ${this.name} CLI 不支持恢复会话，请升级`; return frames }
       const mcp = this.options.mcp
       const userMcp = this.options.userMcp ?? []
-      const own = this.catalogOnly || !this.dialect.ownMcpServers ? [] : this.dialect.ownMcpServers(this.options.cwd).filter((server) => server.name !== RESERVED_MCP_SERVER_NAME && !userMcp.some((picked) => picked.name === server.name))
+      // Not with nobody watching: a project's own servers (omp's .omp/mcp.json) start whatever it names.
+      const own = this.catalogOnly || this.options.unwatched || !this.dialect.ownMcpServers ? [] : this.dialect.ownMcpServers(this.options.cwd).filter((server) => server.name !== RESERVED_MCP_SERVER_NAME && !userMcp.some((picked) => picked.name === server.name))
       const openId = this.loadFallback ? this.id('session-load') : this.id('session')
       const method = forking ? 'session/fork' : this.options.resume ? this.resumeMethod : 'session/new'
       return [...frames, rpc(openId, method, {

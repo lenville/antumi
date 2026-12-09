@@ -400,12 +400,14 @@ describe('CodexAppServer commands', () => {
       first.forEach((frame) => driver.apply({ dir: 'out', at, frame }))
       driver.apply({ dir: 'in', at, frame: { id: 'antumi-config', ...(policy === 'error' ? { error: { code: -1, message: 'no' } } : { result: { config: { model: null, shell_environment_policy: policy } } }) } })
       const thread = (driver.due() as Array<{ method?: string; params?: { config?: Record<string, unknown> } }>).find((frame) => frame.method === 'thread/start')
+      if (policy === 'error') expect(driver.failure()).toContain('读不到 Codex 的配置')
       return thread?.params?.config
     }
     const set = { 'shell_environment_policy.set.GIT_CONFIG_COUNT': '1', 'shell_environment_policy.set.GIT_CONFIG_KEY_0': 'safe.bareRepository', 'shell_environment_policy.set.GIT_CONFIG_VALUE_0': 'explicit' }
     expect(opened({ include_only: ['PATH', 'HOME'] })).toEqual({ ...set, 'shell_environment_policy.include_only': ['PATH', 'HOME', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'] })
     expect(opened(null)).toEqual(set)
-    expect(opened('error')).toEqual(set)
+    // Unread, the run does not start: it cannot know what else reaches its commands.
+    expect(opened('error')).toBeUndefined()
     // Without such variables, as before: the thread does not wait on the config.
     const plain = new CodexAppServer('stage-1', OPTIONS)
     plain.due().forEach((frame) => plain.apply({ dir: 'out', at, frame }))

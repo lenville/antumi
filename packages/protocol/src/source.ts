@@ -142,6 +142,8 @@ export const SOURCE_RUN_AWAITING_REPLY = 'tracker-reply'
 // where the comment is and how long it waits. state is asked, answered, expired or cancelled this
 // far, a plain string so a later one parses. Older cores leave it out.
 export const SourceRunQuestion = z.object({
+  // The question held for review, which the user lets go by it (sources.askOnIssue).
+  id: z.string().max(100).optional(),
   state: z.string().max(64),
   askedAt: z.number(),
   deadline: z.number(),
@@ -193,7 +195,12 @@ export const SourceFixInfo = z.object({
   // whether that hands it to the user.
   settled: SourceFixSettled.optional(),
   // The latest thing core did or saw on its own that the user should hear of, told once by its at.
-  notice: SourceFixNotice.optional()
+  notice: SourceFixNotice.optional(),
+  // With waiting-user: what waits on the user's go-ahead. start, the task's agent starting with all
+  // it may do; deliver, its branch pushed and its pull request opened. Needs source-fix-approval.
+  approval: z.enum(['start', 'deliver']).optional(),
+  // The checked code a delivery waits on the user for: their go-ahead names it, and lets out no other.
+  revision: z.string().max(200).optional()
 })
 export type SourceFixInfo = z.infer<typeof SourceFixInfo>
 

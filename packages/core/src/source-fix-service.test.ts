@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type PullRequestCheck, type PullRequestLink, type PullRequestReview, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
-import { OBSERVE_LIMIT_MS, SourceFixService, type FixContext } from './source-fix-service'
+import { DELIVER_APPROVAL_MESSAGE, OBSERVE_LIMIT_MS, START_APPROVAL_MESSAGE, SourceFixService, type FixContext } from './source-fix-service'
 import { SourceFixStore, type Reopen } from './source-fix-store'
 import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
@@ -18,6 +18,7 @@ import { SourceQuestionStore } from './source-question-store'
 import { REPLY_WINDOW_MS } from './source-question'
 import type { StoredComment } from './source-update-store'
 import { ApprovingQuestionLoop } from './question-fixtures'
+import { ApprovingFixService } from './fix-fixtures'
 
 const source = { provider: 'demo', instance: 'default', key: 'D-1', name: 'Demo', url: 'https://demo.test/D-1' }
 const snapshot = SourceSnapshot.parse({ markdown: 'A reproducible defect', fetchedAt: 1, images: [] })
@@ -131,7 +132,7 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
     tasks.update(task.id, { status: 'done' })
   }
 })
-const make = () => new SourceFixService(store, testDependencies())
+const make = () => new ApprovingFixService(store, testDependencies())
 // The investigation opening its task, then core taking it from there.
 const open = async (fixes = service) => { const task = await fixes.create(run(), proposal); await fixes.tick(); return task }
 
@@ -207,14 +208,14 @@ it('goes ahead for a source that says nothing of the issue', async () => {
 })
 
 it('returns what the worker check refuses, so the investigation can correct it', async () => {
-  const invalid = new SourceFixService(store, { ...testDependencies(), validate: async () => { throw new Error('worker-model is unavailable') } })
+  const invalid = new ApprovingFixService(store, { ...testDependencies(), validate: async () => { throw new Error('worker-model is unavailable') } })
   await expect(invalid.create(run(), proposal)).rejects.toThrow('worker-model is unavailable')
   expect(tasks.list()).toEqual([])
   expect(started).toEqual([])
 })
 
 it('does not create a task when the source is in dry-run mode', async () => {
-  const dry = new SourceFixService(store, { ...testDependencies(), prepare: async () => ({ source, snapshot, facts, dryRun: true }) })
+  const dry = new ApprovingFixService(store, { ...testDependencies(), prepare: async () => ({ source, snapshot, facts, dryRun: true }) })
   await expect(dry.create(run(), proposal)).rejects.toMatchObject({ reason: 'source-dry-run' })
   expect(tasks.list()).toEqual([])
 })
@@ -272,6 +273,35 @@ it('stops automation when the user takes over the reserved investigation', async
   expect(store.get(id)?.state).toBe('handed-over')
 })
 
+it('starts a task, and pushes what was checked, only on the user\'s word', async () => {
+  // Not the approving test service: the real one, which waits.
+  service = new SourceFixService(store, testDependencies())
+  await service.create(run(), proposal); await service.tick()
+  expect(started).toEqual([])
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'start', message: START_APPROVAL_MESSAGE })
+  expect(() => service.approve(id, 'deliver')).toThrow(Rejection)
+  service.approve(id, 'start'); await service.tick()
+  expect(started).toHaveLength(1)
+  turn = 'idle'; await service.tick()
+  expect(sequence).toEqual(['check'])
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver', revision: 'commit-1', message: DELIVER_APPROVAL_MESSAGE })
+  expect(delivered).toBe(0)
+  // A go-ahead for other code than was checked lets nothing out.
+  expect(() => service.approve(id, 'deliver')).toThrow(Rejection)
+  expect(() => service.approve(id, 'deliver', 'commit-0')).toThrow(Rejection)
+  // The code changed after it was asked about: the go-ahead for the old code lets nothing out; it
+  // is checked again, and asked again.
+  revision = 'commit-2'
+  service.approve(id, 'deliver', 'commit-1'); await service.tick()
+  expect(delivered).toBe(0)
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver', revision: 'commit-2' })
+  service.approve(id, 'deliver', 'commit-2'); await service.tick()
+  expect(sequence).toEqual(['check', 'check', 'pr', 'review'])
+  expect(store.get(id)).toMatchObject({ state: 'ready' })
+  expect(store.get(id)?.approval).toBeUndefined()
+  expect(events.list(id).filter((event) => event.kind === 'user-approved').map((event) => event.detail)).toMatchObject([{ step: 'start' }, { step: 'deliver', revision: 'commit-1' }, { step: 'deliver', revision: 'commit-2' }])
+})
+
 it('checks before opening a PR and enters review only after delivery', async () => {
   await open(); turn = 'idle'; await service.tick()
   expect(sequence).toEqual(['check', 'pr', 'review'])
@@ -302,7 +332,7 @@ it('runs another pass for one asked for while a pass runs, however late', async 
     await service.close()
     store = new SourceFixStore(path.join(dir, 'core.db'))
     let reads = 0
-    service = new SourceFixService(store, { ...testDependencies(), candidates: () => {
+    service = new ApprovingFixService(store, { ...testDependencies(), candidates: () => {
       if (!reads++) {
         let later = Promise.resolve()
         for (let i = 0; i < hops; i++) later = later.then(() => {})
@@ -415,14 +445,14 @@ it('stops before publishing if the user takes over during project checks', async
 it('keeps the facts the task started from, and none where the source cannot say', async () => {
   await open()
   expect(store.get(id)?.startFacts).toMatchObject({ statusCategory: 'todo', ownership: 'sole', assigneeIds: ['me'] })
-  expect(events.list(id)).toMatchObject([{ kind: 'start-facts', detail: { stage: 'execution', ownership: 'sole' } }])
+  expect(events.list(id)).toMatchObject([{ kind: 'start-facts', detail: { stage: 'execution', ownership: 'sole' } }, { kind: 'user-approved', detail: { step: 'start' } }])
 })
 
 it('keeps no start where the source cannot say', async () => {
   facts = null
   await open()
   expect(store.get(id)?.startFacts).toBeUndefined()
-  expect(events.list(id)).toEqual([])
+  expect(events.list(id).map((event) => event.kind)).toEqual(['user-approved'])
 })
 
 // Lets a read started by a pass settle.
@@ -444,7 +474,7 @@ it('stops a task without taking it over once its issue is closed, and keeps it s
   expect(stoppedTurns).toEqual([task.id])
   // Nothing of core's own wakes it meanwhile: a delegation's result, a usage limit's resume.
   expect(service.halted(task.id)).toBe(true)
-  expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'reconcile-stopped'])
+  expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'user-approved', 'reconcile-stopped'])
   // The turn it cut short ended with nothing delivered: that is not what it waits on.
   report = null
   await service.tick()
@@ -647,7 +677,7 @@ it('stops all the same when its history cannot be written', async () => {
   const broken = new SourceRunEvents(path.join(dir, 'core.db'))
   broken.close()
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-  service = new SourceFixService(store, { ...testDependencies(), events: broken })
+  service = new ApprovingFixService(store, { ...testDependencies(), events: broken })
   const task = await changed({ statusCategory: 'done' })
   expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'done' } })
   expect(stoppedTurns).toEqual([task.id])
@@ -707,7 +737,7 @@ describe('asking on the issue', () => {
     events,
     changed: () => {}
   }, () => now)
-  const asking = () => new SourceFixService(store, { ...testDependencies(), questions: loop() })
+  const asking = () => new ApprovingFixService(store, { ...testDependencies(), questions: loop() })
   const reply = (commentId: string, patch: Partial<StoredComment> = {}): StoredComment =>
     ({ id: commentId, author: 'PM', authorId: 'pm', createdAt: now + 1000, updatedAt: null, url: `https://demo.test/D-1#${commentId}`, markdown: 'Chrome 120', truncated: false, sequence: issueComments.length + 1, ...patch })
   // Lets a post finish and the passes it asks for run.

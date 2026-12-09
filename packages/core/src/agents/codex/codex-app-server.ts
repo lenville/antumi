@@ -1152,10 +1152,14 @@ export class CodexAppServer implements ChatDriver {
       const list = ModelList.safeParse(frame.result)
       if (list.success && !this.options.providerModels) this.catalog = this.modelEntries(list.data.data)
     } else if (method === 'config/read') {
-      const config = ConfigRead.safeParse(frame.result).data?.config
+      const read = ConfigRead.safeParse(frame.result)
+      const config = read.data?.config
       this.configModel = config?.model ?? null
       this.includeOnly = config?.shell_environment_policy?.include_only ?? null
-      this.configAnswered = true
+      // A run whose commands get only the variables set here waits for the config, which says
+      // what else reaches them: unread, it does not start rather than start without knowing.
+      if (this.options.commandEnv && (error || !read.success)) this.startError = `读不到 Codex 的配置，这个只读运行不启动：${error ?? '回复无法解析'}`
+      else this.configAnswered = true
     } else if (method === 'skills/list') {
       if (!error || this.skills === null) this.skills = this.skillEntries(frame.result)
     } else if (method && TURN_METHODS.has(method)) {

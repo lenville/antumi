@@ -137,7 +137,7 @@ export class SourceQuestionLoop {
   // The latest question of a run in a stage, as the run shows it.
   view(runId: string, stage: QuestionStage): SourceRunQuestion | undefined {
     const held = this.store.forRun(runId).find((each) => each.stage === stage && each.state === QUESTION_STATE.asked && !each.posted && !each.approved)
-    if (held) return { state: 'review', askedAt: held.askedAt, deadline: held.deadline, mentions: [], url: null, text: held.text.slice(0, 20000) }
+    if (held) return { id: held.id, state: 'review', askedAt: held.askedAt, deadline: held.deadline, mentions: [], url: null, text: held.text.slice(0, 20000) }
     const question = this.store.forRun(runId).find((each) => each.stage === stage && each.posted)
     if (!question) return undefined
     return {
@@ -150,9 +150,10 @@ export class SourceQuestionLoop {
 
   // The user read the question a run holds in a stage and lets it go on the issue, with a whole
   // reply window from now. False where none is held.
-  approve(runId: string, stage: QuestionStage): boolean {
+  // Only the question the user read: a newer one the run has asked since waits on its own review.
+  approve(runId: string, stage: QuestionStage, questionId: string): boolean {
     const held = this.store.forRun(runId).find((each) => each.stage === stage && each.state === QUESTION_STATE.asked && !each.posted && !each.approved)
-    if (!held) return false
+    if (!held || held.id !== questionId) return false
     const approved = this.save({ ...held, approved: true, deadline: this.now() + REPLY_WINDOW_MS })
     this.event(approved, SOURCE_RUN_EVENT.questionApproved, {})
     this.deps.changed()
