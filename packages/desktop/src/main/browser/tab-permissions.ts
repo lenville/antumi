@@ -20,7 +20,8 @@ export function tabPermissionAskable(permission: string, isMainFrame: boolean): 
 }
 
 export type TabPermissionRequest = { origin: string; permission: string; externalURL?: string; mediaTypes?: readonly string[] }
-// Asks the user, or answers no at once: only for a tab the user opened, never an agent's own.
+// Asks the user, or answers no at once: only for a tab the user opened and has not shared with an
+// agent, never an agent's own; a page the agent took a shared tab to could ask in the user's name.
 export type TabPermissionAsk = (contents: WebContents, request: TabPermissionRequest) => Promise<boolean>
 
 function originOf(url: string | undefined, contents: WebContents): string {
@@ -28,6 +29,28 @@ function originOf(url: string | undefined, contents: WebContents): string {
     return new URL(url || contents.getURL()).origin
   } catch {
     return ''
+  }
+}
+
+// One question per site and permission: while one waits, the same request from that site waits on
+// its answer, and once the user blocks it the site is not asked again until Antumi restarts. A page
+// cannot pile dialogs up by asking over and over; an allow is asked for each time, as an app it
+// opens may be a different one.
+export function askingOnce(ask: TabPermissionAsk): TabPermissionAsk {
+  const waiting = new Map<string, Promise<boolean>>()
+  const blocked = new Set<string>()
+  return (contents, request) => {
+    const key = `${request.origin}\n${request.permission}`
+    if (blocked.has(key)) return Promise.resolve(false)
+    const pending = waiting.get(key)
+    if (pending) return pending
+    const answer = ask(contents, request).catch(() => false).then((allowed) => {
+      waiting.delete(key)
+      if (!allowed) blocked.add(key)
+      return allowed
+    })
+    waiting.set(key, answer)
+    return answer
   }
 }
 

@@ -9,7 +9,7 @@ import { HostError } from './host-error'
 import { HostGate } from './host-gate'
 import { startHostServer, type HostServer } from './host-server'
 import { startTabProxy } from './tab-cdp-proxy'
-import { guardTabPermissions, type TabPermissionAsk } from './tab-permissions'
+import { askingOnce, guardTabPermissions, type TabPermissionAsk } from './tab-permissions'
 import { TabRegistry, type Tab } from './tabs'
 import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, siteUserAgent, type SiteUserAgent } from './user-agent'
 import { applyViewport, deviceOf } from './viewport'
@@ -123,7 +123,11 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     if (tab) downloads.start(item, tab)
   }
   tabSession.on('will-download', onDownload)
-  guardTabPermissions(tabSession, askPermission && ((contents, request) => tabOf(contents.id)?.userOwned ? askPermission(contents, request) : Promise.resolve(false)))
+  const asked = askPermission && askingOnce(askPermission)
+  guardTabPermissions(tabSession, asked && ((contents, request) => {
+    const tab = tabOf(contents.id)
+    return tab?.userOwned && tab.conversationId === null ? asked(contents, request) : Promise.resolve(false)
+  }))
   const gate = new HostGate(tabOf, (check) => server?.emit({ event: 'hostCheck', ...check }))
   // Tabs an agent's action is at work in: its clicks and keys reach the page as the user's do,
   // and are not to be told to core as the user taking the tab.
