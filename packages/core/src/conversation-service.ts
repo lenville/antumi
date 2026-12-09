@@ -486,6 +486,8 @@ export class ConversationService {
   // The user's MCP servers an agent's start gets beside Antumi's; asked at each start, like skills.
   // readOnly: for a group chat member, which gets only the servers' read-only tools.
   private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]) | null = null
+  // Each stage launched here, and whether its user MCP servers were started showing only their read-only tools.
+  private readonly mcpReadOnlyStages = new Map<string, boolean>()
   setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
     this.userMcpFor = provider
   }
@@ -2144,7 +2146,13 @@ export class ConversationService {
     }) ?? null
     let userMcp: AgentMcpServer[] = []
     try {
-      userMcp = locked ? [] : this.userMcpFor?.(agent, userMcpReadOnly(current, stage), current.profile?.mcpServers) ?? []
+      // A run nobody watches that may only read gets the read-only tools too: its approvals are
+      // answered by what it launched with (see answerUnattended), so a server started showing all
+      // its tools never has one let through unasked.
+      const run = this.unattended.get(id) ?? this.automaticInvestigation?.unattended?.(id)
+      const readOnly = userMcpReadOnly(current, stage) || Boolean(run?.reads)
+      this.mcpReadOnlyStages.set(stage.id, readOnly)
+      userMcp = locked ? [] : this.userMcpFor?.(agent, readOnly, current.profile?.mcpServers) ?? []
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }
@@ -3570,13 +3578,9 @@ export class ConversationService {
     if (!items.some((item) => item.kind === 'approval' || item.kind === 'question')) return
     const run = this.unattended.get(conversationId) ?? this.automaticInvestigation?.unattended?.(conversationId)
     if (!run || run.waits) return
-    // Whether the stage's user MCP servers show only their read-only tools, as its launch started them.
-    const conversation = this.store.get(conversationId)
-    const stages = conversation ? this.store.stages(conversationId) : []
-    const mcpReadOnly = (stageId: string) => {
-      const stage = stages.find((each) => each.id === stageId)
-      return Boolean(conversation && stage && userMcpReadOnly(conversation, stage))
-    }
+    // Whether the stage's user MCP servers show only their read-only tools, as its launch recorded;
+    // a stage this process did not launch counts as one whose servers show them all.
+    const mcpReadOnly = (stageId: string) => this.mcpReadOnlyStages.get(stageId) === true
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
       const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null, mcpReadOnly(item.stageId))

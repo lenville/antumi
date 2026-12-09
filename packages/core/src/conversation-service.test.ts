@@ -3015,6 +3015,41 @@ describe('ConversationService', () => {
     expect(approval('ask-3')).toMatchObject({ resolution: null })
   })
 
+  it('starts the user\'s MCP servers read-only for an analysis that only reads, and lets their tools through only then', async () => {
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
+    const mcp = vi.fn(() => [{ name: 'jira', type: 'stdio' as const, command: 'user-mcp', args: [] }])
+    service.setUserMcpProvider(mcp)
+    // Read-only from its launch, though its workspace is not: the servers show only their read-only tools.
+    const readsFromStart = randomUUID()
+    // Answered as one that only reads, but only after its servers were started showing every tool.
+    const readsLater = randomUUID()
+    let late = false
+    service.setAutomaticInvestigation({
+      owns: (candidate) => candidate === readsFromStart || candidate === readsLater,
+      takeover: () => {},
+      unattended: (candidate) => candidate === readsFromStart || (candidate === readsLater && late) ? investigationAnswering('claude', undefined, 'plan') : null
+    })
+    const run = async (id: string) => {
+      await service.openInvestigation('claude', [], false, { permissionMode: 'plan', readOnly: false }, { source, title: 'Crash', automaticId: id })
+      const { sessionId } = await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)
+      return sessionId!
+    }
+    const ask = async (id: string, sessionId: string) => {
+      const input = { key: 'D-1' }
+      daemon.emit(sessionId, { type: 'assistant', message: { id: `m-${id}`, model: 'claude-sonnet-5', content: [{ type: 'tool_use', id: `toolu_${id}`, name: 'mcp__jira__get_issue', input }] } })
+      daemon.emit(sessionId, { type: 'control_request', request_id: `r-${id}`, request: { subtype: 'can_use_tool', tool_name: 'mcp__jira__get_issue', input, tool_use_id: `toolu_${id}` } })
+      await settle()
+      return service.chatPage(id).items.find((item) => item.kind === 'approval' && item.requestId === `r-${id}`)
+    }
+    const first = await run(readsFromStart)
+    expect(mcp).toHaveBeenLastCalledWith('claude', true, undefined)
+    expect(await ask(readsFromStart, first)).toMatchObject({ resolution: 'allowed' })
+    const second = await run(readsLater)
+    expect(mcp).toHaveBeenLastCalledWith('claude', false, undefined)
+    late = true
+    expect(await ask(readsLater, second)).toMatchObject({ resolution: 'denied' })
+  })
+
   it('never leaves an automatic analysis with no mode picked waiting: refuses its plan, lets Antumi\'s own tools through', async () => {
     const id = randomUUID()
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
