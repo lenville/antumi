@@ -96,7 +96,7 @@ describe('Antumi extension for Pi', () => {
     const { blocked } = await load({ ...CONFIG, mode })
     for (const tool of ['read', 'grep', 'find', 'ls', 'mcp__antumi__show_preview']) expect(await blocked(tool, { path: 'a' })).toBeNull()
     for (const command of [
-      'git log --oneline', 'git status', 'ls -la', 'rg TODO src', 'find . -name "*.ts"',
+      'git log --oneline', 'git status', 'ls -la', 'rg TODO src', 'find . -name "*.ts"', 'cat ~/notes.md',
       'rg -n "alpha|beta" README.md', 'grep -nE "(a|b)" "file name"', 'rg -in -e "a|b" src',
     ]) expect(await blocked('bash', { command })).toBeNull()
     const singleQuoted = await blocked('bash', { command: "rg -n 'alpha|beta' README.md" })
@@ -111,6 +111,9 @@ describe('Antumi extension for Pi', () => {
       'rg --pre=sh x .', 'rg --pre sh x .', 'rg "--pre=sh" x .', 'git grep -Osh -e x', 'git grep -nOsh -e x',
       'git grep --open-files-in-pager=sh -e x', 'git grep --open=sh -e x', 'git diff --output=x', 'git log --out=x',
       'tree -o out', 'tree -ao out', 'find . "-exec" sh -c id {} +',
+      // Braces and globs the shell expands into flags, and flags that run or write found later.
+      'find . {-exec,touch,x,"{}",+}', 'rg {--pre=sh,x} f', 'git grep -e x {-Osh,.}', 'rg x *', 'ls [ab]', 'cat ~root/x',
+      'rg --hostname-bin=./evil x f', 'tree -R -H . d', 'file -C -m mg', 'git log -p --ext-diff',
     ]) expect(await blocked('bash', { command })).toContain('只读命令')
     const modeLabel = mode === 'plan' ? '规划模式' : '只读模式'
     expect(await blocked('edit', { path: 'a' })).toContain(modeLabel)

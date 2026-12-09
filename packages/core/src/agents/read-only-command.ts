@@ -24,11 +24,12 @@ function readOnlySearch(command) {
 // git grep -O<cmd> opens them with <cmd>, tree -o and git --output write. Short flags are matched
 // inside a cluster, long ones abbreviated (git takes --open for --open-files-in-pager).
 const WRITING_FLAGS = {
-  rg: /^--pre(-glob)?(=|$)/,
-  tree: /^(-[a-zA-Z]*o|--output)/,
-  git: /^(--output|-[a-zA-Z]*O|--open-files-in-pager)/
+  rg: /^--(pre(-glob)?|hostname-bin)(=|$)/,
+  tree: /^(-[a-zA-Z]*[oR]|--output)/,
+  file: /^(-[a-zA-Z]*C|--compile)/,
+  git: /^(--output|-[a-zA-Z]*O|--open-files-in-pager|--ext-diff|--textconv)/
 }
-const WRITING_LONG_OPTIONS = { git: ['output', 'open-files-in-pager'] }
+const WRITING_LONG_OPTIONS = { git: ['output', 'open-files-in-pager', 'ext-diff', 'textconv'], file: ['compile'] }
 
 function writes(tool, word) {
   if (WRITING_FLAGS[tool] && WRITING_FLAGS[tool].test(word)) return true
@@ -40,6 +41,10 @@ function readOnlyCommand(command) {
   if (typeof command !== 'string' || /[;&<>\x60$\\\r\n\0]/.test(command)) return false
   if (command.includes('|')) return readOnlySearch(command)
   if (!/^(?:[^'"]|"[^"]*"|'[^']*')*$/.test(command)) return false
+  // Unquoted, the shell expands braces and globs into words no check here sees: find . {-exec,sh,{},+},
+  // or a file named --pre=sh matched by *. A ~ is let through where it only names a home folder.
+  const unquoted = command.replace(/"[^"]*"|'[^']*'/g, 'q')
+  if (/[{}*?[\]]/.test(unquoted) || unquoted.split(/\s+/).some((word) => word.includes('~') && !/^~(\/[^~]*)?$/.test(word))) return false
   // Judge each word as the shell passes it on: "-exec" quoted is still -exec.
   const words = command.trim().split(/\s+/).map((word) => word.replace(/["']/g, ''))
   if (words.slice(1).some((word) => writes(words[0], word))) return false
