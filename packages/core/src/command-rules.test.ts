@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { commandPrefixes, readOnlyCommand, wrappedShellScript } from './command-rules'
+import { commandPrefixes, readOnlyAgentEnv, readOnlyCommand, wrappedShellScript } from './command-rules'
+import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 
 const of = (command: string) => commandPrefixes(command)?.map((words) => words.join(' ')) ?? null
 
@@ -128,6 +129,31 @@ describe('readOnlyCommand', () => {
     ]) expect(readOnlyCommand(command), command).toBe(false)
   })
 
+  it('refuses what only some systems read as writing, running or never ending', () => {
+    for (const command of [
+      // BSD uniq reads options only up to its input, so -f after it is the file it writes.
+      'uniq in -f', 'uniq -c in -f', 'uniq - -f', 'uniq in x',
+      // A format that checks signatures runs gpg, or what a forged signature names.
+      'git log --format=%GS -1', 'git log --pretty="%h %G?"', 'git show -s --format=%GK', 'git branch --format=%(signature)',
+      // BSD tail's old syntax for -f; dash and ash send cmd &>/dev/null to the background.
+      'tail +1f f', 'tail +5 f', 'wc -c /dev/zero &>/dev/null', 'ls &>>/dev/null', 'diff --p a b',
+      // sed only prints lines by number.
+      'sed -n 1w f', 'sed -n 1p', 'sed 1p f', 'sed -n 1p f -i', "sed -n '1e id' f", 'sed -n /x/p f'
+    ]) expect(readOnlyCommand(command), command).toBe(false)
+    for (const command of ['uniq -c in', 'uniq -f 1 in', 'tail -n +5 f', 'tail -n+5 f', 'git log --format=%H -1', "sed -n 1,80p f", "sed -n '10,$p' f", 'rg // src']) {
+      expect(readOnlyCommand(command), command).toBe(true)
+    }
+  })
+
+  it('on Windows, takes no cmd switch, UNC path, PowerShell parameter or quote but plain ASCII', () => {
+    const windows = new Function('process', `${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)({ platform: 'win32' }) as (command: string) => boolean
+    for (const command of [
+      'echo "a\u201d ; calc ; \u201c"', 'echo "a\u2013b"', 'sort /O x f', 'find /v x f', 'cat //host@SSL/x', 'rg x //host/share',
+      'cat -Wait f', 'ls -ErrorAction Inquire', 'echo -OutVariable x', "cat 'f'", 'echo %PATH%'
+    ]) expect(windows(command), command).toBe(false)
+    for (const command of ['cat f', 'git log -1 --oneline', 'rg -n foo src', 'echo "a b"', 'ls src']) expect(windows(command), command).toBe(true)
+  })
+
   it('keeps gh on its own host', () => {
     for (const command of [
       'gh issue view 1 -R 127.0.0.1:18443/SECRET/r', 'gh issue view 1 --repo=evil.test/o/r', 'gh issue view 1 -Revil.test/o/r',
@@ -136,5 +162,14 @@ describe('readOnlyCommand', () => {
     for (const command of ['gh issue view 1 -R flyhero/antumi', 'gh repo view flyhero/antumi', 'gh search issues is:open label:a/b/c crash']) {
       expect(readOnlyCommand(command), command).toBe(true)
     }
+  })
+})
+
+describe('readOnlyAgentEnv', () => {
+  it('has git take no bare repository it is not pointed at and write no index, beside the config it is given', () => {
+    expect(readOnlyAgentEnv({}, 'darwin')).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit', GIT_OPTIONAL_LOCKS: '0' })
+    expect(readOnlyAgentEnv({ GIT_CONFIG_COUNT: '2' }, 'linux')).toMatchObject({ GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_2: 'safe.bareRepository', GIT_CONFIG_VALUE_2: 'explicit' })
+    // On Windows cmd looks a program up on the PATH alone, not first in the project.
+    expect(readOnlyAgentEnv({}, 'win32')).toMatchObject({ NoDefaultCurrentDirectoryInExePath: '1' })
   })
 })

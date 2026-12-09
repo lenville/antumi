@@ -34,6 +34,7 @@ import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
+import { readOnlyAgentEnv } from './command-rules'
 import { antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -486,8 +487,9 @@ export class ConversationService {
   // The user's MCP servers an agent's start gets beside Antumi's; asked at each start, like skills.
   // readOnly: for a group chat member, which gets only the servers' read-only tools.
   private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]) | null = null
-  // Each stage launched here, and whether its user MCP servers were started showing only their read-only tools.
-  private readonly mcpReadOnlyStages = new Map<string, boolean>()
+  // Each stage launched here, and the user MCP servers it was given that show only their read-only
+  // tools: the only servers whose tools a run nobody watches lets through unasked.
+  private readonly mcpReadOnlyStages = new Map<string, ReadonlySet<string>>()
   setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
     this.userMcpFor = provider
   }
@@ -2145,14 +2147,15 @@ export class ConversationService {
       return null
     }) ?? null
     let userMcp: AgentMcpServer[] = []
+    // A run nobody watches that may only read gets the read-only tools too: its approvals are
+    // answered by what it launched with (see answerUnattended), so a server started showing all
+    // its tools never has one let through unasked.
+    const run = this.unattended.get(id) ?? this.automaticInvestigation?.unattended?.(id)
+    const readsOnly = userMcpReadOnly(current, stage) || Boolean(run?.reads)
+    this.mcpReadOnlyStages.set(stage.id, new Set())
     try {
-      // A run nobody watches that may only read gets the read-only tools too: its approvals are
-      // answered by what it launched with (see answerUnattended), so a server started showing all
-      // its tools never has one let through unasked.
-      const run = this.unattended.get(id) ?? this.automaticInvestigation?.unattended?.(id)
-      const readOnly = userMcpReadOnly(current, stage) || Boolean(run?.reads)
-      this.mcpReadOnlyStages.set(stage.id, readOnly)
-      userMcp = locked ? [] : this.userMcpFor?.(agent, readOnly, current.profile?.mcpServers) ?? []
+      userMcp = locked ? [] : this.userMcpFor?.(agent, readsOnly, current.profile?.mcpServers) ?? []
+      if (readsOnly) this.mcpReadOnlyStages.set(stage.id, new Set(userMcp.map((server) => server.name)))
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }
@@ -2201,7 +2204,9 @@ export class ConversationService {
       // As its adapter starts it, for an agent that takes it on its command (OpenCode's config).
       ...(this.mcp ? { mcp: launch ? launch.mcp(this.mcp(id), agentStage) : this.mcp(id) } : {}),
       ...(userMcp.length ? { userMcp } : {}),
-      ...(this.userBrowser === undefined ? {} : { userBrowser: this.userBrowser }),
+      // A run nobody watches, whose reads go through unasked: no MCP server but those given here
+      // (none of the agent's own configuration, nor its connectors), and not the user's own browser.
+      ...(run?.reads ? { unwatched: true, userBrowser: false } : this.userBrowser === undefined ? {} : { userBrowser: this.userBrowser }),
       todos: this.userTodos && !current.discussionId && !current.parentConversationId,
       // Delegated sub-conversations still show their own step progress, while group panelists only chat.
       stepProgress: !current.discussionId,
@@ -2224,7 +2229,7 @@ export class ConversationService {
       // on core's: a script's `#!/usr/bin/env node` would look its interpreter up on the former.
       // Not on Windows, which has no shebang and whose Path a PATH beside it would only shadow.
       const corePath: Record<string, string> = process.platform !== 'win32' && process.env.PATH ? { PATH: process.env.PATH } : {}
-      let env: Record<string, string> = { ...corePath, ...command.env }
+      let env: Record<string, string> = { ...corePath, ...command.env, ...(readsOnly ? readOnlyAgentEnv(process.env) : {}) }
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
         const prepared = recovery && recoveryFailure
@@ -3578,9 +3583,9 @@ export class ConversationService {
     if (!items.some((item) => item.kind === 'approval' || item.kind === 'question')) return
     const run = this.unattended.get(conversationId) ?? this.automaticInvestigation?.unattended?.(conversationId)
     if (!run || run.waits) return
-    // Whether the stage's user MCP servers show only their read-only tools, as its launch recorded;
-    // a stage this process did not launch counts as one whose servers show them all.
-    const mcpReadOnly = (stageId: string) => this.mcpReadOnlyStages.get(stageId) === true
+    // The stage's user MCP servers that show only their read-only tools, as its launch recorded;
+    // a stage this process did not launch has none.
+    const mcpReadOnly = (stageId: string) => this.mcpReadOnlyStages.get(stageId) ?? new Set<string>()
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
       const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null, mcpReadOnly(item.stageId))

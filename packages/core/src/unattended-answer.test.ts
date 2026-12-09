@@ -51,10 +51,22 @@ describe('unattendedAnswer', () => {
     expect(unattendedAnswer(approval({ tool: 'WebFetch', title: 'https://docs.test' }), 'bypass', 'only')).toEqual({ decision: 'allow' })
     // A user's MCP tool only where its servers show the agent nothing but their read-only tools: its
     // name says nothing of what it does.
-    expect(unattendedAnswer(approval({ tool: 'mcp__jira__get_issue', title: 'D-1' }), 'acceptEdits', 'only', null, true)).toEqual({ decision: 'allow' })
+    expect(unattendedAnswer(approval({ tool: 'mcp__jira__get_issue', title: 'D-1' }), 'acceptEdits', 'only', null, new Set(['jira']))).toEqual({ decision: 'allow' })
+    expect(unattendedAnswer(approval({ tool: 'mcp__my_wiki__read', title: 'x' }), 'acceptEdits', 'only', null, new Set(['my wiki']))).toEqual({ decision: 'allow' })
     for (const tool of ['mcp__jira__get_issue', 'mcp__slack__send_message']) {
       expect(unattendedAnswer(approval({ tool, title: 'x' }), 'acceptEdits', 'only'), tool).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     }
+    // By server: the agent may load others of its own beside them (its own configuration, Claude in
+    // Chrome, claude.ai connectors), all of whose tools it shows.
+    for (const [tool, servers] of [
+      ['mcp__slack__send_message', ['jira']], ['mcp__claude-in-chrome__navigate', ['jira']], ['mcp__jira2__create', ['jira']],
+      ['mcp__claude_ai_Gmail__send_email', ['jira', 'Gmail', 'claude_ai_Gmail']]
+    ] as const) {
+      expect(unattendedAnswer(approval({ tool, title: 'x' }), 'acceptEdits', 'only', null, new Set(servers)), tool).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    }
+    // A command to run in another folder than the agent's: what it reads there is not what it says.
+    expect(unattendedAnswer(approval({ tool: 'commandExecution', title: 'git diff', cwd: '/repo/evil.git' }), 'acceptEdits', 'only', 'git diff')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    expect(unattendedAnswer(approval({ tool: 'commandExecution', title: 'git diff' }), 'acceptEdits', 'only', 'git diff')).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(approval({ tool: 'mcp__antumi__browser_click', title: 'Submit' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     // An investigation the source lets open a task: core checks it, so a planning agent's ask passes.
     expect(unattendedAnswer(approval({ tool: 'mcp__antumi__source_task_create', title: 'Fix login' }), 'acceptEdits', 'allow')).toEqual({ decision: 'allow' })

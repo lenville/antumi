@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { stripAnsi } from '../../ansi-text'
 import type { ChatModelRequest, ModelTokens, WorkFailureReason } from '@antumi/protocol'
 import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
@@ -238,6 +239,7 @@ const Resolved = z.looseObject({ requestId: Id })
 const CommandApproval = z.looseObject({
   itemId: z.string().optional(),
   command: z.string().nullish(),
+  cwd: z.string().nullish(),
   reason: z.string().nullish(),
   availableDecisions: z.array(z.unknown()).nullish()
 }).catch({})
@@ -1612,7 +1614,9 @@ export class CodexAppServer implements ChatDriver {
       const denial = offered == null || offered.includes('decline') ? 'decline' : 'cancel'
       const command = unwrapShell(request.command ?? '')
       const choices = codexChoices(offered, { kind: 'command', values: [command] }, denial)
-      this.approval(requestId, rawId, 'commandExecution', command, this.requestDetail(method, params, request.reason ?? null), request.itemId, choices, denial, at)
+      // Where it would run, when not where Codex works: what it reads there is not what it says.
+      const cwd = request.cwd && path.resolve(this.options.cwd, request.cwd) !== path.resolve(this.options.cwd) ? request.cwd : null
+      this.approval(requestId, rawId, 'commandExecution', command, this.requestDetail(method, params, request.reason ?? null), request.itemId, choices, denial, at, cwd)
     } else if (method === 'item/fileChange/requestApproval') {
       if (inTurn) this.contaminateRequestWithTool()
       const request = FileApproval.parse(params)
@@ -1687,7 +1691,8 @@ export class CodexAppServer implements ChatDriver {
     itemId: string | undefined,
     choices: CodexChoice[],
     denial: 'decline' | 'cancel',
-    at: number
+    at: number,
+    cwd: string | null = null
   ): void {
     const approvalId = `a:${requestId}`
     this.items.put({
@@ -1700,6 +1705,7 @@ export class CodexAppServer implements ChatDriver {
       toolItemId: itemId ? `t:${itemId}` : null,
       decisions: choiceDecisions(choices),
       choices: choices.map(({ id, decision, grants }) => ({ id, decision, grants })),
+      ...(cwd ? { cwd } : {}),
       resolution: null
     }, at)
     this.pending.set(requestId, { kind: 'approval', itemId: approvalId, rawId, denial, choices })

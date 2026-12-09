@@ -16,6 +16,9 @@ export const DshRuntimeConfig = z.object({
   noEdit: z.array(z.string()).default([]),
   readTools: z.array(z.string()).default([]),
   skills: z.array(z.string()).default([]),
+  // Nobody watches it (an automatic investigation): no fetching or searching the web, which could
+  // carry off what it read.
+  unwatched: z.boolean().default(false),
   initialModel: z.object({ provider: z.string(), model: z.string() }).optional()
 })
 export type DshRuntimeConfig = z.infer<typeof DshRuntimeConfig>

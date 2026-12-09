@@ -38,6 +38,7 @@ export function dshRuntimeConfig(launch: AgentLaunch): DshRuntimeConfig {
     noEdit: [...(launch.planOnly?.dirs ?? launch.readOnly?.dirs ?? []), ...(launch.references ?? []), ...(launch.knowledgeBase && !launch.knowledgeBase.write ? [launch.knowledgeBase.path] : [])],
     readTools: antumiReadTools(launch.todos !== false).map((tool) => `mcp__antumi__${tool}`),
     skills: launch.skills ? [path.join(launch.skills.dir, '.agents', 'skills')] : [],
+    unwatched: Boolean(launch.unwatched),
     ...(launch.provider ? { initialModel: { provider: providerName(launch.provider), model: launch.provider.defaultModel } } : {})
   }
 }

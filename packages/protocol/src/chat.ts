@@ -349,6 +349,9 @@ export const ChatItem = z.discriminatedUnion('kind', [
     // Why the agent asks rather than goes ahead, in its words: a rule it matched, a path outside
     // its folders. Older cores leave it out.
     reason: z.string().nullable().optional(),
+    // The folder a command would run in, where the agent says and it is not the one it works in.
+    // Older cores leave it out.
+    cwd: z.string().nullable().optional(),
     resolution: z.enum(['allowed', 'allowedForSession', 'denied', 'cancelled']).catch('cancelled').nullable(),
     // The choice it was answered with, once answered with one of choices. Older cores leave it out.
     chosen: z.string().nullable().optional(),

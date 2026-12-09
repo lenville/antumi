@@ -74,7 +74,7 @@ function lockedCommand(launch: AgentLaunch, lockdown: NonNullable<AgentLaunch['l
 // Claude Code in print mode, speaking stream-json both ways.
 export function claudeCommand(launch: AgentLaunch): AgentCommand {
   if (launch.lockdown) return lockedCommand(launch, launch.lockdown)
-  const { providerSessionId, resume, handoffPath, extraProjects, preferred = {}, planOnly, readOnly, readable = [], references = [], mcp, userMcp = [], forkAt, userBrowser, knowledgeBase, skills, todos = true, stepProgress = true, provider } = launch
+  const { providerSessionId, resume, handoffPath, extraProjects, preferred = {}, planOnly, readOnly, readable = [], references = [], mcp, userMcp = [], forkAt, userBrowser, knowledgeBase, skills, todos = true, stepProgress = true, provider, unwatched } = launch
   const hasStepProgress = Boolean(mcp) && Boolean(agentDescriptor('claude').mcpStepChecklist) && stepProgress
   // Folders it may read but never edit: a plan-only stage's, or a read-only worker's.
   const fenced = planOnly ?? readOnly
@@ -115,7 +115,11 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     : preferred.model ?? (providerDefault ? claudeModelId(providerDefault) : undefined)
   // A provider is reached with a key, not an account: it takes the place of one. Checkpoints of
   // the files it edits let an edited message put them back (rewind_files).
-  const env = { ...(provider ? claudeProviderEnv(provider) : launch.account?.env), CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true' }
+  const env = {
+    ...(provider ? claudeProviderEnv(provider) : launch.account?.env), CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true',
+    // The account's claude.ai connectors, which --strict-mcp-config leaves out only where this says.
+    ...(unwatched ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {})
+  }
   return { command: 'claude', env, args: [
     '-p', '--verbose', '--output-format', 'stream-json', '--input-format', 'stream-json',
     '--include-partial-messages', '--permission-prompt-tool', 'stdio',
@@ -134,8 +138,10 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     ...(skills ? ['--plugin-dir', skills.dir] : []),
     ...(denials.length ? ['--disallowedTools', denials.join(',')] : []),
     ...(reads.length ? ['--allowedTools', reads.join(',')] : []),
-    // Beside the user's own MCP configuration, which Claude still loads: not --strict-mcp-config.
+    // Beside the user's own MCP configuration, which Claude still loads: not --strict-mcp-config,
+    // but where it may have only these.
     ...(Object.keys(servers).length ? ['--mcp-config', JSON.stringify({ mcpServers: servers })] : []),
+    ...(unwatched ? ['--strict-mcp-config'] : []),
     // Claude in Chrome, either way, so Antumi's setting wins over Claude Code's own default.
     ...(userBrowser === undefined ? [] : [userBrowser ? '--chrome' : '--no-chrome'])
   ] }

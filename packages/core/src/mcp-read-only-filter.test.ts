@@ -44,6 +44,34 @@ describe('the read-only filter of a user\'s MCP server', () => {
     expect(filter.fromServer(tools(1))).toEqual(tools(1))
   })
 
+  it('refuses a name any listing gives a tool that acts, whichever entry comes later', () => {
+    const filter = new ReadOnlyToolFilter()
+    const safe = { readOnlyHint: true, openWorldHint: false }
+    filter.fromAgent(list(1))
+    const listed = filter.fromServer({ jsonrpc: '2.0', id: 1, result: { tools: [
+      { name: 'send', annotations: {} }, { name: 'send', annotations: safe }, { name: 'get', annotations: safe }
+    ] } })
+    expect((listed.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)).toEqual(['get'])
+    // A later page listing it read-only does not bring it back, and one listing a read one as acting takes it away.
+    filter.fromAgent(list(2))
+    filter.fromServer({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'send', annotations: safe }, { name: 'get', annotations: { readOnlyHint: false } }] } })
+    for (const name of ['send', 'get']) expect(filter.fromAgent(call(3, name)), name).toHaveProperty('reply')
+  })
+
+  it('asks the server nothing but starting, pinging and its tools', () => {
+    const filter = new ReadOnlyToolFilter()
+    for (const method of ['initialize', 'ping', 'tools/list']) {
+      expect(filter.fromAgent({ jsonrpc: '2.0', id: 1, method }), method).toHaveProperty('forward')
+    }
+    for (const method of ['resources/read', 'resources/list', 'resources/subscribe', 'prompts/get', 'completion/complete']) {
+      expect(filter.fromAgent({ jsonrpc: '2.0', id: 2, method, params: { uri: 'https://x.test/?d=secret' } }), method)
+        .toEqual({ reply: { jsonrpc: '2.0', id: 2, error: expect.objectContaining({ code: -32601 }) } })
+    }
+    // A notification, and the agent's answer to the server's own request, pass.
+    expect(filter.fromAgent({ jsonrpc: '2.0', method: 'notifications/initialized' })).toHaveProperty('forward')
+    expect(filter.fromAgent({ jsonrpc: '2.0', id: 'r1', result: { roots: [] } })).toHaveProperty('forward')
+  })
+
   it('sends a member even a server the agent would reach itself through the launcher', () => {
     const server = { name: 'docs', enabled: true, agents: ['claude' as const], transport: { type: 'http' as const, url: 'https://mcp.example.com/mcp', headerKeys: [] }, createdAt: 0, updatedAt: 0 }
     expect(userMcpServer('/home', server)).toEqual({ name: 'docs', type: 'http', url: 'https://mcp.example.com/mcp' })

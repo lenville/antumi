@@ -3,7 +3,7 @@ import path from 'node:path'
 import { PROVIDER_KEY_ENV } from '../../provider-launch'
 import type { AgentStage } from '../agent-adapter'
 import { clearMcpReadyFile } from '../mcp-ready-file'
-import { READ_ONLY_COMMAND_SOURCE } from '../read-only-command'
+import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 import { PI_FENCED_MODES, PI_MODE_COMMAND, PI_MODES, type PiMode } from './pi-modes'
 import type { PiProviderModel } from './pi-models'
 

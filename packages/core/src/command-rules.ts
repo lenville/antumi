@@ -1,4 +1,4 @@
-import { READ_ONLY_COMMAND_SOURCE } from './agents/read-only-command'
+import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 
 // What a shell command may be remembered by: the words a later command must start with to go
 // through without asking. Short enough to be worth keeping (git add, not git add -A src/a.ts),
@@ -197,4 +197,21 @@ const readOnlyCheck = new Function(`${READ_ONLY_COMMAND_SOURCE}\nreturn readOnly
 // Whether every part of the command only reads; false for what cannot be read as plain words.
 export function readOnlyCommand(command: string): boolean {
   return readOnlyCheck(command)
+}
+
+// What an agent whose commands may run unasked because they only read starts with, so that git and
+// the shell do no more than the command says: git takes no bare repository but one named outright
+// (a project can check one in as a folder, and its config runs programs: diff.external, core.pager),
+// takes no lock and writes no index (git status refreshes it), and on Windows cmd looks a program up
+// on the PATH only, not first in the folder it runs in (a project's git.bat). Added to any config
+// the environment already gives git, not in place of it.
+export function readOnlyAgentEnv(inherited: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  const given = /^\d+$/.test(inherited.GIT_CONFIG_COUNT ?? '') ? Number(inherited.GIT_CONFIG_COUNT) : 0
+  return {
+    GIT_CONFIG_COUNT: String(given + 1),
+    [`GIT_CONFIG_KEY_${given}`]: 'safe.bareRepository',
+    [`GIT_CONFIG_VALUE_${given}`]: 'explicit',
+    GIT_OPTIONAL_LOCKS: '0',
+    ...(platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1' } : {})
+  }
 }

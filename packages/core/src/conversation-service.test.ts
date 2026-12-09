@@ -3034,16 +3034,22 @@ describe('ConversationService', () => {
       const { sessionId } = await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)
       return sessionId!
     }
-    const ask = async (id: string, sessionId: string) => {
+    const ask = async (id: string, sessionId: string, tool = 'mcp__jira__get_issue') => {
       const input = { key: 'D-1' }
-      daemon.emit(sessionId, { type: 'assistant', message: { id: `m-${id}`, model: 'claude-sonnet-5', content: [{ type: 'tool_use', id: `toolu_${id}`, name: 'mcp__jira__get_issue', input }] } })
-      daemon.emit(sessionId, { type: 'control_request', request_id: `r-${id}`, request: { subtype: 'can_use_tool', tool_name: 'mcp__jira__get_issue', input, tool_use_id: `toolu_${id}` } })
+      daemon.emit(sessionId, { type: 'assistant', message: { id: `m-${id}-${tool}`, model: 'claude-sonnet-5', content: [{ type: 'tool_use', id: `toolu_${id}_${tool}`, name: tool, input }] } })
+      daemon.emit(sessionId, { type: 'control_request', request_id: `r-${id}-${tool}`, request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: `toolu_${id}_${tool}` } })
       await settle()
-      return service.chatPage(id).items.find((item) => item.kind === 'approval' && item.requestId === `r-${id}`)
+      return service.chatPage(id).items.find((item) => item.kind === 'approval' && item.requestId === `r-${id}-${tool}`)
     }
     const first = await run(readsFromStart)
     expect(mcp).toHaveBeenLastCalledWith('claude', true, undefined)
     expect(await ask(readsFromStart, first)).toMatchObject({ resolution: 'allowed' })
+    // Only the servers it was given: none of its own configuration, the account's, or the user's browser.
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--no-chrome']))
+    expect(daemon.spawns.at(-1)?.env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false', GIT_CONFIG_VALUE_0: 'explicit', GIT_OPTIONAL_LOCKS: '0' })
+    for (const tool of ['mcp__claude-in-chrome__navigate', 'mcp__claude_ai_Gmail__send_email', 'mcp__slack__send_message']) {
+      expect(await ask(readsFromStart, first, tool), tool).toMatchObject({ resolution: 'denied' })
+    }
     const second = await run(readsLater)
     expect(mcp).toHaveBeenLastCalledWith('claude', false, undefined)
     late = true

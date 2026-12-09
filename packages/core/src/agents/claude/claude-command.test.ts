@@ -46,3 +46,15 @@ describe('a locked-down Claude', () => {
     expect(args).not.toContain('--fork-session')
   })
 })
+
+describe('a Claude whose reads go through unasked', () => {
+  it('loads no MCP server but those it is given, nor the account\'s connectors or the user\'s browser', () => {
+    const launch = { providerSessionId: 's1', resume: false, handoffPath: null, extraProjects: [], userBrowser: false, userMcp: [{ name: 'jira', type: 'stdio' as const, command: 'node', args: ['mcp.mjs'] }] }
+    const { args, env } = claudeCommand({ ...launch, unwatched: true })
+    expect(args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--no-chrome']))
+    expect(env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' })
+    const attended = claudeCommand(launch)
+    expect(attended.args).not.toContain('--strict-mcp-config')
+    expect(attended.env).not.toHaveProperty('ENABLE_CLAUDEAI_MCP_SERVERS')
+  })
+})

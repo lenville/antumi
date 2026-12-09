@@ -1,6 +1,6 @@
 // Whether a shell command only reads, as one standalone piece of JavaScript: Pi and omp load it into
-// their extensions as it is, and core evaluates the same text (command-rules.ts), so every agent is
-// held to one check.
+// their extensions as it is, and core (command-rules.ts) and DeepSeek's runtime (policy.ts) evaluate
+// the same text, so every agent is held to one check.
 //
 // It is a whitelist, not a list of what is dangerous. The command must be plain words in a narrow
 // alphabet (no $, backquote, backslash, glob, brace, paren, redirection other than to /dev/null or
@@ -14,9 +14,14 @@ const READ_ONLY_WINDOWS = typeof process !== 'undefined' && process.platform ===
 // What a word may hold unquoted. cmd expands %NAME%, so not on Windows.
 const READ_ONLY_BARE = READ_ONLY_WINDOWS ? /^[A-Za-z0-9_.\/:=@,+~-]$/ : /^[A-Za-z0-9_.\/:=@%,+~-]$/
 // Inside double quotes the shell still expands $ and backquotes, and reads \ and ! (history).
-const READ_ONLY_DOUBLE_QUOTED = READ_ONLY_WINDOWS ? /[\x00-\x1f\x7f$\x60\\!%^]/ : /[\x00-\x1f\x7f$\x60\\!]/
-const READ_ONLY_REDIRECT = /^(?:[12]?>>?\/dev\/null|&>>?\/dev\/null|[12]?>&[12])$/
-const READ_ONLY_REDIRECT_OPEN = /^(?:[12]?>>?|&>>?)$/
+// PowerShell also takes curly quotes as quotes and dashes as -, so there only printable ASCII.
+const READ_ONLY_DOUBLE_QUOTED = READ_ONLY_WINDOWS ? /[^\x20-\x7e]|[$\x60\\!%^]/ : /[\x00-\x1f\x7f$\x60\\!]/
+// Not &>: dash and ash read cmd &>/dev/null as cmd & >/dev/null, the command sent to the background.
+const READ_ONLY_REDIRECT = /^(?:[12]?>>?\/dev\/null|[12]?>&[12])$/
+const READ_ONLY_REDIRECT_OPEN = /^[12]?>>?$/
+// On Windows, PowerShell's own commands under these names: their options are its parameters
+// (cat -Wait never ends, -ErrorAction Inquire waits on a prompt), not the tools' below.
+const READ_ONLY_POWERSHELL_ALIASES = new Set(['cat', 'ls', 'echo', 'sort', 'diff', 'pwd'])
 
 // The command's parts (split at |, ||, &&, ; and newlines), each a list of words as the shell passes
 // them on, or null for anything outside the narrow syntax.
@@ -48,8 +53,8 @@ function readOnlyParts(command) {
         at++
         end()
         parts.push([])
-      } else if ((started && !quoted && text.endsWith('>')) || (!started && next === '>')) {
-        // 2>&1, &>/dev/null: a redirection, judged as a whole word below.
+      } else if (started && !quoted && text.endsWith('>')) {
+        // 2>&1: a redirection, judged as a whole word below.
         text += char
         started = true
         redirect = true
@@ -164,6 +169,9 @@ function readOnlyGit(args) {
   // --git-dir can pick a bare repository checked in as files, whose own config runs programs, and
   // -c sets one.
   const rest = args[0] === '--no-pager' ? args.slice(1) : args
+  // %G? and its kin in a format check signatures (as %(signature) does in branch's and tag's): git
+  // runs gpg, or the gpgsm or ssh-keygen a forged commit's signature picks.
+  if (rest.some((word) => word.includes('%G') || word.includes('%(signature'))) return false
   const [sub = '', ...more] = rest
   const options = READ_ONLY_GIT[sub]
   if (!options || !more.every((word) => !word.startsWith('-') || options(word))) return false
@@ -207,22 +215,30 @@ function readOnlyGh(args) {
   return true
 }
 
-// uniq writes its second operand: uniq in out. These take the next word as their value. No -- is
-// let through: after it a word starting with - is a file, so uniq -- -f ~/.zshenv writes there.
+// uniq writes its second operand: uniq in out. These take the next word as their value. Nothing
+// may follow the input: BSD uniq reads options only up to it, so uniq in -f writes to a file named
+// -f (a link to ~/.zshenv, say). No -- either: after it a word starting with - is a file.
 const READ_ONLY_UNIQ_VALUES = new Set(['-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'])
 function readOnlyUniq(args) {
-  let operands = 0
+  let input = false
   for (const [index, word] of args.entries()) {
-    if (word === '--') return false
+    if (input || word === '--') return false
     if (word.startsWith('-') && word !== '-') continue
     if (READ_ONLY_UNIQ_VALUES.has(args[index - 1])) continue
-    operands++
+    input = true
   }
-  return operands <= 1
+  return true
 }
 
-// diff -l (--paginate) runs its output through pr.
-const READ_ONLY_DIFF = (word) => !/^-[^-]*l/.test(word) && !/^--pa/.test(word)
+// diff -l (--paginate) runs its output through pr, and GNU diff before 3.4 took --p for it.
+const READ_ONLY_DIFF = (word) => !/^-[^-]*l/.test(word) && !/^--p/.test(word)
+
+// tail +1f f is tail -f in BSD's old syntax, which never ends: a + word only as -n's or -c's value.
+const READ_ONLY_TAIL_WORDS = (args) => args.every((word, index) => !word.startsWith('+') || args[index - 1] === '-n' || args[index - 1] === '-c')
+
+// sed only to print lines by number, sed -n 1,80p f: a script can write (w) or run (e) anything.
+const READ_ONLY_SED_WORDS = (args) => args[0] === '-n' && /^(?:\d+|\$)(?:,(?:\d+|\$))?p$/.test(args[1] || '') && args.length > 2 &&
+  args.slice(2).every((word) => !word.startsWith('-'))
 
 const READ_ONLY_GREP = readOnlyOptions('EFGPiywxvnclLhHsoqrRIabzUT', [
   '--', '-e', '-f', '-A', '-B', '-C', '-m', '-d', '-D', '--include', '--exclude', '--exclude-dir', '--color', '--colour',
@@ -242,7 +258,8 @@ const READ_ONLY_TOOLS = {
   whoami: { options: READ_ONLY_ANY }, cut: { options: READ_ONLY_ANY }, tr: { options: READ_ONLY_ANY }, cmp: { options: READ_ONLY_ANY },
   diff: { options: READ_ONLY_DIFF }, echo: { options: READ_ONLY_ANY }, true: { options: READ_ONLY_ANY },
   // Not -f or -F: they never end.
-  tail: { options: readOnlyOptions('qvr', ['--', '-n', '-c', '--quiet', '--silent', '--verbose'], [/^-[nc]?\+?\d+[bkmKMG]?$/, /^--(lines|bytes)=\+?\d+$/]) },
+  tail: { options: readOnlyOptions('qvr', ['--', '-n', '-c', '--quiet', '--silent', '--verbose'], [/^-[nc]?\+?\d+[bkmKMG]?$/, /^--(lines|bytes)=\+?\d+$/]), words: READ_ONLY_TAIL_WORDS },
+  sed: { options: (word) => word === '-n', words: READ_ONLY_SED_WORDS },
   // printf -v sets a variable instead of printing, and its name may run a command: -v 'a[$(id)]'.
   printf: { options: READ_ONLY_ANY, words: (args) => args.length > 0 && !args[0].startsWith('-') },
   rg: {
@@ -310,12 +327,17 @@ const READ_ONLY_TOOLS = {
 // Whether every part of the command only reads; false for what cannot be read as plain words. There
 // is no cd: a later git run in the folder it left (a shell an agent keeps open) could be in a bare
 // repository checked in as files.
+//
+// On Windows no word is a cmd switch (sort /O writes a file) or a UNC path (//host/share, which
+// reaches that host and hands it the user's NTLM hash), and PowerShell's own commands get no options.
 function readOnlyCommand(command) {
   const parts = readOnlyParts(command)
   if (!parts) return false
   return parts.every(([tool, ...args]) => {
     const spec = Object.prototype.hasOwnProperty.call(READ_ONLY_TOOLS, tool) ? READ_ONLY_TOOLS[tool] : null
     if (!spec) return false
+    if (READ_ONLY_WINDOWS && args.some((word) => word.startsWith('/') || word.includes('//') ||
+      (READ_ONLY_POWERSHELL_ALIASES.has(tool) && word.startsWith('-')))) return false
     if (!args.every((word) => !word.startsWith('-') || word === '-' || spec.options(word))) return false
     return !spec.words || spec.words(args)
   })

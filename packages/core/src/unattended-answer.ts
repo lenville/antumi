@@ -12,17 +12,26 @@ export const READ_ONLY_DENIAL = '这条自动分析会话只会放行能确认�
 const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'read', 'search', 'think'])
 
 // What a run nobody watches lets through when it may read: a tool that only reads, a command that
-// changes nothing (judged by its full text: an approval's title holds only its first line), the
-// user's MCP tools where its servers were started to show only their read-only ones (mcpReadOnly;
-// otherwise a tool's name says nothing of what it does: mcp__slack__send_message), and Antumi's own
-// that ask the user nothing anywhere (a planning Claude still asks for them). Antumi's that act on a
-// browser page or a terminal are not among them.
-function onlyReads(item: Extract<ChatItem, { kind: 'approval' }>, command: string | null, mcpReadOnly: boolean): boolean {
-  if (isCommandTool(item.tool)) return command !== null && readOnlyCommand(command)
+// changes nothing (judged by its full text: an approval's title holds only its first line) where
+// the agent works, the tools of the user's MCP servers that were started to show only their
+// read-only ones (mcpReadOnly, by server: the agent may load others of its own, and a tool's name
+// says nothing of what it does: mcp__slack__send_message), and Antumi's own that ask the user
+// nothing anywhere (a planning Claude still asks for them). Antumi's that act on a browser page or a
+// terminal are not among them.
+function onlyReads(item: Extract<ChatItem, { kind: 'approval' }>, command: string | null, mcpReadOnly: ReadonlySet<string>): boolean {
+  if (isCommandTool(item.tool)) return command !== null && item.cwd == null && readOnlyCommand(command)
   if (READ_TOOLS.has(item.tool)) return true
   const mcp = mcpToolParts(item.tool, null)
   if (!mcp) return false
-  return mcp.server === RESERVED_MCP_SERVER_NAME ? antumiReadTools(true, true).includes(mcp.name) : mcpReadOnly
+  if (mcp.server === RESERVED_MCP_SERVER_NAME) return antumiReadTools(true, true).includes(mcp.name)
+  return [...mcpReadOnly].some((server) => item.tool.startsWith(`mcp__${mcpServerKey(server)}__`))
+}
+
+// A server's name as the agents put it in their tools' (Claude Code: anything but letters, digits,
+// _ and - as _), never one of a claude.ai connector's (mcp__claude_ai_<name>__).
+function mcpServerKey(name: string): string {
+  const key = name.replace(/[^A-Za-z0-9_-]/g, '_')
+  return key.startsWith('claude_ai_') ? '\0' : key
 }
 // How long a question waits for the user, notified as any question is, before it is answered for them.
 export const UNATTENDED_QUESTION_WAIT_MS = 10 * 60_000
@@ -36,8 +45,8 @@ export const UNATTENDED_QUESTION = '这是无人值守运行，等了 10 分钟�
 // and a question asked in passing, which does not hold the agent up.
 // reads: 'allow' lets what only reads through whatever the mode; 'only' also refuses a plan, as
 // carrying it out would leave a run that only reads. command: an approved command's full text.
-// mcpReadOnly: whether the user's MCP servers were started showing the agent only their read-only tools.
-export function unattendedAnswer(item: ChatItem, mode: UnattendedMode | undefined, reads?: 'allow' | 'only', command: string | null = null, mcpReadOnly = false): ChatAnswer | null {
+// mcpReadOnly: the user's MCP servers that were started showing the agent only their read-only tools.
+export function unattendedAnswer(item: ChatItem, mode: UnattendedMode | undefined, reads?: 'allow' | 'only', command: string | null = null, mcpReadOnly: ReadonlySet<string> = new Set()): ChatAnswer | null {
   if (item.kind === 'question') return item.resolution === null && !item.async ? { decision: 'deny', message: UNATTENDED_QUESTION } : null
   if (item.kind !== 'approval' || item.resolution !== null || mode === undefined) return null
   if (isPlanApproval(item)) return reads === 'only' ? refusal(item, READ_ONLY_PLAN_DENIAL) : { decision: 'allowForSession' }

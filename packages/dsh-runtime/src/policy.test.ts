@@ -87,4 +87,21 @@ describe('DSH policy enforcement', () => {
     expect(modes({ ...config, lock: 'readOnly', allowBypass: true })).toEqual(['readOnly'])
     expect(modes({ ...config, allowBypass: true, noEdit: [extra] })).not.toContain('bypass')
   })
+
+  it('runs only the commands Antumi\'s whitelist takes as reading, whatever their first word', () => {
+    const config = DshRuntimeConfig.parse({})
+    for (const command of ['rg -n foo src | head -20', 'git log --oneline -5', 'cat a && wc -l b']) {
+      expect(toolRefusal('plan', 'bash', { command }, config), command).toBeUndefined()
+    }
+    for (const command of ['rg --pre=./x foo', 'tree -o out', 'git diff --output=x', 'tail -f log', 'file -C -m m', 'git log --format=%GS']) {
+      expect(toolRefusal('readOnly', 'bash', { command }, config), command).toBeTruthy()
+    }
+  })
+
+  it('fetches and searches nothing on the web where nobody watches', () => {
+    expect(toolRefusal('plan', 'web_fetch', { url: 'https://x.test' }, DshRuntimeConfig.parse({}))).toBeUndefined()
+    for (const name of ['web_fetch', 'web_search']) {
+      expect(toolRefusal('plan', name, { url: 'https://x.test/?d=secret' }, DshRuntimeConfig.parse({ unwatched: true })), name).toBeTruthy()
+    }
+  })
 })

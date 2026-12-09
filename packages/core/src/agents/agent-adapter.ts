@@ -38,6 +38,11 @@ export type AgentLaunch = {
   userMcp?: readonly AgentMcpServer[]
   // Whether it may drive the user's own browser, for an agent that can; unset leaves its own default.
   userBrowser?: boolean
+  // Nobody watches it, and what only reads goes through unasked (an automatic investigation): it
+  // gets nothing that reaches past what Antumi gave it, where its CLI has a switch for that. No MCP
+  // server but Antumi's and userMcp, none of its own configuration or account (a project's
+  // .mcp.json, claude.ai connectors), and no fetching or searching the web.
+  unwatched?: boolean
   // Whether Antumi's tools for the user's to-dos come along, and the note on when to use them; unset is on.
   todos?: boolean
   // Whether Antumi's own step-progress tool is offered where the agent's headless CLI lacks one; unset is on.

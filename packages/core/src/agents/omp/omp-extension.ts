@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { AgentStage } from '../agent-adapter'
 import { clearMcpReadyFile } from '../mcp-ready-file'
-import { READ_ONLY_COMMAND_SOURCE } from '../read-only-command'
+import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 import { OMP_FENCED_MODES, OMP_MODE_COMMAND, OMP_MODES, type OmpMode } from './omp-modes'
 
 // What the extension is told, through ANTUMI_OMP in omp's environment: one process's mode and
