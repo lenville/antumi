@@ -207,17 +207,22 @@ function readOnlyGh(args) {
   return true
 }
 
-// GNU uniq writes its second operand: uniq in out. These take the next word as their value.
+// uniq writes its second operand: uniq in out. These take the next word as their value. No -- is
+// let through: after it a word starting with - is a file, so uniq -- -f ~/.zshenv writes there.
 const READ_ONLY_UNIQ_VALUES = new Set(['-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'])
 function readOnlyUniq(args) {
   let operands = 0
   for (const [index, word] of args.entries()) {
+    if (word === '--') return false
     if (word.startsWith('-') && word !== '-') continue
     if (READ_ONLY_UNIQ_VALUES.has(args[index - 1])) continue
     operands++
   }
   return operands <= 1
 }
+
+// diff -l (--paginate) runs its output through pr.
+const READ_ONLY_DIFF = (word) => !/^-[^-]*l/.test(word) && !/^--pa/.test(word)
 
 const READ_ONLY_GREP = readOnlyOptions('EFGPiywxvnclLhHsoqrRIabzUT', [
   '--', '-e', '-f', '-A', '-B', '-C', '-m', '-d', '-D', '--include', '--exclude', '--exclude-dir', '--color', '--colour',
@@ -235,7 +240,7 @@ const READ_ONLY_TOOLS = {
   basename: { options: READ_ONLY_ANY }, dirname: { options: READ_ONLY_ANY }, realpath: { options: READ_ONLY_ANY },
   readlink: { options: READ_ONLY_ANY }, pwd: { options: READ_ONLY_ANY }, uname: { options: READ_ONLY_ANY },
   whoami: { options: READ_ONLY_ANY }, cut: { options: READ_ONLY_ANY }, tr: { options: READ_ONLY_ANY }, cmp: { options: READ_ONLY_ANY },
-  diff: { options: READ_ONLY_ANY }, echo: { options: READ_ONLY_ANY }, true: { options: READ_ONLY_ANY },
+  diff: { options: READ_ONLY_DIFF }, echo: { options: READ_ONLY_ANY }, true: { options: READ_ONLY_ANY },
   // Not -f or -F: they never end.
   tail: { options: readOnlyOptions('qvr', ['--', '-n', '-c', '--quiet', '--silent', '--verbose'], [/^-[nc]?\+?\d+[bkmKMG]?$/, /^--(lines|bytes)=\+?\d+$/]) },
   // printf -v sets a variable instead of printing, and its name may run a command: -v 'a[$(id)]'.
@@ -286,7 +291,7 @@ const READ_ONLY_TOOLS = {
   },
   uniq: {
     options: readOnlyOptions('cdiuDz', [
-      '--', '-f', '-s', '-w', '--count', '--repeated', '--unique', '--ignore-case', '--zero-terminated', '--all-repeated', '--group',
+      '-f', '-s', '-w', '--count', '--repeated', '--unique', '--ignore-case', '--zero-terminated', '--all-repeated', '--group',
       '--skip-fields', '--skip-chars', '--check-chars'
     ], [/^-[fsw]\d+$/, /^--(skip-fields|skip-chars|check-chars|all-repeated|group)=/]),
     words: readOnlyUniq

@@ -35,9 +35,9 @@ describe('tabPermissionAskable', () => {
 
 describe('askingOnce', () => {
   const contents = {} as WebContents
-  const request = (origin: string, permission = 'media') => ({ origin, permission })
+  const request = (origin: string, permission = 'media', more: { externalURL?: string; mediaTypes?: string[] } = {}) => ({ origin, permission, ...more })
 
-  it('asks once for requests that come while a question waits, and not again once blocked', async () => {
+  it('asks once for the same request, and not again for the site once blocked', async () => {
     const answers: ((allowed: boolean) => void)[] = []
     const ask = askingOnce(() => new Promise<boolean>((resolve) => answers.push(resolve)))
     const first = ask(contents, request('https://a.test'))
@@ -49,16 +49,26 @@ describe('askingOnce', () => {
     expect(await first).toBe(false)
     expect(await second).toBe(false)
     expect(await other).toBe(true)
-    expect(await ask(contents, request('https://a.test'))).toBe(false)
+    expect(await ask(contents, request('https://a.test', 'media', { mediaTypes: ['video'] }))).toBe(false)
+    expect(await ask(contents, request('https://a.test', 'geolocation'))).toBe(true)
     expect(answers).toHaveLength(2)
   })
 
-  it('asks again after an allow, and takes a failed question as a block', async () => {
-    let asked = 0
-    const allow = askingOnce(async () => { asked++; return true })
-    expect(await allow(contents, request('https://a.test'))).toBe(true)
-    expect(await allow(contents, request('https://a.test'))).toBe(true)
-    expect(asked).toBe(2)
+  it('never lets one Allow answer for an app or a device the question did not name', async () => {
+    const asked: (string | undefined)[] = []
+    const ask = askingOnce(async (_contents, each) => { asked.push(each.externalURL ?? each.mediaTypes?.join(',')); return true })
+    await Promise.all([
+      ask(contents, request('https://a.test', 'openExternal', { externalURL: 'zoommtg://join' })),
+      ask(contents, request('https://a.test', 'openExternal', { externalURL: 'evil://x' })),
+      ask(contents, request('https://a.test', 'media', { mediaTypes: ['audio'] })),
+      ask(contents, request('https://a.test', 'media', { mediaTypes: ['video'] }))
+    ])
+    expect(asked).toEqual(['zoommtg://join', 'evil://x', 'audio', 'video'])
+    await ask(contents, request('https://a.test', 'openExternal', { externalURL: 'zoommtg://join' }))
+    expect(asked).toHaveLength(4)
+  })
+
+  it('takes a failed question as a block', async () => {
     const broken = askingOnce(() => Promise.reject(new Error('no window')))
     expect(await broken(contents, request('https://a.test'))).toBe(false)
   })

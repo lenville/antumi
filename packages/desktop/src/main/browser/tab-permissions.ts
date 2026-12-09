@@ -32,24 +32,25 @@ function originOf(url: string | undefined, contents: WebContents): string {
   }
 }
 
-// One question per site and permission: while one waits, the same request from that site waits on
-// its answer, and once the user blocks it the site is not asked again until Antumi restarts. A page
-// cannot pile dialogs up by asking over and over; an allow is asked for each time, as an app it
-// opens may be a different one.
+// Each request asked once: while a question waits, the same request (same site, permission, app
+// link and devices) waits on its answer, and the answer is kept until Antumi restarts. A block also
+// covers the site's later requests for that permission, so a page cannot pile dialogs up by asking
+// over and over; a request that differs is asked about on its own, so one Allow never answers for
+// an app or a device the dialog did not name.
 export function askingOnce(ask: TabPermissionAsk): TabPermissionAsk {
-  const waiting = new Map<string, Promise<boolean>>()
+  const answers = new Map<string, Promise<boolean>>()
   const blocked = new Set<string>()
   return (contents, request) => {
-    const key = `${request.origin}\n${request.permission}`
-    if (blocked.has(key)) return Promise.resolve(false)
-    const pending = waiting.get(key)
-    if (pending) return pending
+    const site = `${request.origin}\n${request.permission}`
+    if (blocked.has(site)) return Promise.resolve(false)
+    const key = `${site}\n${request.externalURL ?? ''}\n${[...request.mediaTypes ?? []].sort().join(',')}`
+    const known = answers.get(key)
+    if (known) return known
     const answer = ask(contents, request).catch(() => false).then((allowed) => {
-      waiting.delete(key)
-      if (!allowed) blocked.add(key)
+      if (!allowed) blocked.add(site)
       return allowed
     })
-    waiting.set(key, answer)
+    answers.set(key, answer)
     return answer
   }
 }

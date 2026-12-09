@@ -106,7 +106,7 @@ describe('readOnlyCommand', () => {
       'git remote show origin', 'git stash -p list', 'gh api repos/x', 'gh pr checkout 3', 'gh pr checks 1 --watch',
       'find . -delete', 'find . -exec rm {} ;', 'find -- . -exec id ;', 'rg --pre ./x foo', 'rg --pre=sh x', 'rg "--pre=sh" x .',
       'rg --hostname-bin=./e x', 'rg -z x', 'sort -o out in', 'sort --compress-program=sh in', 'sort --out=x in', 'sort -T /tmp in',
-      'uniq in out', 'uniq -f 1 in out', 'uniq -- in -out', 'tree -ao out', 'tree -o out', 'tree -R -H . d', 'file -C -m mg', 'file --comp -m mg', 'file -z x',
+      'uniq in out', 'uniq -f 1 in out', 'uniq -- in -out', 'uniq -- -f ~/.zshenv', 'uniq -f 1 in -', 'diff -l a b', 'diff -ul a b', 'diff --paginate a b', 'diff --pag a b', 'tree -ao out', 'tree -o out', 'tree -R -H . d', 'file -C -m mg', 'file --comp -m mg', 'file -z x',
       'tail -f log', 'tail -F log', 'tail --follow log', 'python3 -c "print(1)"', '/bin/ls', 'cd src', 'FOO=1 ls',
       // git: clustered, abbreviated, or ahead of the subcommand; and the options that run what config names.
       'git -c core.pager=sh log', 'git -C evil log -p', 'git --git-dir=evil log', 'cd evil && git log', 'git log --output=x', 'git log --out=x',
