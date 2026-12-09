@@ -9,7 +9,7 @@ import { HostError } from './host-error'
 import { HostGate } from './host-gate'
 import { startHostServer, type HostServer } from './host-server'
 import { startTabProxy } from './tab-cdp-proxy'
-import { guardTabPermissions } from './tab-permissions'
+import { guardTabPermissions, type TabPermissionAsk } from './tab-permissions'
 import { TabRegistry, type Tab } from './tabs'
 import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, siteUserAgent, type SiteUserAgent } from './user-agent'
 import { applyViewport, deviceOf } from './viewport'
@@ -101,9 +101,10 @@ export type BrowserHost = {
 // out), and how a finished download is put there for core to read.
 export type BrowserServer = { proxy: string | null; mirror: DownloadMirror | null }
 
-export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null = null): Promise<BrowserHost> {
+// askPermission: asks the user whether a page in a tab they opened may use what it asks for (the
+// camera, the location, another app); a tab an agent opened is answered no without asking.
+export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null = null, askPermission: TabPermissionAsk | null = null): Promise<BrowserHost> {
   const tabSession = session.fromPartition(PARTITION)
-  guardTabPermissions(tabSession)
   // Chromium sends loopback addresses past any proxy unless told not to.
   if (remote?.proxy) await tabSession.setProxy({ proxyRules: remote.proxy, proxyBypassRules: '<-loopback>' })
   siteUserAgents(tabSession)
@@ -122,6 +123,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     if (tab) downloads.start(item, tab)
   }
   tabSession.on('will-download', onDownload)
+  guardTabPermissions(tabSession, askPermission && ((contents, request) => tabOf(contents.id)?.userOwned ? askPermission(contents, request) : Promise.resolve(false)))
   const gate = new HostGate(tabOf, (check) => server?.emit({ event: 'hostCheck', ...check }))
   // Tabs an agent's action is at work in: its clicks and keys reach the page as the user's do,
   // and are not to be told to core as the user taking the tab.

@@ -14,7 +14,7 @@
 - 只读命令检查能识别紧贴、合并或缩写的危险参数（如 `git grep -Osh`、`git grep --open=sh`、`tree -ao`、`sort --compress-program`、带引号的 `rg "--pre=sh"`），以及 `uniq` 写入第二个文件，Pi 和 omp 的只读模式同样生效。
 - 只读命令检查按 shell 实际展开后的样子判断：未加引号的变量、花括号、通配符和写在词中间的重定向一律不放行（如 `echo x>>~/.zshrc`、`find . {-exec,sh,{},+}`）；`git -C` 和 `cd` 之后的 git、`gh` 指向其他主机或 `--web` 不再自动放行，并补上 `rg --hostname-bin`、`tree -R`、`file -C`、`git --ext-diff/--textconv`。
 - 只读运行中，用户 MCP 服务里声明会访问外部网络（openWorldHint）的只读工具不再提供给 Agent。
-- 内置浏览器的标签页默认拒绝摄像头、麦克风、定位、通知和唤起其他应用，只允许全屏和写剪贴板；Agent 驱动标签页的调试端口不再经 HTTP 发出访问令牌。
+- 内置浏览器里，Agent 打开的标签页一律拒绝摄像头、麦克风、定位、通知和唤起其他应用，你自己打开的标签页改为先弹窗询问；Agent 驱动标签页的调试端口不再经 HTTP 发出访问令牌。
 - 设置 → 账号里点 Cursor 的「登录」不再没有反应，授权后自动刷新登录状态。
 - Claude Code 后台子 Agent 的审批不再在下一轮结束后消失，可在总览「等你处理」和输入框上方处理（感谢 @singleton-altman 贡献）。
 - 保存的智能体在聊天回合头、派出的任务、@ 菜单等处显示自己的头像，不再显示所用 Agent 的图标（感谢 @singleton-altman 贡献）。

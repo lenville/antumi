@@ -28,6 +28,7 @@ import { panelWindowBounds, panelWindowHash, type PanelKind } from '../shared/pa
 import { PanelBrowserContext, PanelQuote, PanelReceipt } from '../shared/panel-window'
 import { startBrowserHost, type BrowserHost } from './browser/browser-host'
 import { WindowSlot } from './browser/window-slot'
+import type { TabPermissionRequest } from './browser/tab-permissions'
 import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPlaces } from './browser/bookmark-import'
 import { defaultBrowserHomepage } from './browser/browser-homepage'
 import { installedApps, openWith, type InstalledApp } from './open-with'
@@ -854,6 +855,36 @@ function confirmLeavePage(): boolean {
   return (window && !window.isDestroyed() ? dialog.showMessageBoxSync(window, options) : dialog.showMessageBoxSync(options)) === 0
 }
 
+// Chrome's question for a page in a tab the user opened that asks for a device, the location or
+// another app. Asked over the window the tab is in; no answer kept, so the next request asks again.
+const TAB_PERMISSION_NAMES: Record<string, [string, string]> = {
+  media: ['use your camera or microphone', '使用摄像头或麦克风'],
+  geolocation: ['know your location', '获取你的位置'],
+  notifications: ['show notifications', '显示通知'],
+  openExternal: ['open another app', '打开其他应用'],
+  'clipboard-read': ['read your clipboard', '读取剪贴板'],
+  'display-capture': ['share your screen', '共享屏幕'],
+  fileSystem: ['edit files on this computer', '修改此电脑上的文件'],
+  pointerLock: ['hide and lock your pointer', '隐藏并锁定鼠标指针'],
+  'storage-access': ['use its cookies on this page', '在此页面使用它的 Cookie'],
+  'top-level-storage-access': ['use its cookies on this page', '在此页面使用它的 Cookie']
+}
+async function askTabPermission(contents: WebContents, request: TabPermissionRequest): Promise<boolean> {
+  const window = BrowserWindow.fromWebContents(contents) ?? BrowserWindow.getFocusedWindow() ?? mainWindow
+  const [en, zh] = TAB_PERMISSION_NAMES[request.permission] ?? [request.permission, request.permission]
+  const site = request.origin || uiText('This page', '此网页')
+  const options = {
+    type: 'question' as const,
+    buttons: [uiText('Allow', '允许'), uiText('Block', '阻止')],
+    defaultId: 1,
+    cancelId: 1,
+    message: uiText(`${site} wants to ${en}`, `${site} 想要${zh}`),
+    ...(request.externalURL ? { detail: request.externalURL } : {})
+  }
+  const answer = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
+  return answer.response === 0
+}
+
 ipcMain.handle('antumi:pick-plugin', async (event, kind: unknown) => {
   if (kind !== 'directory' && kind !== 'zip') return null
   const options: OpenDialogOptions = kind === 'directory'
@@ -1356,7 +1387,7 @@ void app.whenReady().then(async () => {
       mirror: files ? async (local: string) => { const put = await files.put(local, 'downloads'); return put.kind === 'ok' ? put.path : null } : null
     }
   }
-  void backend.start().then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote).then(
+  void backend.start().then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote, askTabPermission).then(
     (host) => {
       browserHost = host
       backend.browserHostStarted(host.server)
