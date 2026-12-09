@@ -21,6 +21,18 @@ describe('the read-only filter of a user\'s MCP server', () => {
     }
   })
 
+  it('leaves out a read-only tool that says it reaches the open world', () => {
+    const filter = new ReadOnlyToolFilter()
+    filter.fromAgent(list(1))
+    const listed = filter.fromServer({ jsonrpc: '2.0', id: 1, result: { tools: [
+      { name: 'fetch', annotations: { readOnlyHint: true, openWorldHint: true } },
+      { name: 'get_issue', annotations: { readOnlyHint: true, openWorldHint: false } },
+      { name: 'lookup', annotations: { readOnlyHint: true } }
+    ] } })
+    expect((listed.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)).toEqual(['get_issue', 'lookup'])
+    expect(filter.fromAgent(call(2, 'fetch'))).toHaveProperty('reply')
+  })
+
   it('leaves alone a reply to anything but the agent\'s tool list', () => {
     const filter = new ReadOnlyToolFilter()
     filter.fromAgent(list(1))
