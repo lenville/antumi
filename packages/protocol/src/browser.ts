@@ -21,6 +21,9 @@ export const BrowserTab = z.object({
   // A user's tab can be lent to one conversation, and returned without closing its page.
   userOwned: z.boolean().optional(),
   debugging: z.boolean().optional(),
+  // A page in the user's tab asked for a device, the location or an app while the tab was lent to a
+  // conversation, and was refused without asking: the user is told, and can stop sharing.
+  permissionRefused: z.boolean().optional(),
   url: z.string().max(4096),
   title: z.string().max(500),
   loading: z.boolean(),

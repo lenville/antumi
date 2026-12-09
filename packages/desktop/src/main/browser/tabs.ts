@@ -23,6 +23,8 @@ export type Tab = {
   conversationId: string | null
   userOwned: boolean
   debugging: boolean
+  // A page in it asked for a device, the location or an app while the tab was shared, and was refused.
+  permissionRefused: boolean
   network: BrowserNetwork
   page: Page
   attachment: TabAttachment
@@ -52,6 +54,7 @@ export class TabRegistry {
       conversationId,
       userOwned,
       debugging: false,
+      permissionRefused: false,
       network: new BrowserNetwork(),
       page,
       attachment,
@@ -106,6 +109,13 @@ export class TabRegistry {
     void this.refreshTitle(tab)
   }
 
+  // A permission refused to a page in a tab the user shared, which the panel tells them of.
+  refusePermission(tab: Tab): void {
+    if (tab.permissionRefused) return
+    tab.permissionRefused = true
+    this.changed()
+  }
+
   setDebugging(tab: Tab, active: boolean): void {
     tab.debugging = active
     this.changed()
@@ -115,6 +125,7 @@ export class TabRegistry {
     if (!tab.userOwned) throw new HostError('browser-tab-owned', '只能共享你自己打开的标签页')
     const previous = owner(tab.conversationId)
     tab.conversationId = conversationId
+    tab.permissionRefused = false
     if (this.activeByConversation.get(previous) === tab.id) {
       const next = this.all().find((each) => each.id !== tab.id && owner(each.conversationId) === previous)
       if (next) this.activeByConversation.set(previous, next.id)
@@ -185,6 +196,7 @@ export class TabRegistry {
       conversationId: tab.conversationId,
       userOwned: tab.userOwned,
       debugging: tab.debugging,
+      ...(tab.permissionRefused ? { permissionRefused: true } : {}),
       url: tab.page.url().slice(0, 4096),
       title: tab.title.slice(0, 500),
       loading: tab.loading,

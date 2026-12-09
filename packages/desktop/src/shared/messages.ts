@@ -2574,6 +2574,7 @@ export const MESSAGES = {
   "BrowserActions.chooseConversation": {"zh": "选择会话", "en": "Choose a conversation"},
   "BrowserActions.moreConversations": {"zh": "显示更多（还有 {count} 个）", "en": "Show more ({count} left)"},
   "BrowserActions.stopSharing": {"zh": "停止共享", "en": "Stop sharing"},
+  "BrowserPanel.permissionRefusedWhileShared": {"zh": "共享给 Agent 期间，网页请求的摄像头、定位等权限已自动拒绝", "en": "While this tab is shared with an agent, the page's requests for the camera, location and the like are refused"},
   "BrowserActions.shareConfirm": {"zh": "共享页面", "en": "Share page"},
   "BrowserActions.developerTools": {"zh": "开发者工具", "en": "Developer tools"},
   "BrowserActions.diagnostics": {"zh": "控制台与网络", "en": "Console and network"},

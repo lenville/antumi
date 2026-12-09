@@ -108,4 +108,18 @@ describe('TabRegistry', () => {
     expect(registry.size).toBe(0)
   })
 
+  it('tells of a permission refused while the user\'s tab is shared, until it is shared anew or taken back', () => {
+    const changes: number[] = []
+    const registry = new TabRegistry(() => changes.push(1))
+    const tab = registry.add(null, new FakePage('https://example.com/', 'Call').asPage(), attachment)
+    expect(registry.describe(tab)).not.toHaveProperty('permissionRefused')
+    registry.share(tab, 'conv')
+    const before = changes.length
+    registry.refusePermission(tab)
+    registry.refusePermission(tab)
+    expect(changes.length).toBe(before + 1)
+    expect(registry.describe(tab)).toMatchObject({ permissionRefused: true })
+    registry.share(tab, null)
+    expect(registry.describe(tab)).not.toHaveProperty('permissionRefused')
+  })
 })

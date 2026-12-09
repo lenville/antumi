@@ -126,7 +126,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   const asked = askPermission && askingOnce(askPermission)
   guardTabPermissions(tabSession, asked && ((contents, request) => {
     const tab = tabOf(contents.id)
-    return tab?.userOwned && tab.conversationId === null ? asked(contents, request) : Promise.resolve(false)
+    if (tab?.userOwned && tab.conversationId === null) return asked(contents, request)
+    if (tab?.userOwned) registry.refusePermission(tab)
+    return Promise.resolve(false)
   }))
   const gate = new HostGate(tabOf, (check) => server?.emit({ event: 'hostCheck', ...check }))
   // Tabs an agent's action is at work in: its clicks and keys reach the page as the user's do,

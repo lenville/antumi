@@ -22,6 +22,7 @@ export function tabPermissionAskable(permission: string, isMainFrame: boolean): 
 export type TabPermissionRequest = { origin: string; permission: string; externalURL?: string; mediaTypes?: readonly string[] }
 // Asks the user, or answers no at once: only for a tab the user opened and has not shared with an
 // agent, never an agent's own; a page the agent took a shared tab to could ask in the user's name.
+// A shared tab's refusal is shown under the page, with a way to stop sharing.
 export type TabPermissionAsk = (contents: WebContents, request: TabPermissionRequest) => Promise<boolean>
 
 function originOf(url: string | undefined, contents: WebContents): string {
@@ -32,21 +33,34 @@ function originOf(url: string | undefined, contents: WebContents): string {
   }
 }
 
+// How many questions a site may raise in a minute, and how long that minute is.
+const QUESTIONS_PER_SITE = 3
+const QUESTION_WINDOW_MS = 60_000
+
 // Each request asked once: while a question waits, the same request (same site, permission, app
-// link and devices) waits on its answer, and the answer is kept until Antumi restarts. A block also
-// covers the site's later requests for that permission, so a page cannot pile dialogs up by asking
-// over and over; a request that differs is asked about on its own, so one Allow never answers for
-// an app or a device the dialog did not name.
-export function askingOnce(ask: TabPermissionAsk): TabPermissionAsk {
+// link and devices) waits on its answer, and the answer is kept until Antumi restarts. A request
+// that differs is asked about on its own, so one Allow never answers for an app or a device the
+// dialog did not name. A page cannot pile dialogs up: a site has one question open at a time, and
+// a few a minute, the rest refused unasked (and asked again later); a block covers the site's
+// later requests for that permission until restart.
+export function askingOnce(ask: TabPermissionAsk, now: () => number = Date.now): TabPermissionAsk {
   const answers = new Map<string, Promise<boolean>>()
   const blocked = new Set<string>()
+  const open = new Set<string>()
+  const asked = new Map<string, number[]>()
   return (contents, request) => {
     const site = `${request.origin}\n${request.permission}`
     if (blocked.has(site)) return Promise.resolve(false)
     const key = `${site}\n${request.externalURL ?? ''}\n${[...request.mediaTypes ?? []].sort().join(',')}`
     const known = answers.get(key)
     if (known) return known
+    const at = now()
+    const recent = (asked.get(request.origin) ?? []).filter((time) => at - time < QUESTION_WINDOW_MS)
+    if (open.has(request.origin) || recent.length >= QUESTIONS_PER_SITE) return Promise.resolve(false)
+    asked.set(request.origin, [...recent, at])
+    open.add(request.origin)
     const answer = ask(contents, request).catch(() => false).then((allowed) => {
+      open.delete(request.origin)
       if (!allowed) blocked.add(site)
       return allowed
     })
