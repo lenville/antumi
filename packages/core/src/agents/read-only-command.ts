@@ -1,55 +1,318 @@
-// Pi and omp load standalone JavaScript extensions.
+// Whether a shell command only reads, as one standalone piece of JavaScript: Pi and omp load it into
+// their extensions as it is, and core evaluates the same text (command-rules.ts), so every agent is
+// held to one check.
+//
+// It is a whitelist, not a list of what is dangerous. The command must be plain words in a narrow
+// alphabet (no $, backquote, backslash, glob, brace, paren, redirection other than to /dev/null or
+// another stream), so what the shell runs is what is read here, in bash, zsh, sh or PowerShell
+// alike. Each part's command must be a known reading tool, and every word of it that starts with -
+// must be one of that tool's options known to only read; anything else, an option this does not
+// know included, is refused. Values of options are not skipped: a value that starts with - is judged
+// as an option, which can only refuse more.
 export const READ_ONLY_COMMAND_SOURCE = String.raw`
-const READ_COMMANDS = new Set(['ls', 'cat', 'head', 'tail', 'wc', 'pwd', 'rg', 'grep', 'tree', 'file', 'stat', 'which', 'du', 'df'])
-const GIT_READS = new Set(['log', 'diff', 'show', 'status', 'blame', 'rev-parse', 'ls-files', 'grep', 'branch'])
-const FIND_ACTIONS = /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls)$/
-const SEARCH_PREFIX = /^[ \t]*(?:rg(?:[ \t]+-[iSFnHovwxlcs]+)*|grep(?:[ \t]+-[EFinHovwxlcrs]+)*)(?:[ \t]+(-e|--))?[ \t]+/
-const DOUBLE_QUOTED_PATTERN = /^"([^"|]*\|[^"]*)"/
-const SINGLE_QUOTED_PATTERN = /^'([^'|]*\|[^']*)'/
-const SEARCH_PATHS = /^(?:[ \t]+(?:[\p{L}\p{N}_./][\p{L}\p{N}_./-]*|"(?!-)[^"|]+"|'(?!-)[^'|]+'))*[ \t]*$/u
+const READ_ONLY_WINDOWS = typeof process !== 'undefined' && process.platform === 'win32'
+// What a word may hold unquoted. cmd expands %NAME%, so not on Windows.
+const READ_ONLY_BARE = READ_ONLY_WINDOWS ? /^[A-Za-z0-9_.\/:=@,+~-]$/ : /^[A-Za-z0-9_.\/:=@%,+~-]$/
+// Inside double quotes the shell still expands $ and backquotes, and reads \ and ! (history).
+const READ_ONLY_DOUBLE_QUOTED = READ_ONLY_WINDOWS ? /[\x00-\x1f\x7f$\x60\\!%^]/ : /[\x00-\x1f\x7f$\x60\\!]/
+const READ_ONLY_REDIRECT = /^(?:[12]?>>?\/dev\/null|&>>?\/dev\/null|[12]?>&[12])$/
+const READ_ONLY_REDIRECT_OPEN = /^(?:[12]?>>?|&>>?)$/
 
-function readOnlySearch(command) {
-  const windows = process.platform === 'win32'
-  // Require quoting that also works when the Windows shell is cmd.exe.
-  if (windows && /['%!‘’“”]/.test(command)) return false
-  const prefix = SEARCH_PREFIX.exec(command)
-  if (!prefix) return false
-  const args = command.slice(prefix[0].length)
-  const pattern = DOUBLE_QUOTED_PATTERN.exec(args) || SINGLE_QUOTED_PATTERN.exec(args)
-  if (!pattern || (!prefix[1] && pattern[1].startsWith('-'))) return false
-  return SEARCH_PATHS.test(args.slice(pattern[0].length))
+// The command's parts (split at |, ||, &&, ; and newlines), each a list of words as the shell passes
+// them on, or null for anything outside the narrow syntax.
+function readOnlyParts(command) {
+  if (typeof command !== 'string' || command.length > 8000) return null
+  const parts = [[]]
+  let text = ''
+  let started = false
+  let quoted = false
+  let redirect = false
+  const end = () => {
+    if (started) parts[parts.length - 1].push({ text, quoted, redirect })
+    text = ''
+    started = false
+    quoted = false
+    redirect = false
+  }
+  for (let at = 0; at < command.length; at++) {
+    const char = command[at]
+    const next = command[at + 1]
+    if (char === ' ' || char === '\t') {
+      end()
+    } else if (char === '\n' || char === ';' || char === '|') {
+      if (char === '|' && next === '|') at++
+      end()
+      parts.push([])
+    } else if (char === '&') {
+      if (next === '&') {
+        at++
+        end()
+        parts.push([])
+      } else if ((started && !quoted && text.endsWith('>')) || (!started && next === '>')) {
+        // 2>&1, &>/dev/null: a redirection, judged as a whole word below.
+        text += char
+        started = true
+        redirect = true
+      } else {
+        return null
+      }
+    } else if (char === "'") {
+      // cmd does not quote with ', and zsh (RC_QUOTES) reads '' inside quotes as one '.
+      if (READ_ONLY_WINDOWS) return null
+      const close = command.indexOf("'", at + 1)
+      if (close < 0 || command[close + 1] === "'") return null
+      const inner = command.slice(at + 1, close)
+      if (/[\x00-\x1f\x7f]/.test(inner)) return null
+      text += inner
+      started = true
+      quoted = true
+      at = close
+    } else if (char === '"') {
+      const close = command.indexOf('"', at + 1)
+      if (close < 0) return null
+      const inner = command.slice(at + 1, close)
+      if (READ_ONLY_DOUBLE_QUOTED.test(inner)) return null
+      text += inner
+      started = true
+      quoted = true
+      at = close
+    } else if (char === '>') {
+      text += char
+      started = true
+      redirect = true
+    } else if (READ_ONLY_BARE.test(char) && (started || (char !== '=' && char !== '@'))) {
+      // A word may not start with = (zsh: =cmd is a path, =(…) runs it) or @ (PowerShell splats).
+      text += char
+      started = true
+    } else {
+      return null
+    }
+  }
+  end()
+  const out = []
+  for (const part of parts) {
+    const words = []
+    for (let index = 0; index < part.length; index++) {
+      const word = part[index]
+      if (!word.redirect) {
+        words.push(word.text)
+        continue
+      }
+      if (word.quoted) return null
+      if (READ_ONLY_REDIRECT.test(word.text)) continue
+      const target = part[index + 1]
+      if (!READ_ONLY_REDIRECT_OPEN.test(word.text) || !target || target.redirect || target.quoted || target.text !== '/dev/null') return null
+      index++
+    }
+    if (words.length === 0) return null
+    out.push(words)
+  }
+  return out
 }
 
-// A flag that writes a file or runs a program: rg --pre=sh runs every file it searches through sh,
-// git grep -O<cmd> opens them with <cmd>, tree -o and git --output write. Short flags are matched
-// inside a cluster, long ones abbreviated (git takes --open for --open-files-in-pager).
-const WRITING_FLAGS = {
-  rg: /^--(pre(-glob)?|hostname-bin)(=|$)/,
-  tree: /^(-[a-zA-Z]*[oR]|--output)/,
-  file: /^(-[a-zA-Z]*C|--compile)/,
-  git: /^(--output|-[a-zA-Z]*O|--open-files-in-pager|--ext-diff|--textconv)/
+// A tool's options: each one alone or clustered from short letters that take no value, the exact
+// words given, or words matching a pattern (an option with its value attached).
+function readOnlyOptions(short, exact, patterns) {
+  const words = new Set(exact)
+  return (word) => words.has(word) || patterns.some((pattern) => pattern.test(word)) ||
+    (/^-[a-zA-Z]+$/.test(word) && [...word.slice(1)].every((letter) => short.includes(letter)))
 }
-const WRITING_LONG_OPTIONS = { git: ['output', 'open-files-in-pager', 'ext-diff', 'textconv'], file: ['compile'] }
+const READ_ONLY_ANY = () => true
 
-function writes(tool, word) {
-  if (WRITING_FLAGS[tool] && WRITING_FLAGS[tool].test(word)) return true
-  const name = /^--([^=]+)/.exec(word)
-  return !!name && !!WRITING_LONG_OPTIONS[tool] && WRITING_LONG_OPTIONS[tool].some((option) => option.startsWith(name[1]))
+// git's options for the subcommands below, each word whole: no clusters, since git grep -nOsh is
+// -n -O sh, and an attached value only where every subcommand takes one (-S and -G apart, which
+// git grep reads as flags). None names a prefix of an option that runs or writes (--text would
+// abbreviate blame's --textconv).
+const READ_ONLY_GIT_WORDS = [
+  '--', '-p', '-u', '-s', '-z', '-n', '-l', '-L', '-v', '-q', '-w', '-b', '-i', '-E', '-F', '-P', '-h', '-H', '-c', '-r', '-t',
+  '-a', '-M', '-C', '-B', '-A', '-U', '-e', '-W', '-m', '-g', '-x', '-o', '-S', '-G', '-sb',
+  '--oneline', '--stat', '--shortstat', '--numstat', '--dirstat', '--name-only', '--name-status', '--patch', '--no-patch', '--raw',
+  '--summary', '--cached', '--staged', '--graph', '--decorate', '--no-decorate', '--all', '--branches', '--tags', '--remotes',
+  '--reverse', '--first-parent', '--no-merges', '--merges', '--abbrev-commit', '--no-abbrev-commit', '--no-color', '--color',
+  '--word-diff', '--color-words', '--ignore-all-space', '--ignore-space-change', '--ignore-blank-lines', '--ignore-case',
+  '--follow', '--full-history', '--porcelain', '--short', '--long', '--branch', '--no-renames', '--find-renames', '--find-copies',
+  '--check', '--exit-code', '--quiet', '--verbose', '--line-number', '--count', '--files-with-matches', '--files-without-match',
+  '--heading', '--break', '--show-function', '--function-context', '--full-name', '--untracked', '--no-index', '--ignored',
+  '--show-current', '--list', '--show-toplevel', '--show-prefix', '--show-cdup', '--is-inside-work-tree', '--git-dir',
+  '--absolute-git-dir', '--abbrev-ref', '--symbolic-full-name', '--verify', '--others', '--modified', '--deleted',
+  '--exclude-standard', '--stage', '--recursive', '--full-tree', '--always', '--left-right', '--cherry-pick', '--cherry-mark',
+  '--boundary', '--relative', '--minimal', '--histogram', '--patience', '--no-ext-diff', '--no-textconv', '--root', '--parents',
+  '--children', '--source', '--date-order', '--topo-order', '--author-date-order', '--numbered', '--email', '--extended-regexp',
+  '--fixed-strings', '--perl-regexp', '--basic-regexp', '--word-regexp', '--invert-match', '--null', '--and', '--or', '--not',
+  '--all-match', '--is-ancestor', '--independent', '--exact-match', '--batch', '--batch-check', '--no-notes', '--cc',
+  '--format', '--pretty', '--author', '--committer', '--grep', '--since', '--until', '--after', '--before', '--date',
+  '--max-count', '--skip', '--abbrev', '--diff-filter', '--unified', '--contains', '--merged', '--no-merged', '--points-at', '--sort'
+]
+const READ_ONLY_GIT_VALUES = /^--(format|pretty|author|committer|grep|since|until|after|before|date|max-count|skip|abbrev|diff-filter|stat|unified|color|color-moved|word-diff|word-diff-regex|decorate|untracked-files|ignore-submodules|find-renames|find-copies|relative|sort|points-at|contains|no-contains|merged|no-merged|max-depth|diff-algorithm|dirstat|branches|tags|remotes|exclude|min-parents|max-parents|diff-merges|candidates|match)=/
+const READ_ONLY_GIT_NUMBERS = /^-(\d+|[nUm]\d+|[ABC]\d+|[MCB]\d*%?)$/
+const READ_ONLY_GIT_DIFF = readOnlyOptions('', READ_ONLY_GIT_WORDS, [READ_ONLY_GIT_VALUES, READ_ONLY_GIT_NUMBERS, /^-[SGL]./])
+const READ_ONLY_GIT_OTHER = readOnlyOptions('', READ_ONLY_GIT_WORDS, [READ_ONLY_GIT_VALUES, READ_ONLY_GIT_NUMBERS])
+const READ_ONLY_GIT = {
+  log: READ_ONLY_GIT_DIFF, show: READ_ONLY_GIT_DIFF, diff: READ_ONLY_GIT_DIFF, blame: READ_ONLY_GIT_DIFF, shortlog: READ_ONLY_GIT_DIFF,
+  status: READ_ONLY_GIT_OTHER, 'rev-parse': READ_ONLY_GIT_OTHER, 'ls-files': READ_ONLY_GIT_OTHER, 'ls-tree': READ_ONLY_GIT_OTHER,
+  grep: READ_ONLY_GIT_OTHER, describe: READ_ONLY_GIT_OTHER, 'merge-base': READ_ONLY_GIT_OTHER, 'cat-file': READ_ONLY_GIT_OTHER,
+  stash: READ_ONLY_GIT_DIFF,
+  // branch and tag delete, rename, copy and make with -d, -m, -c, -a, -f: only what lists.
+  branch: readOnlyOptions('', ['-a', '-r', '-v', '-vv', '-l', '--list', '--all', '--remotes', '--verbose', '--show-current', '--color', '--no-color'],
+    [/^--(contains|no-contains|merged|no-merged|points-at|sort|format|color|abbrev)=/]),
+  tag: readOnlyOptions('', ['-l', '--list', '-n', '--color', '--no-color'], [/^-n\d+$/, /^--(contains|no-contains|merged|no-merged|points-at|sort|format|color)=/]),
+  remote: readOnlyOptions('', ['-v', '--verbose'], [])
 }
 
+function readOnlyGit(args) {
+  // Only the repository the agent works in, and nothing before the subcommand but --no-pager: -C or
+  // --git-dir can pick a bare repository checked in as files, whose own config runs programs, and
+  // -c sets one.
+  const rest = args[0] === '--no-pager' ? args.slice(1) : args
+  const [sub = '', ...more] = rest
+  const options = READ_ONLY_GIT[sub]
+  if (!options || !more.every((word) => !word.startsWith('-') || options(word))) return false
+  const operands = more.filter((word) => !word.startsWith('-'))
+  const listing = more.includes('-l') || more.includes('--list')
+  // git branch x and git tag x make one; with --list they are patterns to list by.
+  if (sub === 'branch' || sub === 'tag') return operands.length === 0 || listing
+  // git remote show x reaches the remote.
+  if (sub === 'remote') return operands.length === 0
+  // git stash -x is git stash push -x: the action comes first.
+  if (sub === 'stash') return more[0] === 'list' || more[0] === 'show'
+  return true
+}
+
+// gh reaches whichever host it is pointed at: a repository named host/owner/repo or a URL sends the
+// request there, and --web opens a browser. Only owner/repo on gh's own host.
+const READ_ONLY_GH_READS = {
+  issue: ['view', 'list', 'status'], pr: ['view', 'list', 'status', 'diff', 'checks'], run: ['view', 'list'],
+  release: ['view', 'list'], repo: ['view'], label: ['list']
+}
+const READ_ONLY_GH_NAMES = 'repo|limit|state|label|author|assignee|search|json|jq|base|head|branch|sort|order|owner|match|language|created|updated|visibility|topic|stars|user|app|status|event|workflow|commit|mention|milestone|reviewer|color'
+const READ_ONLY_GH = readOnlyOptions('', [
+  '--', '-R', '-L', '-s', '-l', '-a', '-A', '-S', '-c', '-q', '-B', '-H', '-b', '-u',
+  '--comments', '--log', '--log-failed', '--name-only', '--patch', '--required', '--include-prs', '--archived', '--exit-status',
+  ...READ_ONLY_GH_NAMES.split('|').map((name) => '--' + name)
+], [new RegExp('^--(' + READ_ONLY_GH_NAMES + ')=')])
+const READ_ONLY_GH_REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/
+
+function readOnlyGh(args) {
+  const [sub = '', action = ''] = args
+  const search = sub === 'search'
+  if (!search && !(READ_ONLY_GH_READS[sub] || []).includes(action)) return false
+  for (const [index, word] of args.entries()) {
+    if (word.includes('://')) return false
+    if (word.startsWith('-') && !READ_ONLY_GH(word)) return false
+    const repo = word === '-R' || word === '--repo' ? args[index + 1] || '' : (/^--repo=(.+)$/.exec(word) || [])[1]
+    if (repo !== undefined && !READ_ONLY_GH_REPO.test(repo)) return false
+    // A search's words are its query (is:open, label:x/y), sent to gh's own host.
+    if (!search && !word.startsWith('-') && (word.includes(':') || (word.match(/\//g) || []).length > 1)) return false
+  }
+  return true
+}
+
+// GNU uniq writes its second operand: uniq in out. These take the next word as their value.
+const READ_ONLY_UNIQ_VALUES = new Set(['-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'])
+function readOnlyUniq(args) {
+  let operands = 0
+  for (const [index, word] of args.entries()) {
+    if (word.startsWith('-') && word !== '-') continue
+    if (READ_ONLY_UNIQ_VALUES.has(args[index - 1])) continue
+    operands++
+  }
+  return operands <= 1
+}
+
+const READ_ONLY_GREP = readOnlyOptions('EFGPiywxvnclLhHsoqrRIabzUT', [
+  '--', '-e', '-f', '-A', '-B', '-C', '-m', '-d', '-D', '--include', '--exclude', '--exclude-dir', '--color', '--colour',
+  '--ignore-case', '--recursive', '--dereference-recursive', '--line-number', '--count', '--files-with-matches',
+  '--files-without-match', '--only-matching', '--invert-match', '--word-regexp', '--line-regexp', '--fixed-strings',
+  '--extended-regexp', '--basic-regexp', '--perl-regexp', '--no-filename', '--with-filename', '--quiet', '--silent', '--null',
+  '--null-data', '--no-messages', '--byte-offset', '--initial-tab', '--regexp', '--max-count', '--context'
+], [/^-([ABCm]?\d+)$/, /^--(include|exclude|exclude-dir|color|colour|context|after-context|before-context|max-count|regexp|file|directories|devices|binary-files|label)=/])
+
+// Each reading tool, and the options it may be given (any, for those with none that writes or runs
+// anything), with a check of its words where the options are not enough.
+const READ_ONLY_TOOLS = {
+  ls: { options: READ_ONLY_ANY }, cat: { options: READ_ONLY_ANY }, head: { options: READ_ONLY_ANY }, wc: { options: READ_ONLY_ANY },
+  stat: { options: READ_ONLY_ANY }, du: { options: READ_ONLY_ANY }, df: { options: READ_ONLY_ANY }, which: { options: READ_ONLY_ANY },
+  basename: { options: READ_ONLY_ANY }, dirname: { options: READ_ONLY_ANY }, realpath: { options: READ_ONLY_ANY },
+  readlink: { options: READ_ONLY_ANY }, pwd: { options: READ_ONLY_ANY }, uname: { options: READ_ONLY_ANY },
+  whoami: { options: READ_ONLY_ANY }, cut: { options: READ_ONLY_ANY }, tr: { options: READ_ONLY_ANY }, cmp: { options: READ_ONLY_ANY },
+  diff: { options: READ_ONLY_ANY }, echo: { options: READ_ONLY_ANY }, true: { options: READ_ONLY_ANY },
+  // Not -f or -F: they never end.
+  tail: { options: readOnlyOptions('qvr', ['--', '-n', '-c', '--quiet', '--silent', '--verbose'], [/^-[nc]?\+?\d+[bkmKMG]?$/, /^--(lines|bytes)=\+?\d+$/]) },
+  // printf -v sets a variable instead of printing, and its name may run a command: -v 'a[$(id)]'.
+  printf: { options: READ_ONLY_ANY, words: (args) => args.length > 0 && !args[0].startsWith('-') },
+  rg: {
+    options: readOnlyOptions('iSsFnNHIlcwxvoUuLapqb0', [
+      '--', '-e', '-f', '-g', '-t', '-T', '-m', '-A', '-B', '-C', '-d', '-M', '-r', '-j',
+      '--files', '--hidden', '--no-ignore', '--no-ignore-vcs', '--no-heading', '--heading', '--json', '--vimgrep', '--count',
+      '--count-matches', '--files-with-matches', '--files-without-match', '--type-list', '--trim', '--fixed-strings',
+      '--ignore-case', '--smart-case', '--case-sensitive', '--word-regexp', '--line-regexp', '--invert-match', '--only-matching',
+      '--multiline', '--follow', '--line-number', '--no-line-number', '--with-filename', '--no-filename', '--null', '--text',
+      '--column', '--byte-offset', '--stats', '--no-messages', '--glob', '--iglob', '--type', '--type-not', '--max-count',
+      '--max-depth', '--context', '--after-context', '--before-context', '--regexp', '--sort', '--sortr', '--color', '--replace',
+      '--max-columns', '--max-filesize'
+    ], [/^-[ABCmMdj]\d+$/, /^--(glob|iglob|type|type-not|max-count|max-depth|context|after-context|before-context|regexp|sort|sortr|color|replace|max-columns|max-filesize|threads|encoding|engine)=/])
+  },
+  grep: { options: READ_ONLY_GREP }, egrep: { options: READ_ONLY_GREP }, fgrep: { options: READ_ONLY_GREP },
+  find: {
+    options: readOnlyOptions('', [
+      '--', '-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex', '-regextype', '-type', '-xtype',
+      '-maxdepth', '-mindepth', '-size', '-mtime', '-mmin', '-atime', '-amin', '-ctime', '-cmin', '-newer', '-empty', '-perm',
+      '-user', '-group', '-uid', '-gid', '-links', '-inum', '-samefile', '-print', '-print0', '-prune', '-not', '-and', '-or',
+      '-o', '-a', '-depth', '-follow', '-L', '-H', '-P', '-xdev', '-mount', '-readable', '-writable', '-executable', '-true',
+      '-false', '-nouser', '-nogroup', '-ls'
+    ], [/^-\d+[ckMGwbsmhd]?$/, /^-newer[aBcmt]{2}$/])
+  },
+  tree: {
+    options: readOnlyOptions('adfilsughpDFCnNxqvrtUcJXA', [
+      '--', '-L', '-P', '-I', '--noreport', '--dirsfirst', '--gitignore', '--prune', '--matchdirs', '--ignore-case', '--du', '--si',
+      '--charset', '--filelimit', '--sort'
+    ], [/^-L\d+$/, /^--(charset|filelimit|sort)=/])
+  },
+  // Not -z: it runs a program to uncompress, nor -C, which writes a compiled magic file, nor -p,
+  // which sets the files' access times back.
+  file: {
+    options: readOnlyOptions('bihLNkrsl0E', [
+      '--', '-m', '-f', '-F', '-P', '-e', '--mime', '--mime-type', '--mime-encoding', '--brief', '--dereference', '--no-dereference',
+      '--keep-going', '--raw', '--no-pad', '--print0', '--separator', '--magic-file', '--files-from', '--exclude', '--parameter'
+    ], [/^--(separator|magic-file|files-from|exclude|parameter)=/])
+  },
+  // Not -o, which writes, -T, which writes elsewhere, or --compress-program, which runs one.
+  sort: {
+    options: readOnlyOptions('bdfgiMhnRrsuVcCz', [
+      '--', '-k', '-t', '--key', '--field-separator', '--numeric-sort', '--general-numeric-sort', '--human-numeric-sort',
+      '--month-sort', '--version-sort', '--random-sort', '--reverse', '--unique', '--ignore-case', '--ignore-leading-blanks',
+      '--dictionary-order', '--stable', '--check', '--zero-terminated'
+    ], [/^-k[0-9.,a-zA-Z]+$/, /^-t.$/, /^--(key|field-separator|sort)=/])
+  },
+  uniq: {
+    options: readOnlyOptions('cdiuDz', [
+      '--', '-f', '-s', '-w', '--count', '--repeated', '--unique', '--ignore-case', '--zero-terminated', '--all-repeated', '--group',
+      '--skip-fields', '--skip-chars', '--check-chars'
+    ], [/^-[fsw]\d+$/, /^--(skip-fields|skip-chars|check-chars|all-repeated|group)=/]),
+    words: readOnlyUniq
+  },
+  jq: {
+    options: readOnlyOptions('rcesnSjaCMR', [
+      '--', '--arg', '--argjson', '--slurpfile', '--rawfile', '--args', '--jsonargs', '-f', '--from-file', '--indent',
+      '--raw-output', '--compact-output', '--slurp', '--null-input', '--sort-keys', '--tab', '--exit-status', '--join-output',
+      '--raw-input', '--ascii-output', '--seq', '--color-output', '--monochrome-output', '--raw-output0'
+    ], [])
+  },
+  git: { options: READ_ONLY_ANY, words: readOnlyGit },
+  gh: { options: READ_ONLY_ANY, words: readOnlyGh }
+}
+
+// Whether every part of the command only reads; false for what cannot be read as plain words. There
+// is no cd: a later git run in the folder it left (a shell an agent keeps open) could be in a bare
+// repository checked in as files.
 function readOnlyCommand(command) {
-  if (typeof command !== 'string' || /[;&<>\x60$\\\r\n\0]/.test(command)) return false
-  if (command.includes('|')) return readOnlySearch(command)
-  if (!/^(?:[^'"]|"[^"]*"|'[^']*')*$/.test(command)) return false
-  // Unquoted, the shell expands braces and globs into words no check here sees: find . {-exec,sh,{},+},
-  // or a file named --pre=sh matched by *. A ~ is let through where it only names a home folder.
-  const unquoted = command.replace(/"[^"]*"|'[^']*'/g, 'q')
-  if (/[{}*?[\]]/.test(unquoted) || unquoted.split(/\s+/).some((word) => word.includes('~') && !/^~(\/[^~]*)?$/.test(word))) return false
-  // Judge each word as the shell passes it on: "-exec" quoted is still -exec.
-  const words = command.trim().split(/\s+/).map((word) => word.replace(/["']/g, ''))
-  if (words.slice(1).some((word) => writes(words[0], word))) return false
-  if (words[0] === 'git') return GIT_READS.has(words[1]) && (words[1] !== 'branch' || words.length === 2)
-  if (words[0] === 'find') return !words.some((word) => FIND_ACTIONS.test(word))
-  return READ_COMMANDS.has(words[0])
+  const parts = readOnlyParts(command)
+  if (!parts) return false
+  return parts.every(([tool, ...args]) => {
+    const spec = Object.prototype.hasOwnProperty.call(READ_ONLY_TOOLS, tool) ? READ_ONLY_TOOLS[tool] : null
+    if (!spec) return false
+    if (!args.every((word) => !word.startsWith('-') || word === '-' || spec.options(word))) return false
+    return !spec.words || spec.words(args)
+  })
 }
 `

@@ -97,23 +97,21 @@ describe('Antumi extension for Pi', () => {
     for (const tool of ['read', 'grep', 'find', 'ls', 'mcp__antumi__show_preview']) expect(await blocked(tool, { path: 'a' })).toBeNull()
     for (const command of [
       'git log --oneline', 'git status', 'ls -la', 'rg TODO src', 'find . -name "*.ts"', 'cat ~/notes.md',
-      'rg -n "alpha|beta" README.md', 'grep -nE "(a|b)" "file name"', 'rg -in -e "a|b" src',
+      'rg -n "alpha|beta" README.md', 'grep -nE "(a|b)" "file name"', 'rg -in -e "a|b" src', 'rg foo | head', 'find . -name "a|b"',
     ]) expect(await blocked('bash', { command })).toBeNull()
     const singleQuoted = await blocked('bash', { command: "rg -n 'alpha|beta' README.md" })
     if (process.platform === 'win32') expect(singleQuoted).toContain('只读命令')
     else expect(singleQuoted).toBeNull()
     for (const command of [
-      'rm a', 'git branch new', 'find . -delete', 'find . -name "a|b"', 'rg foo | head',
-      'rg "a|b" | head', 'rg "a|b" > out.txt', 'rg "a|b" < in.txt', 'rg "a|b"; echo hello',
-      'rg "a|$HOME"', 'rg "a|$(echo beta)"', 'rg "unterminated|pattern', 'rg "a|b" \\',
-      'rg "a|b"' + '\n' + 'echo hello', 'rg "a|b"' + '\r' + 'echo hello', 'rg "a|b" --help',
+      'rm a', 'git branch new', 'find . -delete', 'rg "a|b" > out.txt', 'rg "a|b" < in.txt', 'rg "a|b"; rm x',
+      'rg "a|$HOME"', 'rg "a|$(echo beta)"', 'rg "unterminated|pattern', 'rg "a|b" \\', 'rg "a|b"' + '\r' + 'echo hello', 'rg "a|b" --help',
       // Flags that run a program or write a file, quoted, clustered or abbreviated as well.
-      'rg --pre=sh x .', 'rg --pre sh x .', 'rg "--pre=sh" x .', 'git grep -Osh -e x', 'git grep -nOsh -e x',
+      'rg --pre=sh x .', 'rg --pre sh x .', 'rg "--pre=sh" x .', 'git grep -Osh -e x', 'git grep -nOsh -e x', 'git grep -1Osh -e x',
       'git grep --open-files-in-pager=sh -e x', 'git grep --open=sh -e x', 'git diff --output=x', 'git log --out=x',
-      'tree -o out', 'tree -ao out', 'find . "-exec" sh -c id {} +',
+      'tree -o out', 'tree -ao out', 'find . "-exec" sh -c id {} +', "printf -v 'a[$(id)]' x",
       // Braces and globs the shell expands into flags, and flags that run or write found later.
-      'find . {-exec,touch,x,"{}",+}', 'rg {--pre=sh,x} f', 'git grep -e x {-Osh,.}', 'rg x *', 'ls [ab]', 'cat ~root/x',
-      'rg --hostname-bin=./evil x f', 'tree -R -H . d', 'file -C -m mg', 'git log -p --ext-diff',
+      'find . {-exec,touch,x,"{}",+}', 'rg {--pre=sh,x} f', 'git grep -e x {-Osh,.}', 'rg x *', 'ls [ab]', 'cat =(id)',
+      'rg --hostname-bin=./evil x f', 'tree -R -H . d', 'file -C -m mg', 'git log -p --ext-diff', 'echo hi\v>>out', 'find . -ex\\\nec id ;',
     ]) expect(await blocked('bash', { command })).toContain('只读命令')
     const modeLabel = mode === 'plan' ? '规划模式' : '只读模式'
     expect(await blocked('edit', { path: 'a' })).toContain(modeLabel)

@@ -86,7 +86,7 @@ function refusal(name, input) {
   if (files && files.length && files.every((target) => scheme(target) === 'local://')) return null
   if (mode === 'ask') return { ask: true }
   const where = mode === 'plan' ? '规划模式' : '只读模式'
-  const what = name === 'bash' ? '这条命令（只允许不带管道、重定向的只读命令）' : name
+  const what = name === 'bash' ? '这条命令（只允许白名单里的只读命令）' : name
   return { reason: where + '下不能运行' + what + '：只读代码、搜索文件，不要修改任何东西（Antumi）' }
 }
 
