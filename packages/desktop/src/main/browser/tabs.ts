@@ -23,8 +23,11 @@ export type Tab = {
   conversationId: string | null
   userOwned: boolean
   debugging: boolean
-  // A page in it asked for a device, the location or an app while the tab was shared, and was refused.
+  // A page in it asked for a device, the location or an app while the tab was shared, or since, and was refused.
   permissionRefused: boolean
+  // It has been shared with an agent: whatever page the agent left it on, or a window that page
+  // opened, could ask in the user's name, so none is asked for again.
+  wasShared: boolean
   network: BrowserNetwork
   page: Page
   attachment: TabAttachment
@@ -55,6 +58,7 @@ export class TabRegistry {
       userOwned,
       debugging: false,
       permissionRefused: false,
+      wasShared: false,
       network: new BrowserNetwork(),
       page,
       attachment,
@@ -109,7 +113,7 @@ export class TabRegistry {
     void this.refreshTitle(tab)
   }
 
-  // A permission refused to a page in a tab the user shared, which the panel tells them of.
+  // A permission refused to a page in a tab the user shares or shared, which the panel tells them of.
   refusePermission(tab: Tab): void {
     if (tab.permissionRefused) return
     tab.permissionRefused = true
@@ -126,6 +130,7 @@ export class TabRegistry {
     const previous = owner(tab.conversationId)
     tab.conversationId = conversationId
     tab.permissionRefused = false
+    if (conversationId !== null) tab.wasShared = true
     if (this.activeByConversation.get(previous) === tab.id) {
       const next = this.all().find((each) => each.id !== tab.id && owner(each.conversationId) === previous)
       if (next) this.activeByConversation.set(previous, next.id)

@@ -122,4 +122,15 @@ describe('TabRegistry', () => {
     registry.share(tab, null)
     expect(registry.describe(tab)).not.toHaveProperty('permissionRefused')
   })
+
+  it('remembers a tab was shared once sharing stops: the page the agent left may ask in the user\'s name', () => {
+    const registry = new TabRegistry(() => {})
+    const tab = registry.add(null, new FakePage('https://example.com/', 'Call').asPage(), attachment)
+    expect(tab.wasShared).toBe(false)
+    registry.share(tab, 'conv')
+    registry.share(tab, null)
+    expect(tab.wasShared).toBe(true)
+    registry.refusePermission(tab)
+    expect(registry.describe(tab)).toMatchObject({ conversationId: null, permissionRefused: true })
+  })
 })

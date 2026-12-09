@@ -20,6 +20,10 @@ import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
 import { UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
 
+// How many windows a page may open in a minute without the user clicking for them.
+const WINDOW_OPENS_PER_TAB = 3
+const WINDOW_OPEN_WINDOW_MS = 60_000
+
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
 const PARTITION = 'persist:antumi-browser'
 // Longer than the gate's wait, so a navigation held for the user is not a timeout.
@@ -123,10 +127,16 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     if (tab) downloads.start(item, tab)
   }
   tabSession.on('will-download', onDownload)
+  // Asked only in a tab the user opened and has never shared, and granted only if it still is one
+  // once they answer: sharing it while the question waited takes the answer back.
   const asked = askPermission && askingOnce(askPermission)
-  guardTabPermissions(tabSession, asked && ((contents, request) => {
+  const askable = (contents: WebContents) => {
     const tab = tabOf(contents.id)
-    if (tab?.userOwned && tab.conversationId === null) return asked(contents, request)
+    return tab?.userOwned === true && tab.conversationId === null && !tab.wasShared ? tab : null
+  }
+  guardTabPermissions(tabSession, asked && ((contents, request) => {
+    if (askable(contents)) return asked(contents, request).then((allowed) => allowed && askable(contents) !== null)
+    const tab = tabOf(contents.id)
     if (tab?.userOwned) registry.refusePermission(tab)
     return Promise.resolve(false)
   }))
@@ -135,6 +145,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // and are not to be told to core as the user taking the tab.
   const agentActing = new Set<string>()
   const userInputs = new UserInputs()
+  // When each tab's page opened a window the user did not click for.
+  const pageOpened = new Map<string, number[]>()
   // The agent's clicks wait on an element being visible and still, which a resting tab never is:
   // while any of the agent's calls is on it, it lays out, paints and runs its frames.
   const awake = new Map<string, number>()
@@ -242,14 +254,24 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     slot.rest(view)
     contents.once('destroyed', () => {
       userInputs.forget(tab.id)
+      pageOpened.delete(tab.id)
       void close()
     })
     // A link that wants a window of its own gets a tab of the same owner's instead; one the user
     // just clicked takes that tab for them before it goes, as their click took this one.
+    // A tab that was shared passes that on: the page that opens it may be one the agent left.
+    // A page opens only a few a minute unless the user clicked for it.
     contents.setWindowOpenHandler(({ url }) => {
       if (!/^https?:\/\//i.test(url)) return { action: 'deny' }
-      const byUser = userInputs.opensForUser(tab.id, agentActing.has(tab.id), Date.now())
+      const at = Date.now()
+      const byUser = userInputs.opensForUser(tab.id, agentActing.has(tab.id), at)
+      if (!byUser) {
+        const recent = (pageOpened.get(tab.id) ?? []).filter((time) => at - time < WINDOW_OPEN_WINDOW_MS)
+        if (recent.length >= WINDOW_OPENS_PER_TAB) return { action: 'deny' }
+        pageOpened.set(tab.id, [...recent, at])
+      }
       void open(tab.conversationId, null, tab.userOwned, partition).then((opened) => {
+        if (tab.wasShared) opened.wasShared = true
         if (byUser) server?.emit({ event: 'userInput', tabId: opened.id })
         return goto(opened, { url })
       }).catch(() => {})

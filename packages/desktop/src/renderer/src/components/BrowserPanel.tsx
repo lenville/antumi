@@ -289,10 +289,7 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
             {tab.userDriving && (
               <button type="button" className="link-button" onClick={() => void perform((rpc) => rpc.call('browser.handBack', { tabId: tab.id }))}>{t('BrowserPanel.returnControlToAgent')}</button>
             )}
-            {tab.permissionRefused && tab.userOwned && tab.conversationId !== null && <>
-              <span className="muted">{t('BrowserPanel.permissionRefusedWhileShared')}</span>
-              <button type="button" className="link-button" disabled={tab.agentActing} onClick={() => void perform((rpc) => rpc.call('browser.shareTab', { tabId: tab.id, conversationId: null }))}>{t('BrowserActions.stopSharing')}</button>
-            </>}
+            {tab.permissionRefused && tab.userOwned && <span className="muted">{t('BrowserPanel.permissionRefusedSinceShared')}</span>}
             <span className="chat-dock-spacer" />
             {focused && <span className="muted">{t('BrowserPanel.escToReturnToAppShiftEscTo')}</span>}
           </div>

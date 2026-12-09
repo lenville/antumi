@@ -33,40 +33,78 @@ function originOf(url: string | undefined, contents: WebContents): string {
   }
 }
 
-// How many questions a site may raise in a minute, and how long that minute is.
-const QUESTIONS_PER_SITE = 3
+// How many questions one tab may raise in a minute, how many all tabs together may, how many may
+// wait behind the one shown, and how long that minute is.
+const QUESTIONS_PER_TAB = 3
+const QUESTIONS_IN_ALL = 10
+const WAITING_PER_TAB = 3
 const QUESTION_WINDOW_MS = 60_000
+// What a request names beyond what the dialog shows (the file or folder, the site a frame is
+// embedded in): asked each time, never answered from an earlier answer.
+const ASKED_EACH_TIME = new Set(['fileSystem', 'storage-access', 'top-level-storage-access'])
 
-// Each request asked once: while a question waits, the same request (same site, permission, app
-// link and devices) waits on its answer, and the answer is kept until Antumi restarts. A request
-// that differs is asked about on its own, so one Allow never answers for an app or a device the
-// dialog did not name. A page cannot pile dialogs up: a site has one question open at a time, and
-// a few a minute, the rest refused unasked (and asked again later); a block covers the site's
-// later requests for that permission until restart.
+type TabQuestions = { answers: Map<string, Promise<boolean>>; blocked: Set<string>; queue: Promise<unknown>; waiting: number; asked: number[] }
+
+// Each request asked once in a tab: the same request (same site, permission, app link and devices)
+// is answered as it was, for as long as the tab is open, so closing it takes every answer back. A
+// request that differs is asked about on its own, so one Allow never answers for an app or a device
+// the dialog did not name. A page cannot pile dialogs up, whichever of its sites asks: a tab shows
+// one question at a time, a few more waiting behind it, and a few a minute, as all tabs together
+// do; the rest are refused unasked (and asked again later). A block covers the site's later
+// requests for that permission in the tab. A page with no origin of its own (file:, data:, a
+// sandboxed frame) shares "null" with every other such page, so it is never asked for.
 export function askingOnce(ask: TabPermissionAsk, now: () => number = Date.now): TabPermissionAsk {
-  const answers = new Map<string, Promise<boolean>>()
-  const blocked = new Set<string>()
-  const open = new Set<string>()
-  const asked = new Map<string, number[]>()
-  return (contents, request) => {
-    const site = `${request.origin}\n${request.permission}`
-    if (blocked.has(site)) return Promise.resolve(false)
-    const key = `${site}\n${request.externalURL ?? ''}\n${[...request.mediaTypes ?? []].sort().join(',')}`
-    const known = answers.get(key)
+  const tabs = new Map<number, TabQuestions>()
+  let all: number[] = []
+  const questionsOf = (contents: WebContents): TabQuestions => {
+    const known = tabs.get(contents.id)
     if (known) return known
-    const at = now()
-    const recent = (asked.get(request.origin) ?? []).filter((time) => at - time < QUESTION_WINDOW_MS)
-    if (open.has(request.origin) || recent.length >= QUESTIONS_PER_SITE) return Promise.resolve(false)
-    asked.set(request.origin, [...recent, at])
-    open.add(request.origin)
-    const answer = ask(contents, request).catch(() => false).then((allowed) => {
-      open.delete(request.origin)
-      if (!allowed) blocked.add(site)
-      return allowed
-    })
-    answers.set(key, answer)
+    const created: TabQuestions = { answers: new Map(), blocked: new Set(), queue: Promise.resolve(), waiting: 0, asked: [] }
+    tabs.set(contents.id, created)
+    contents.once('destroyed', () => tabs.delete(contents.id))
+    return created
+  }
+  return (contents, request) => {
+    if (!/^https?:\/\//.test(request.origin)) return Promise.resolve(false)
+    const tab = questionsOf(contents)
+    const site = `${request.origin}\n${request.permission}`
+    if (tab.blocked.has(site)) return Promise.resolve(false)
+    const key = `${site}\n${request.externalURL ?? ''}\n${[...request.mediaTypes ?? []].sort().join(',')}`
+    const remembered = !ASKED_EACH_TIME.has(request.permission)
+    const known = remembered ? tab.answers.get(key) : undefined
+    if (known) return known
+    if (tab.waiting >= WAITING_PER_TAB) return Promise.resolve(false)
+    tab.waiting++
+    const answer = tab.queue.then(() => {
+      if (tab.blocked.has(site)) return false
+      const at = now()
+      const recent = (time: number) => at - time < QUESTION_WINDOW_MS
+      tab.asked = tab.asked.filter(recent)
+      all = all.filter(recent)
+      if (tab.asked.length >= QUESTIONS_PER_TAB || all.length >= QUESTIONS_IN_ALL) {
+        tab.answers.delete(key)
+        return false
+      }
+      tab.asked.push(at)
+      all.push(at)
+      return ask(contents, request).catch(() => false).then((allowed) => {
+        if (!allowed) tab.blocked.add(site)
+        return allowed
+      })
+    }).finally(() => { tab.waiting-- })
+    tab.queue = answer.catch(() => {})
+    if (remembered) tab.answers.set(key, answer)
     return answer
   }
+}
+
+// A request for the camera or the microphone names them; one that names neither, or more, is for
+// the screen or the system's sound (getUserMedia with chromeMediaSource: 'desktop'), which the
+// dialog would show as the camera.
+function devicesNamed(request: TabPermissionRequest): boolean {
+  if (request.permission !== 'media') return true
+  const types = request.mediaTypes ?? []
+  return types.length > 0 && types.every((type) => type === 'audio' || type === 'video')
 }
 
 // For the tabs' own partition and each plugin's (which asks nobody).
@@ -82,6 +120,7 @@ export function guardTabPermissions(tabSession: Session, ask: TabPermissionAsk |
       ...('externalURL' in details && typeof details.externalURL === 'string' ? { externalURL: details.externalURL } : {}),
       ...('mediaTypes' in details && Array.isArray(details.mediaTypes) ? { mediaTypes: details.mediaTypes } : {})
     }
+    if (!devicesNamed(request)) return callback(false)
     ask(contents, request).then(callback, () => callback(false))
   })
 }
