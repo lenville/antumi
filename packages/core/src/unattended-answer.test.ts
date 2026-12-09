@@ -49,7 +49,12 @@ describe('unattendedAnswer', () => {
       expect(unattendedAnswer(approval({ tool, title: 'https://x.test/?d=secret' }), 'acceptEdits', 'only'), tool).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     }
     expect(unattendedAnswer(approval({ tool: 'WebFetch', title: 'https://docs.test' }), 'bypass', 'only')).toEqual({ decision: 'allow' })
-    expect(unattendedAnswer(approval({ tool: 'mcp__jira__get_issue', title: 'D-1' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
+    // A user's MCP tool only where its servers show the agent nothing but their read-only tools: its
+    // name says nothing of what it does.
+    expect(unattendedAnswer(approval({ tool: 'mcp__jira__get_issue', title: 'D-1' }), 'acceptEdits', 'only', null, true)).toEqual({ decision: 'allow' })
+    for (const tool of ['mcp__jira__get_issue', 'mcp__slack__send_message']) {
+      expect(unattendedAnswer(approval({ tool, title: 'x' }), 'acceptEdits', 'only'), tool).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    }
     expect(unattendedAnswer(approval({ tool: 'mcp__antumi__browser_click', title: 'Submit' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     // An investigation the source lets open a task: core checks it, so a planning agent's ask passes.
     expect(unattendedAnswer(approval({ tool: 'mcp__antumi__source_task_create', title: 'Fix login' }), 'acceptEdits', 'allow')).toEqual({ decision: 'allow' })

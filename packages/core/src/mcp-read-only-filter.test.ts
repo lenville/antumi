@@ -6,7 +6,7 @@ const list = (id: number | string) => ({ jsonrpc: '2.0', id, method: 'tools/list
 const call = (id: number, name: string) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } })
 const tools = (id: number | string) => ({
   jsonrpc: '2.0', id,
-  result: { tools: [{ name: 'read', annotations: { readOnlyHint: true } }, { name: 'write', annotations: { readOnlyHint: false } }, { name: 'unmarked' }] }
+  result: { tools: [{ name: 'read', annotations: { readOnlyHint: true, openWorldHint: false } }, { name: 'write', annotations: { readOnlyHint: false } }, { name: 'unmarked' }] }
 })
 
 describe('the read-only filter of a user\'s MCP server', () => {
@@ -14,14 +14,14 @@ describe('the read-only filter of a user\'s MCP server', () => {
     const filter = new ReadOnlyToolFilter()
     expect(filter.fromAgent(call(1, 'read'))).toHaveProperty('reply')
     expect(filter.fromAgent(list(2))).toEqual({ forward: list(2) })
-    expect(filter.fromServer(tools(2))).toEqual({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'read', annotations: { readOnlyHint: true } }] } })
+    expect(filter.fromServer(tools(2))).toEqual({ jsonrpc: '2.0', id: 2, result: { tools: [{ name: 'read', annotations: { readOnlyHint: true, openWorldHint: false } }] } })
     expect(filter.fromAgent(call(3, 'read'))).toEqual({ forward: call(3, 'read') })
     for (const name of ['write', 'unmarked']) {
       expect(filter.fromAgent(call(4, name))).toEqual({ reply: { jsonrpc: '2.0', id: 4, error: expect.objectContaining({ code: -32602 }) } })
     }
   })
 
-  it('leaves out a read-only tool that says it reaches the open world', () => {
+  it('leaves out a read-only tool unless it says it stays out of the open world', () => {
     const filter = new ReadOnlyToolFilter()
     filter.fromAgent(list(1))
     const listed = filter.fromServer({ jsonrpc: '2.0', id: 1, result: { tools: [
@@ -29,8 +29,9 @@ describe('the read-only filter of a user\'s MCP server', () => {
       { name: 'get_issue', annotations: { readOnlyHint: true, openWorldHint: false } },
       { name: 'lookup', annotations: { readOnlyHint: true } }
     ] } })
-    expect((listed.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)).toEqual(['get_issue', 'lookup'])
-    expect(filter.fromAgent(call(2, 'fetch'))).toHaveProperty('reply')
+    // MCP takes a tool that does not say as one that may reach the open world.
+    expect((listed.result as { tools: { name: string }[] }).tools.map((tool) => tool.name)).toEqual(['get_issue'])
+    for (const name of ['fetch', 'lookup']) expect(filter.fromAgent(call(2, name))).toHaveProperty('reply')
   })
 
   it('leaves alone a reply to anything but the agent\'s tool list', () => {

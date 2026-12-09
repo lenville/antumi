@@ -69,6 +69,12 @@ export type ConversationEvent =
   // A running chat agent reported its account's limits.
   | { type: 'usage'; agent: AgentKind; account: string; report: UsageReport }
 
+// Whether a stage's user MCP servers are started showing the agent only their read-only tools: for a
+// group chat member, a conversation that may only read, and a planning stage.
+function userMcpReadOnly(conversation: Pick<Conversation, 'discussionId' | 'workspaceReadOnly'>, stage: Pick<ConversationStage, 'planOnly'>): boolean {
+  return Boolean(conversation.discussionId || conversation.workspaceReadOnly || stage.planOnly)
+}
+
 // waits: nobody watches, yet nothing is answered for the user: its agent is held to a mode that
 // asks, which is as far as they let it go, so what it asks waits for them.
 type UnattendedRun = { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'allow' | 'only'; waits?: true }
@@ -2138,7 +2144,7 @@ export class ConversationService {
     }) ?? null
     let userMcp: AgentMcpServer[] = []
     try {
-      userMcp = locked ? [] : this.userMcpFor?.(agent, Boolean(current.discussionId || current.workspaceReadOnly || stage.planOnly), current.profile?.mcpServers) ?? []
+      userMcp = locked ? [] : this.userMcpFor?.(agent, userMcpReadOnly(current, stage), current.profile?.mcpServers) ?? []
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }
@@ -3564,9 +3570,16 @@ export class ConversationService {
     if (!items.some((item) => item.kind === 'approval' || item.kind === 'question')) return
     const run = this.unattended.get(conversationId) ?? this.automaticInvestigation?.unattended?.(conversationId)
     if (!run || run.waits) return
+    // Whether the stage's user MCP servers show only their read-only tools, as its launch started them.
+    const conversation = this.store.get(conversationId)
+    const stages = conversation ? this.store.stages(conversationId) : []
+    const mcpReadOnly = (stageId: string) => {
+      const stage = stages.find((each) => each.id === stageId)
+      return Boolean(conversation && stage && userMcpReadOnly(conversation, stage))
+    }
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
-      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null)
+      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null, mcpReadOnly(item.stageId))
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (!answer || this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)

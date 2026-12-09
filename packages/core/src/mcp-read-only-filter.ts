@@ -1,7 +1,7 @@
 // Stands between an agent and one of the user's MCP servers for an agent that may only read (a group
 // chat member, an automatic investigation): the tool list keeps only the tools the server marks
-// read-only and not open-world, and a call to any other is answered here without reaching the
-// server. A tool with no annotations counts as one that acts.
+// read-only and closed-world, and a call to any other is answered here without reaching the
+// server. A tool with no annotations counts as one that acts and reaches the open world.
 
 type Message = Record<string, unknown>
 
@@ -10,10 +10,11 @@ const key = (id: unknown) => `${typeof id}:${String(id)}`
 
 const isObject = (value: unknown): value is Message => typeof value === 'object' && value !== null && !Array.isArray(value)
 
-// One that says it reaches the open world (a fetch of any URL, a web search) is left out too: an agent
-// only reading, nobody watching it, could otherwise send what it read to an address of its choosing.
+// One that may reach the open world (a fetch of any URL, a web search) is left out too: an agent only
+// reading, nobody watching it, could otherwise send what it read to an address of its choosing. MCP
+// takes a tool that does not say as one that may, so only one marked openWorldHint: false stays.
 function readOnly(tool: unknown): boolean {
-  return isObject(tool) && isObject(tool.annotations) && tool.annotations.readOnlyHint === true && tool.annotations.openWorldHint !== true
+  return isObject(tool) && isObject(tool.annotations) && tool.annotations.readOnlyHint === true && tool.annotations.openWorldHint === false
 }
 
 export class ReadOnlyToolFilter {
