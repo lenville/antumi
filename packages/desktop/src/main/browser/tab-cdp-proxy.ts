@@ -4,7 +4,8 @@ import type { WebContents } from 'electron'
 import { WebSocketServer, WebSocket } from 'ws'
 
 export type TabProxy = {
-  // Where Playwright connects (connectOverCDP); the token is in the path, known only to this process.
+  // The WebSocket address Playwright connects to (connectOverCDP); the token in its path is known
+  // only to this process, and no HTTP route gives it out.
   endpoint: string
   close(): void
 }
@@ -69,19 +70,17 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
     }
   }
 
-  const server: Server = createServer((request, response) => {
-    if (request.url === '/json/version' || request.url === '/json/version/') {
-      const { port } = addressOf(server)
-      response.setHeader('content-type', 'application/json')
-      response.end(JSON.stringify({ Browser: `Chrome/${process.versions.chrome}`, 'Protocol-Version': '1.3', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/${token}` }))
-      return
-    }
+  // No /json/version: it would hand the token to whoever asks, another local user or a page that
+  // rebinds a name to 127.0.0.1. Playwright is given the WebSocket address itself.
+  const server: Server = createServer((_request, response) => {
     response.statusCode = 404
     response.end()
   })
   const wss = new WebSocketServer({ noServer: true })
   server.on('upgrade', (request, socket, head) => {
-    if (request.url !== `/devtools/browser/${token}`) {
+    // Playwright sends no Origin; a browser always does. The Host must be the loopback address.
+    const host = `127.0.0.1:${addressOf(server).port}`
+    if (request.url !== `/devtools/browser/${token}` || request.headers.origin !== undefined || request.headers.host !== host) {
       socket.destroy()
       return
     }
@@ -117,7 +116,7 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
   })
   let closed = false
   return {
-    endpoint: `http://127.0.0.1:${addressOf(server).port}`,
+    endpoint: `ws://127.0.0.1:${addressOf(server).port}/devtools/browser/${token}`,
     close: () => {
       if (closed) return
       closed = true

@@ -9,6 +9,7 @@ import { HostError } from './host-error'
 import { HostGate } from './host-gate'
 import { startHostServer, type HostServer } from './host-server'
 import { startTabProxy } from './tab-cdp-proxy'
+import { guardTabPermissions } from './tab-permissions'
 import { TabRegistry, type Tab } from './tabs'
 import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, siteUserAgent, type SiteUserAgent } from './user-agent'
 import { applyViewport, deviceOf } from './viewport'
@@ -102,6 +103,7 @@ export type BrowserServer = { proxy: string | null; mirror: DownloadMirror | nul
 
 export async function startBrowserHost(slot: WindowSlot, hostFile: string, confirmLeave: () => boolean, remote: BrowserServer | null = null): Promise<BrowserHost> {
   const tabSession = session.fromPartition(PARTITION)
+  guardTabPermissions(tabSession)
   // Chromium sends loopback addresses past any proxy unless told not to.
   if (remote?.proxy) await tabSession.setProxy({ proxyRules: remote.proxy, proxyBypassRules: '<-loopback>' })
   siteUserAgents(tabSession)
@@ -314,6 +316,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       const partition = `persist:antumi-plugin-${key}`
       const current = session.fromPartition(partition)
       siteUserAgents(current)
+      guardTabPermissions(current)
       if (request.action === 'disconnect') {
         for (const controller of pluginRequests.get(key) ?? []) controller.abort()
         await Promise.all(registry.all().filter((tab) => pluginPartitions.get(tab.id) === partition).map((tab) => tab.attachment.close()))
