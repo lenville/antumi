@@ -21,6 +21,8 @@ export function SourceSnapshotCard({ task }: { task: Task }) {
   if (!source || !snapshot) {
     return null
   }
+  // The issue's comments copied in with it: part of what the agent reads, so shown with the issue.
+  const comments = snapshot.commentState?.comments ?? []
   const resync = async () => {
     setBusy(true)
     await perform((rpc) => rpc.call('sources.resync', { taskId: task.id }))
@@ -57,6 +59,18 @@ export function SourceSnapshotCard({ task }: { task: Task }) {
         <div className="snapshot-images">
           <span className="muted">{tr('SourceSnapshotCard.imagesFromProvidedAsReferenceLikeTheOriginal', { value1: source.name, value2: snapshot.images.length })}</span>
           <ImageStrip images={snapshot.images} onOpen={setViewing} />
+        </div>
+      )}
+      {open && comments.length > 0 && (
+        <div className="snapshot-comments">
+          <span className="muted">{t('SourceSnapshotCard.comments', { count: comments.length })}</span>
+          {comments.map((comment) => (
+            <article key={comment.id} className="snapshot-comment">
+              <span className="muted">{comment.author} · {dayAndTime(comment.updatedAt ?? comment.createdAt)}
+                {(comment.images?.length ?? 0) > 0 && ` · ${t('SourceSnapshotCard.commentImages', { count: comment.images!.length })}`}</span>
+              <p className="snapshot-comment-body">{comment.markdown}</p>
+            </article>
+          ))}
         </div>
       )}
       {viewing !== null && snapshot.images.length > 0 && (

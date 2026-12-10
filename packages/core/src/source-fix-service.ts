@@ -59,6 +59,8 @@ type Deps = {
   // Sends the agent what core owes it after the handover, the task going on from review (or its
   // agent starting again) first: not the user taking over. True once it went or is on its way.
   reopen?(task: Task, step: Reopen): Promise<boolean>
+  // A rework request the user's go-ahead no longer covers: its comment batches not yet sent are dropped.
+  dropRequest?(requestId: string): void
   // The task's pull requests as core last polled them; the host is not asked for this.
   pulls?(task: Task): PullRequestLink[]
   // Whether the source can say what its issues are now (it writes back, and is connected).
@@ -74,9 +76,12 @@ type Deps = {
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32)
 // What the user reads before a task starts with all its rights: all its first message carries, its
 // own words and plan and the issue copied in with its comments.
-export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot' | 'plan'>) =>
+// What a start's go-ahead names: the task as the user reads it, the projects and branches it starts
+// in, and the tasks whose work it starts from.
+export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot' | 'plan' | 'repos' | 'dependsOn'>) =>
   digest([task.title, task.details, task.images.map((image) => image.id), task.plan ?? null, task.sourceSnapshot?.markdown ?? null, (task.sourceSnapshot?.images ?? []).map((image) => image.id),
-    (task.sourceSnapshot?.commentState?.comments ?? []).map((comment) => [comment.id, comment.updatedAt, comment.markdown, (comment.images ?? []).map((image) => image.id)])])
+    (task.sourceSnapshot?.commentState?.comments ?? []).map((comment) => [comment.id, comment.updatedAt, comment.markdown, (comment.images ?? []).map((image) => image.id)]),
+    task.repos.map((repo) => [repo.path, repo.startRef ?? null, repo.reference ?? false]), task.dependsOn])
 export const CHANGED_SINCE_SEEN = '任务内容或事项评论和你查看时不一样了，请重新查看'
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -87,7 +92,7 @@ const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, sta
   ...(record.cycle ? { cycle: record.cycle } : {}), ...(record.returned ? { returned: record.returned } : {}),
   ...(record.handbacks ? { handbacks: Object.values(record.handbacks.counts).reduce((sum, count) => sum + count, 0) } : {}),
   ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}),
-  ...(record.approval && record.state === 'waiting-user' ? { approval: record.approval, ...(record.approval === 'deliver' ? (record.deliverKey ? { revision: record.deliverKey } : {}) : record.startKey ? { revision: record.startKey } : {}) } : {}) })
+  ...(record.approval && record.state === 'waiting-user' ? { approval: record.approval, ...(record.approval === 'deliver' ? (record.deliverKey ? { revision: record.deliverKey } : {}) : record.startKey ? { revision: record.startKey, ...(record.startAt !== undefined ? { revisionAt: record.startAt } : {}) } : {}) } : {}) })
 // What an issue anyone may write sets going is never let out of this machine with nobody looking:
 // its agent starts with all it may do, and its branch and pull request go out, only on the user's word.
 export const START_APPROVAL_MESSAGE = '自动分析建了这个任务，你确认后 Agent 才会开始执行。执行时它拥有完整权限，读的是事项里任何人都能写的内容：它能自己运行 git push、gh 等命令推送代码、在事项或 PR 上发评论，也能读到本机 Antumi 的连接凭据，绕过 Antumi 的工具直接操作 Antumi（包括开 PR、确认交付）。Antumi 只拦得住它经 Antumi 的工具开 PR、派别的 Agent。请先查看任务内容'
@@ -146,10 +151,15 @@ export class SourceFixService {
   taskRun(taskId: string): string | null { return this.store.forTask(taskId)?.id ?? null }
   // Still core's to take through: once the user has it (taken over, given up on, or no longer
   // followed), its pull requests and helpers are theirs to have opened and started.
-  // Until the user takes it over: a fix that failed or was settled is still not theirs to run on.
+  // Until the user takes it over: a fix that failed is still not theirs to run on. One settled (no
+  // longer followed in review) is theirs, as one handed over.
   automated(taskId: string): boolean {
     const record = this.store.forTask(taskId)
-    return !!record && !['handed-over', 'skipped'].includes(record.state)
+    return !!record && !['handed-over', 'skipped'].includes(record.state) && !(record.state === 'ready' && record.settled)
+  }
+  // Failed: what the user does with its chat next (a retry, going on with it) is their own work.
+  failed(taskId: string): boolean {
+    return this.store.forTask(taskId)?.state === 'failed'
   }
   // Whether a start of the task with nobody watching is this service's own, approved one.
   mayLaunch(taskId: string): boolean {
@@ -776,6 +786,7 @@ export class SourceFixService {
   private askRework(record: FixRecord, message: string): void {
     // A new request: a batch readied under the old one is not sent in place of what is approved now.
     const reopen = record.reopen?.kind === 'rework' ? { ...record.reopen, requestId: randomUUID(), comments: undefined, tries: 0, retryAt: undefined } : record.reopen
+    if (record.reopen?.kind === 'rework') this.deps.dropRequest?.(record.reopen.requestId)
     this.update(record, { state: 'waiting-user', approval: 'start', startApproved: undefined, startKey: this.seenKey({ ...record, reopen }), reopen, message })
   }
   // The user's go-ahead for what a task waits on: its start, or its delivery as it was checked.
@@ -854,7 +865,9 @@ export class SourceFixService {
     const stored = this.store.get(record.id)
     if (stored && stopped(stored) && !record.stop) throw new Rejection('source-fix-taken-over')
     // A change of state ends what waited on the user's go-ahead, unless it is what waits now.
-    const next = this.store.save({ ...record, ...('state' in patch && !('approval' in patch) ? { approval: undefined } : {}), ...patch })
+    // A start's go-ahead read now: with the task's updatedAt it was read from.
+    const at = patch.startKey && record.taskId ? { startAt: this.deps.task(record.taskId)?.updatedAt } : 'startKey' in patch ? { startAt: undefined } : {}
+    const next = this.store.save({ ...record, ...('state' in patch && !('approval' in patch) ? { approval: undefined } : {}), ...patch, ...at })
     this.deps.changed(next.id, info(next))
     return next
   }

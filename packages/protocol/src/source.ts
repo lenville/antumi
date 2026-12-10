@@ -200,7 +200,10 @@ export const SourceFixInfo = z.object({
   // it may do; deliver, its branch pushed and its pull request opened. Needs source-fix-approval.
   approval: z.enum(['start', 'deliver']).optional(),
   // The checked code a delivery waits on the user for: their go-ahead names it, and lets out no other.
-  revision: z.string().max(200).optional()
+  revision: z.string().max(200).optional(),
+  // A start's: the task as it was when the go-ahead's revision was read (its updatedAt), so a client
+  // that has an older task in hand waits for the newer before letting it be given.
+  revisionAt: z.number().optional()
 })
 export type SourceFixInfo = z.infer<typeof SourceFixInfo>
 

@@ -48,6 +48,7 @@ describe('automatic source investigations', () => {
   let onResume: ((id: string) => Promise<void>) | null
   // Conversations whose task core stopped for its issue's change, and the tasks taken over.
   let haltedFixes: Set<string>
+  let failedFixes: Set<string>
   let takenOverFixes: string[]
   let continuedWith: Array<[string, unknown]>
   let runEvents: () => SourceRunEvents
@@ -90,6 +91,7 @@ describe('automatic source investigations', () => {
       executor: (proposal, run) => proposalExecutor(proposal, run.config?.profileId, { saved: (id) => profiles.get(id) ?? null }),
       takeoverFix: (id) => { takenOverFixes.push(id) },
       fixHalted: (id) => haltedFixes.has(id),
+      fixFailed: (id) => failedFixes.has(id),
       changed: () => {},
       checks: new SourceRunChecks(async () => { if (issueFacts instanceof Error) throw issueFacts; return issueFacts }, () => clock),
       events: runEvents(),
@@ -170,7 +172,7 @@ describe('automatic source investigations', () => {
     onSnapshot = null
     saved = new Map(); askOptions = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }; posted = []; postState = 'sent'; writes = new Map(); issueComments = []; delivered = []; sending = 'submitted'
     questionStore = new SourceQuestionStore(path.join(dir, 'core.db'))
-    issueFacts = null; stoppedTurns = []; sends = []; onStop = null; resumed = []; resumeFails = false; onResume = null; haltedFixes = new Set(); takenOverFixes = []; continuedWith = []
+    issueFacts = null; stoppedTurns = []; sends = []; onStop = null; resumed = []; resumeFails = false; onResume = null; haltedFixes = new Set(); failedFixes = new Set(); takenOverFixes = []; continuedWith = []
     events = new SourceRunEvents(path.join(dir, 'core.db'))
     runEvents = () => events
     createTask.mockClear()
@@ -1141,6 +1143,15 @@ describe('automatic source investigations', () => {
       haltedFixes.add('task-chat')
       service.userResuming('task-chat')
       expect(takenOverFixes).toEqual(['task-chat'])
+    })
+
+    it('hands a failed fix to the user when they go on with or retry its chat', () => {
+      service.userRetrying('fix-chat')
+      expect(takenOverFixes).toEqual([])
+      failedFixes.add('fix-chat')
+      service.userRetrying('fix-chat')
+      service.userResuming('fix-chat')
+      expect(takenOverFixes).toEqual(['fix-chat', 'fix-chat'])
     })
 
     it('stays stopped, with a reason to try again, where the agent cannot be started again', async () => {

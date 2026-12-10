@@ -20,10 +20,14 @@ export function AutomationStatus({ tone, state, facts = [], children }: { tone: 
 }
 
 // A task that waits on the user's go-ahead: to start, or to push what was checked. Why, and the way on.
-// A start is approved only where the task is in front of the user (approvable): elsewhere they are
-// sent to the task to read it first, since the go-ahead names the task as it is then.
-function FixApproval({ runId, step, revision, message, taskId, approvable, onContinued, children }: { runId: string; step: 'start' | 'deliver'; revision?: string; message: string | null; taskId: string | null; approvable: boolean; onContinued?: (run: AutoInvestigationRun) => void; children?: ReactNode }) {
+// Either go-ahead is given only where the task is in front of the user (approvable), with what it
+// will do or what it changed: elsewhere they are sent to the task's detail to read it first, since
+// the go-ahead names the task as it is then. Its chat has no place to give it, so the detail.
+function FixApproval({ runId, step, revision, revisionAt, message, taskId, approvable, onContinued, children }: { runId: string; step: 'start' | 'deliver'; revision?: string; revisionAt?: number; message: string | null; taskId: string | null; approvable: boolean; onContinued?: (run: AutoInvestigationRun) => void; children?: ReactNode }) {
   const [busy, setBusy] = useState(false)
+  // The go-ahead names the task as core read it: one shown here from before that waits for the newer.
+  const shownAt = useCore((s) => taskId ? s.tasks[taskId]?.updatedAt : undefined)
+  const behind = step === 'start' && revisionAt !== undefined && (shownAt === undefined || shownAt < revisionAt)
   const approve = async () => {
     if (busy) return
     setBusy(true)
@@ -36,8 +40,9 @@ function FixApproval({ runId, step, revision, message, taskId, approvable, onCon
     <p className="source-fix-reason" data-attention>{message || t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')}</p>
     {step === 'deliver' && revision && <p className="muted">{t('SourceFix.approveRevision', { revision: revision.split('@')[0]!.slice(0, 12) })}</p>}
     <div className="source-fix-actions">
-      {step === 'start' && !approvable ? taskId && <button type="button" className="button" onClick={() => selectTask(taskId)}>{t('SourceFix.reviewInTask')}</button>
+      {!approvable ? taskId && <button type="button" className="button" onClick={() => selectTask(taskId, 'detail')}>{t('SourceFix.reviewInTask')}</button>
         : busy ? <span className="muted">{t('SourceRunStop.continuing')}</span>
+        : behind ? <span className="muted">{t('SourceFix.approveUpdating')}</span>
         : <button type="button" className="button" data-tooltip={t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')} onClick={() => void approve()}>{t(step === 'start' ? 'SourceFix.approveStart' : 'SourceFix.approveDeliver')}</button>}
       {children}
     </div>
@@ -61,7 +66,7 @@ export function SourceFixStatus({ info, showTaskLink = true, runId, approvable =
   </>
   return <AutomationStatus tone={tone} state={fixStateText(info)} facts={reworkFacts(info)}>
     {stop && runId ? <SourceRunStopNotice runId={runId} stop={stop} message={info.message} onContinued={onContinued}>{links}</SourceRunStopNotice>
-      : runId && info.state === 'waiting-user' && info.approval ? <FixApproval runId={runId} step={info.approval} revision={info.revision} message={info.message} taskId={info.taskId} approvable={approvable} onContinued={onContinued}>{links}</FixApproval>
+      : runId && info.state === 'waiting-user' && info.approval ? <FixApproval runId={runId} step={info.approval} revision={info.revision} revisionAt={info.revisionAt} message={info.message} taskId={info.taskId} approvable={approvable} onContinued={onContinued}>{links}</FixApproval>
       : review && runId ? <SourceQuestionReview runId={runId} stage="execution" question={review}>{links}</SourceQuestionReview>
       : asked ? <SourceQuestionNotice question={asked} updates={info.taskId ? { kind: 'task', id: info.taskId } : undefined}>{links}</SourceQuestionNotice>
       : <>

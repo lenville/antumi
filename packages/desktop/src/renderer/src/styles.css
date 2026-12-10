@@ -6903,6 +6903,27 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 12px;
 }
 
+.snapshot-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+}
+
+.snapshot-comment {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.snapshot-comment-body {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .image-viewer {
   width: min(1100px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);

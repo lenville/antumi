@@ -204,6 +204,12 @@ export function readOnlyCommand(command: string): boolean {
   return readOnlyCheck(command)
 }
 
+// A PATH with only its absolute folders: an empty or relative entry (., node_modules/.bin) is looked
+// in from wherever a command runs, so a project's own git or rg would run for the real one.
+export function absolutePathEntries(value: string): string {
+  return value.split(':').filter((entry) => entry.startsWith('/')).join(':')
+}
+
 // What an agent whose commands may run unasked because they only read starts with, so that git and
 // the shell do no more than the command says: git takes no bare repository but one named outright
 // (a project can check one in as a folder, and its config runs programs: diff.external, core.pager),
@@ -219,6 +225,8 @@ export function readOnlyAgentEnv(inherited: NodeJS.ProcessEnv, platform: NodeJS.
     GIT_OPTIONAL_LOCKS: '0',
     // No pager waiting on a key in a terminal nobody is at: git log, gh pr diff print and end.
     GIT_PAGER: 'cat', PAGER: 'cat', GH_PAGER: 'cat',
+    // Nor a prompt for a password or a choice: git and gh fail instead of waiting.
+    GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1',
     ...(platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1' } : {})
   }
 }

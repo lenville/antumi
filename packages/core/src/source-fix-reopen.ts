@@ -14,7 +14,7 @@ type Deps = {
   // core's own message under its ref (sendSourceRunMessage).
   say(conversationId: string, text: string, ref: string): Promise<void>
   prs(): Pick<PullRequestService, 'handoff'> | null
-  updates(): Pick<SourceUpdates, 'refresh' | 'send'> | null
+  updates(): Pick<SourceUpdates, 'refresh' | 'send' | 'unchanged'> | null
 }
 
 // Sends what core owes an automatic task's agent after the handover (SourceFixService.reopen): the
@@ -26,6 +26,20 @@ export function sourceFixReopener(deps: Deps): (task: Task, step: Reopen) => Pro
     const conversationId = task.conversationId
     if (!conversationId) throw new Error('任务还没有会话')
     if (deps.delivered(conversationId, step.ref)) return true
+    // A rework's comments are read and checked against the user's go-ahead before its agent wakes:
+    // one edited since stops it with the task as it was, for the user to look at again.
+    const target = { kind: 'task' as const, id: task.id }
+    const updates = step.kind === 'rework' ? deps.updates() : null
+    if (step.kind === 'rework') {
+      if (!updates) throw new Rejection('source-comments-unavailable')
+      // Comments sync on a timer of their own: what QA wrote as they sent it back is read first, so
+      // the agent is never told there is nothing new before core has looked.
+      const synced = await updates.refresh(target)
+      if (synced.supported && (synced.problem !== null || (synced.refreshedAt ?? 0) < (step.at ?? 0))) {
+        throw new Error(`事项的评论没能同步：${synced.problem ?? '还没有读到打回之后的评论'}`)
+      }
+      if (!updates.unchanged(target, step.comments ?? {})) throw new Rejection('source-comments-changed', '事项评论在你确认后被改过')
+    }
     if (task.status === 'review' || deps.session(conversationId) === null) await deps.resume(task.id)
     if (step.kind === 'pull') {
       const prs = deps.prs()
@@ -33,15 +47,7 @@ export function sourceFixReopener(deps: Deps): (task: Task, step: Reopen) => Pro
       await prs.handoff(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ref: step.ref, ...(step.more ? { more: step.more } : {}) })
       return deps.delivered(conversationId, step.ref)
     }
-    const updates = deps.updates()
     if (!updates) throw new Rejection('source-comments-unavailable')
-    // Comments sync on a timer of their own: what QA wrote as they sent it back is read first, so
-    // the agent is never told there is nothing new before core has looked.
-    const target = { kind: 'task' as const, id: task.id }
-    const synced = await updates.refresh(target)
-    if (synced.supported && (synced.problem !== null || (synced.refreshedAt ?? 0) < (step.at ?? 0))) {
-      throw new Error(`事项的评论没能同步：${synced.problem ?? '还没有读到打回之后的评论'}`)
-    }
     // What was said on the issue, its images only told of: anyone may have written there.
     try {
       // Only the comments the user let go, as they read when they did.

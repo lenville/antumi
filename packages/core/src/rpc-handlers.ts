@@ -1181,6 +1181,7 @@ export function createRpcHandlers(
         return OK
       }
       if (taskId) service.checkResumeChat(taskId, id)
+      sources.automatic?.userRetrying(id)
       await userActed(id, () => conversations.retryTurn(id, stageId, itemId, taskId ? {
         resume: () => {
           service.checkResumeChat(taskId, id)

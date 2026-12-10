@@ -34,7 +34,7 @@ import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
-import { readOnlyAgentEnv } from './command-rules'
+import { absolutePathEntries, readOnlyAgentEnv } from './command-rules'
 import { antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -2246,6 +2246,7 @@ export class ConversationService {
       // Not on Windows, which has no shebang and whose Path a PATH beside it would only shadow.
       const corePath: Record<string, string> = process.platform !== 'win32' && process.env.PATH ? { PATH: process.env.PATH } : {}
       let env: Record<string, string> = { ...corePath, ...command.env, ...(readsOnly ? readOnlyAgentEnv(process.env) : {}) }
+      if (readsOnly && process.platform !== 'win32' && env.PATH) env.PATH = absolutePathEntries(env.PATH)
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
         const prepared = recovery && recoveryFailure

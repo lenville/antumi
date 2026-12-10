@@ -277,8 +277,12 @@ const READ_ONLY_GREP_INPUT = (args) =>
 // a search through folders kept to the project's own, never from / or up out of it, where /dev is.
 const READ_ONLY_GREP_RECURSIVE = (word, index, args) => (/^-[A-Za-z]*[rR]/.test(word) && !word.startsWith('--')) ||
   ['--recursive', '--dereference-recursive', '--directories=recurse'].includes(word) || (word === '-d' && args[index + 1] === 'recurse')
+// -d and --directories take read, skip or recurse as written: BSD grep reads RECURSE as recurse.
+const READ_ONLY_GREP_DIRECTORIES = ['read', 'skip', 'recurse']
 function readOnlyGrep(args) {
   if (args.some((word, index) => (word === '-D' && args[index + 1] !== 'skip') || (word.startsWith('--devices=') && word !== '--devices=skip'))) return false
+  if (args.some((word, index) => (word === '-d' && !READ_ONLY_GREP_DIRECTORIES.includes(args[index + 1])) ||
+    (word.startsWith('--directories=') && !READ_ONLY_GREP_DIRECTORIES.includes(word.slice(14))))) return false
   if (!args.some(READ_ONLY_GREP_RECURSIVE)) return true
   const operands = args.filter((word, index) => !word.startsWith('-') && !READ_ONLY_GREP_VALUED.includes(args[index - 1]))
   // The pattern is the first of them unless -e or -f gives it.

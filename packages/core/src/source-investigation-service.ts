@@ -41,6 +41,8 @@ type Deps = {
   takeoverFix?(id: string): void
   // Whether the task core advances in this conversation is stopped for its issue's change.
   fixHalted?(id: string): boolean
+  // Whether it failed, so the user going on with its chat takes it over.
+  fixFailed?(id: string): boolean
   changed(provider: string, instance: string, info: AutoInvestigationInfo, run?: AutoInvestigationRun): void
   // Reading the issue while the run goes on, and keeping what came of it.
   checks?: SourceRunChecks
@@ -410,7 +412,11 @@ export class SourceInvestigationService {
   // The user starting a run's agent again themselves, after core stopped it for its issue's change,
   // takes the run over: a pass would otherwise stop that start too, before anything they send arrives.
   userResuming(id: string): void {
-    if (this.halted(id) || this.deps.fixHalted?.(id)) this.takeover(id)
+    if (this.halted(id) || this.deps.fixHalted?.(id) || this.deps.fixFailed?.(id)) this.takeover(id)
+  }
+  // A retry of a failed fix's turn is the user's own going on: theirs from then on.
+  userRetrying(id: string): void {
+    if (this.deps.fixFailed?.(id)) this.takeover(id)
   }
   // An answer to what the agent asked, or a retry of its turn, goes on with the run rather than taking it over.
   answered(id: string): void {

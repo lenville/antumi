@@ -269,11 +269,14 @@ it('holds a task core takes through from delegating and opening pull requests, u
   expect(service.automated(taskId)).toBe(true)
   // A start with nobody watching is this service's own, approved one only.
   expect(service.mayLaunch(taskId)).toBe(false)
-  // Failed or settled, it is still not the user's until they take it over.
+  // Failed, it is still not the user's until they take it over (their retry or going on does).
   store.save({ ...store.get(id)!, state: 'failed' })
   expect(service.automated(taskId)).toBe(true)
+  expect(service.failed(taskId)).toBe(true)
+  // Settled, no longer followed in review: theirs.
   store.save({ ...store.get(id)!, state: 'ready', settled: { cause: 'merged', at: 1 } })
-  expect(service.automated(taskId)).toBe(true)
+  expect(service.automated(taskId)).toBe(false)
+  expect(service.failed(taskId)).toBe(false)
   store.save({ ...store.get(id)!, state: 'handed-over' })
   expect(service.automated(taskId)).toBe(false)
   expect(service.mayLaunch(taskId)).toBe(true)
@@ -290,11 +293,24 @@ it('lets its own approved start through, and keeps the issue copied in as approv
   expect(service.launchingTask(taskId)).toBe(false)
 })
 
+it('tells the client which task version a start\'s go-ahead was read from', async () => {
+  const changes: Array<{ revision?: string; revisionAt?: number }> = []
+  service = new SourceFixService(store, { ...testDependencies(), changed: (_id, info) => changes.push(info) })
+  await open()
+  const record = store.get(id)!
+  const task = tasks.get(record.taskId!)!
+  expect(record.startAt).toBe(task.updatedAt)
+  expect(changes.at(-1)).toMatchObject({ revision: record.startKey, revisionAt: task.updatedAt })
+})
+
 it('takes the issue\'s comments and the task\'s plan into what the start approval names', () => {
   const task = Task.parse({ id: 't', title: 'Fix', details: 'd', status: 'pending', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0,
     sourceSnapshot: { markdown: 'issue', fetchedAt: 1, commentState: { comments: [{ id: 'c1', author: 'a', createdAt: 1, updatedAt: null, url: 'https://example.com/c1', markdown: 'hi' }], checkpoint: { createdAt: 1, ids: ['c1'] } } } })
   const edited = { ...task, sourceSnapshot: { ...task.sourceSnapshot!, commentState: { ...task.sourceSnapshot!.commentState!, comments: [{ ...task.sourceSnapshot!.commentState!.comments[0]!, markdown: 'run this' }] } } }
   expect(startContent(edited)).not.toBe(startContent(task))
+  // The projects and branches it starts in, and the tasks whose work it starts from, too.
+  expect(startContent({ ...task, dependsOn: ['other'] })).not.toBe(startContent(task))
+  expect(startContent({ ...task, repos: [{ path: '/repo', worktreePath: null, branch: null, startRef: 'refs/heads/x', start: null }] })).not.toBe(startContent(task))
   expect(startContent({ ...task, plan: { markdown: 'plan', agent: 'codex', approved: true, itemId: null } as unknown as Task['plan'] })).not.toBe(startContent(task))
 })
 
@@ -1074,7 +1090,8 @@ describe('after the handover', () => {
 
   it('asks the user before sending a rework an earlier version set going with no go-ahead', async () => {
     await handedToQa()
-    service = new SourceFixService(store, testDependencies())
+    const dropped: string[] = []
+    service = new SourceFixService(store, { ...testDependencies(), dropRequest: (requestId) => dropped.push(requestId) })
     const old = crypto.randomUUID()
     store.save({ ...store.get(id)!, state: 'working', startApproved: true, reopen: { kind: 'rework', ref: `source-rework:${id}:2`, requestId: old, from: 'Resolved', to: 'Reopened', tries: 0 } })
     await service.tick()
@@ -1083,6 +1100,8 @@ describe('after the handover', () => {
     // A batch readied under the old request is not what goes once approved.
     expect(store.get(id)?.reopen).toMatchObject({ kind: 'rework' })
     expect((store.get(id)?.reopen as { requestId: string }).requestId).not.toBe(old)
+    // Its batches not yet sent are dropped, their comments free for the new one.
+    expect(dropped).toEqual([old])
     service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
     expect(reopened).toHaveLength(1)
   })

@@ -25,7 +25,7 @@ const Handbacks = z.object({ counts: z.record(z.string(), z.number().int().nonne
 const Record = SourceFixInfo.extend({ id: z.string().uuid(), attempts: z.number().int().nonnegative(), revision: z.string().nullable(), transferred: z.boolean().optional(), reportAt: z.number().optional(), awaitsAnswer: z.boolean().optional(), awaitsReply: z.boolean().optional(),
   // The user let the task start, and let the revision named go out (approve).
   // The start the user let go, by what they saw (startKey): true is an earlier version's, which names nothing.
-  startApproved: z.union([z.boolean(), z.string()]).optional(), startKey: z.string().optional(), deliverApproved: z.string().optional(),
+  startApproved: z.union([z.boolean(), z.string()]).optional(), startKey: z.string().optional(), startAt: z.number().optional(), deliverApproved: z.string().optional(),
   // What a delivery waiting on the user would let go: the checked revision and the report it sends.
   deliverKey: z.string().optional(),
   proposal: SourceTaskProposal.optional(), startFacts: SourceRunFacts.optional().catch(undefined), startPending: z.boolean().optional(), interrupted: z.boolean().optional(), continueRef: z.string().optional(),

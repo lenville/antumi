@@ -12,6 +12,8 @@ type Hooks = {
   send(owner: SourceUpdateOwner, delivery: SourceDelivery): Promise<SourceDeliveryReceipt>
   // Lets a batch held in the conversation's queue (its turn cut short) go, rather than writing it twice.
   release?(delivery: SourceDelivery): Promise<SourceDeliveryReceipt>
+  // Takes a batch held in the conversation's queue back out, unsent.
+  withdraw?(delivery: SourceDelivery): void
   receipt(delivery: SourceDelivery): SourceDeliveryReceipt | null
   changed(summaries: SourceUpdateSummary[]): void
 }
@@ -160,6 +162,28 @@ export class SourceUpdates {
     const { item, comments, reserved } = this.records(owner)
     const synced = !connection?.supported || (item.problem === null && (item.refreshedAt ?? 0) >= since)
     return { synced, comments: Object.fromEntries(comments.filter((comment) => !reserved.has(comment.id)).map((comment) => [comment.id, commentDigest(comment)])) }
+  }
+  // Whether every comment the user let go that is still there says what it did when they did.
+  unchanged(target: SourceUpdateTarget, approved: Record<string, string>): boolean {
+    const { comments } = this.records(this.owner(target))
+    return Object.entries(approved).every(([id, digest]) => {
+      const comment = comments.find((each) => each.id === id)
+      return !comment || commentDigest(comment) === digest
+    })
+  }
+  // A request the user's go-ahead no longer covers: its batches not yet sent are dropped, their
+  // comments free again for the next one.
+  dropRequest(requestId: string): void {
+    let dropped = false
+    for (const delivery of this.store.deliveries()) {
+      if (delivery.requestId !== requestId || !['prepared', 'held', 'failed'].includes(delivery.state)) continue
+      if (delivery.state === 'held') {
+        try { this.hooks.withdraw?.(delivery) } catch (error) { console.error('[antumi-core] withdrawing a held comment batch failed:', error) }
+      }
+      this.store.saveDelivery({ ...delivery, state: 'cancelled', error: '返工确认已重新发起' })
+      dropped = true
+    }
+    if (dropped) this.emit()
   }
   // Every comment synced on a target's issue, Antumi's own included, in the order they came.
   comments(target: SourceUpdateTarget): StoredComment[] {
@@ -440,19 +464,20 @@ export class SourceUpdates {
     let delivery = this.store.deliveries().find((delivery) => delivery.requestId === requestId)
     if (delivery && key(delivery.target) !== key(target)) throw new Rejection('invalid-params')
     if (delivery && (delivery.generation ?? '') !== (owner.generation ?? '')) throw new Rejection('source-update-previous-attempt', '请使用当前任务的新评论批次')
-    if (delivery?.state === 'held' && this.hooks.release) return this.release(delivery, this.hooks.release)
-    // Dropped from the queue, it goes again under the same ref.
-    if (delivery && !['prepared', 'failed', 'cancelled'].includes(delivery.state)) return delivery
-    // A batch readied before the user's go-ahead goes again only if it is all of what they approved:
-    // otherwise it is dropped (its comments free again), for them to look at once more.
-    if (delivery && approved && delivery.commentIds.some((id) => {
+    // A batch readied before the user's go-ahead, or held in the queue, goes on only if it is all of
+    // what they approved: otherwise it is dropped (its comments free again), for them to look at once more.
+    if (delivery && approved && ['prepared', 'held', 'failed', 'cancelled'].includes(delivery.state) && delivery.commentIds.some((id) => {
       const comment = comments.find((each) => each.id === id)
       return !comment || !Object.hasOwn(approved, id) || approved[id] !== commentDigest(comment)
     })) {
+      if (delivery.state === 'held') this.hooks.withdraw?.(delivery)
       this.store.saveDelivery({ ...delivery, state: 'cancelled', error: '事项评论在你确认后被改过' })
       this.emit()
       throw new Rejection('source-comments-changed', '事项评论在你确认后被改过')
     }
+    if (delivery?.state === 'held' && this.hooks.release) return this.release(delivery, this.hooks.release)
+    // Dropped from the queue, it goes again under the same ref.
+    if (delivery && !['prepared', 'failed', 'cancelled'].includes(delivery.state)) return delivery
     if (delivery) {
       const retryId = delivery.id
       const otherReservations = this.store.deliveries().filter((batch) => batch.id !== retryId && key(batch.target) === key(target) && !['failed', 'cancelled'].includes(batch.state)).flatMap((batch) => batch.commentIds)

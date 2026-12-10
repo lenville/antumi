@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commandPrefixes, readOnlyAgentEnv, readOnlyCommand, wrappedShellScript } from './command-rules'
+import { absolutePathEntries, commandPrefixes, readOnlyAgentEnv, readOnlyCommand, wrappedShellScript } from './command-rules'
 import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 
 const of = (command: string) => commandPrefixes(command)?.map((words) => words.join(' ')) ?? null
@@ -184,7 +184,7 @@ describe('readOnlyCommand', () => {
 
 describe('readOnlyAgentEnv', () => {
   it('has git take no bare repository it is not pointed at and write no index, beside the config it is given', () => {
-    expect(readOnlyAgentEnv({}, 'darwin')).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit', GIT_OPTIONAL_LOCKS: '0', GIT_PAGER: 'cat', PAGER: 'cat', GH_PAGER: 'cat' })
+    expect(readOnlyAgentEnv({}, 'darwin')).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit', GIT_OPTIONAL_LOCKS: '0', GIT_PAGER: 'cat', PAGER: 'cat', GH_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1' })
     expect(readOnlyAgentEnv({ GIT_CONFIG_COUNT: '2' }, 'linux')).toMatchObject({ GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_2: 'safe.bareRepository', GIT_CONFIG_VALUE_2: 'explicit' })
     // On Windows cmd looks a program up on the PATH alone, not first in the project.
     expect(readOnlyAgentEnv({}, 'win32')).toMatchObject({ NoDefaultCurrentDirectoryInExePath: '1' })
@@ -248,5 +248,19 @@ describe('readOnlyCommand, round nine', () => {
     const windows = new Function('process', `${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)({ platform: 'win32' }) as (command: string) => boolean
     for (const command of ['git blame -SCON f', 'git --no-pager blame -SNUL.txt f', 'git log -SCON']) expect(windows(command), command).toBe(false)
     expect(windows('git log -Sneedle')).toBe(true)
+  })
+})
+
+describe('readOnlyCommand, round ten', () => {
+  it('takes grep -d and --directories only as read, skip or recurse, as written', () => {
+    for (const command of ['grep -d RECURSE x /', 'grep --directories=RECURSE x /', 'grep -d Recurse -D skip x src', 'grep -d devices x a.ts']) {
+      expect(readOnlyCommand(command), command).toBe(false)
+    }
+    for (const command of ['grep -d recurse -D skip x src', 'grep -d skip x a.ts', 'grep --directories=read x a.ts']) {
+      expect(readOnlyCommand(command), command).toBe(true)
+    }
+  })
+  it('keeps only the absolute folders of a PATH', () => {
+    expect(absolutePathEntries('/usr/bin:.:node_modules/.bin::/opt/bin')).toBe('/usr/bin:/opt/bin')
   })
 })

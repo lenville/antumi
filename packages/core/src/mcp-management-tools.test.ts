@@ -390,9 +390,17 @@ describe('Antumi management MCP', () => {
     expect(calls.some((call) => call.method === 'agentProfiles.save')).toBe(false)
   })
 
+  it('treats a task chat read-only by its brief (a coordinator) as one the user watches, not fenced', async () => {
+    patch = { workspaceReadOnly: true, readOnlyByInstruction: true }
+    const names = (await managementToolsOverCore(withCore, conversationId)).map((entry) => entry.spec.name)
+    expect(names).toContain(MANAGEMENT_TOOLS.skillSearch)
+    expect(names).toContain(MANAGEMENT_TOOLS.profileCreate)
+  })
+
   it('keeps a planning launch query-only and rejects guessed write calls at the MCP boundary', async () => {
     const planning = await managementToolsOverCore(withCore, conversationId, true)
-    expect(planning.map((entry) => entry.spec.name)).toEqual(MANAGEMENT_READ_TOOLS)
+    // Started to only read with nobody watching: nothing that reaches outside this machine either.
+    expect(planning.map((entry) => entry.spec.name)).toEqual(MANAGEMENT_READ_TOOLS.filter((name) => name !== MANAGEMENT_TOOLS.skillSearch))
     const handler = createMcpHandler({ preview: async () => {}, management: tools, planOnly: true })
     const result = await handler(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: MANAGEMENT_TOOLS.profileCreate, arguments: { name: 'Forbidden', agent: 'claude' } } }))
     expect(result?.error?.code).toBe(-32602)

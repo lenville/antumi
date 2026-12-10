@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  AgentProfileFields, ChatCommandFields, MANAGEMENT_EDIT_TOOLS, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, MAX_SQUAD_MEMBERS, MIN_SQUAD_MEMBERS, RequestedTarget, RoutineSchedule, RoutineTarget, SquadFields, SquadMember, rpcMethods,
+  AgentProfileFields, ChatCommandFields, MANAGEMENT_EDIT_TOOLS, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, MAX_SQUAD_MEMBERS, MIN_SQUAD_MEMBERS, RequestedTarget, RoutineSchedule, RoutineTarget, SquadFields, SquadMember, hasReadOnlyFence, rpcMethods,
   type Conversation, type RpcConnection, type RpcMethod, type RpcParams
 } from '@antumi/protocol'
 import { mcpInputSchema } from './mcp-schema'
@@ -12,7 +12,7 @@ type Access = 'none' | 'fenced' | 'readOnly' | 'write'
 function managementAccess(conversation: Conversation, squad: boolean): Access {
   if (squad || conversation.parentConversationId || conversation.discussionId || conversation.squadRunId
     || conversation.routineId || conversation.helperOf || conversation.archivedAt != null) return 'none'
-  if (conversation.workspaceReadOnly) return 'fenced'
+  if (hasReadOnlyFence(conversation)) return 'fenced'
   return conversation.planOnly
     || ['plan', 'readOnly'].includes(conversation.chatOptions?.permissionMode ?? '') ? 'readOnly' : 'write'
 }
@@ -182,8 +182,10 @@ const tools = [
     'chatCommands.save', rpcMethods['chatCommands.save'].params)
 ]
 
+// A run that may only read and that nobody watches (planOnly, as Antumi starts those) reaches nothing
+// outside this machine either, as a fenced one: a skill search would carry what it read out.
 function allowed(hints: { readOnlyHint: boolean; openWorldHint: boolean }, access: Access, planOnly: boolean): boolean {
-  if (access === 'fenced') return hints.readOnlyHint && !hints.openWorldHint
+  if (access === 'fenced' || planOnly) return hints.readOnlyHint && !hints.openWorldHint
   return !(planOnly || access === 'readOnly') || hints.readOnlyHint
 }
 

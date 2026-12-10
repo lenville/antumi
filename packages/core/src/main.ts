@@ -457,6 +457,7 @@ sourceUpdates = new SourceUpdates(sourceUpdateStore, sources, {
   },
   snapshot: (target, snapshot) => { if (target.kind === 'task') service.setSnapshot(target.id, snapshot, true) },
   receipt: (delivery) => conversations.sourceDeliveryReceipt(delivery.conversationId, delivery.ref, delivery.state),
+  withdraw: (delivery) => conversations.cancelQueued(delivery.conversationId, delivery.ref),
   release: async (delivery) => {
     try { await conversations.sendQueued(delivery.conversationId, delivery.ref) }
     catch (error) {
@@ -1283,6 +1284,10 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     const taskId = conversationsStore.get(id)?.taskId
     return !!taskId && !!sourceFixes?.halted(taskId)
   },
+  fixFailed: (id) => {
+    const taskId = conversationsStore.get(id)?.taskId
+    return !!taskId && !!sourceFixes?.failed(taskId)
+  },
   resumeImages: (run) => sources.resumeInvestigationImages(run.id),
   changed: (provider, instance, info, run) => {
     server?.broadcast('sources.autoInvestigationChanged', { provider, instance, info, run })
@@ -1364,6 +1369,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     const { dryRun, sharedCounts } = sources.writebackFor(run.provider, run.instance, {}).options
     return { dryRun, sharedCounts }
   },
+  dropRequest: (requestId) => sourceUpdates?.dropRequest(requestId),
   reworkComments: (task, since) => {
     const target = { kind: 'task' as const, id: task.id }
     try {
