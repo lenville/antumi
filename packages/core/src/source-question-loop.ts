@@ -236,7 +236,8 @@ export class SourceQuestionLoop {
       // Only what the question may hear from goes, images included: the user let the question out,
       // not whatever else anyone wrote under it, which waits for them.
       const images = (comment: StoredComment) => heard(comment, current, { responders: responders ?? [] })
-      const batch = await this.deps.send(current.target, current.requestId, wake.sequence, { intro: REPLY_INTRO, images, only: images, ...(approved ? { approved } : {}) })
+      // Let go from a card, only its text goes: the card shows no image, so none goes with it.
+      const batch = await this.deps.send(current.target, current.requestId, wake.sequence, { intro: REPLY_INTRO, images: approved ? () => false : images, only: images, ...(approved ? { approved } : {}) })
       if (!sourceRunSent(batch.state)) failure = batch.error ?? NOT_SENT[batch.state] ?? '没有发出'
       // In: but only the batch that holds the reply answers the question.
       else if (!batch.commentIds.includes(wake.commentId) && !this.deps.delivered(current.target, wake.commentId)) failure = '回复不在送出的评论里'

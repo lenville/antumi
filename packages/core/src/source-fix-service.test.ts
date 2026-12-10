@@ -862,6 +862,7 @@ describe('asking on the issue', () => {
   let sending: SourceDelivery['state'] | Error
   // The comments a reply went with, as the user let them go.
   let sentApproved: Readonly<Record<string, string>> | undefined
+  let sentImages: ((comment: StoredComment) => boolean) | undefined
   let now: number
   const loop = () => new ApprovingQuestionLoop(questionStore, {
     options: () => askOptions,
@@ -884,6 +885,7 @@ describe('asking on the issue', () => {
     send: async (_target, requestId, through, options) => {
       delivered.push(requestId)
       sentApproved = options?.approved
+      sentImages = options?.images
       if (sending instanceof Error) throw sending
       if (sending === 'submitted') turn = 'running'
       return { state: sending, error: null, commentIds: issueComments.filter((comment) => comment.sequence <= through).map((comment) => comment.id) }
@@ -975,6 +977,7 @@ describe('asking on the issue', () => {
     await settle()
     expect(delivered).toHaveLength(1)
     expect(Object.keys(sentApproved ?? {})).toEqual(['c-1'])
+    expect(sentImages?.(issueComments.at(-1)!)).toBe(false)
     expect(store.get(id)).toMatchObject({ state: 'working', question: { state: 'answered' } })
     expect(store.get(id)?.reply).toBeUndefined()
   })

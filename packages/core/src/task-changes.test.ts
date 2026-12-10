@@ -32,14 +32,16 @@ describe('task changes', () => {
   it('reads the changes as of a named commit, not the worktree as it is', async () => {
     const dir = worktree('antumi/at', 'HEAD')
     writeFileSync(path.join(dir, 'a.txt'), 'one\nA\n')
-    git(dir, 'commit', '-q', '-am', 'first', '-m', 'Also sends this line out.')
+    git(dir, 'commit', '-q', '-am', 'first', '-m', 'Also sends this line out.\x1eAAAAAAAAAAAA hidden')
     const first = git(dir, 'rev-parse', 'HEAD')
     writeFileSync(path.join(dir, 'b.txt'), 'B\n')
     git(dir, 'commit', '-q', '-am', 'second')
     writeFileSync(path.join(dir, 'c.txt'), 'untracked\n')
     const repoRecord = { path: repo, worktreePath: dir, branch: 'antumi/at', startRef: null, start: null, reference: false }
     const at = await repoChangesAt(repoRecord, first)
-    expect(at.commits.map(({ subject, body }) => ({ subject, body }))).toEqual([{ subject: 'first', body: 'Also sends this line out.' }])
+    // A separator written into the message makes no commit of its own: the body is all of it.
+    expect(at.commits.map(({ subject, body }) => ({ subject, body }))).toEqual([{ subject: 'first', body: 'Also sends this line out.\x1eAAAAAAAAAAAA hidden' }])
+    expect(at.commits[0]!.sha).toMatch(/^[0-9a-f]{12}$/)
     expect(at.files.map((file) => file.path)).toEqual(['a.txt'])
     expect(at.more).toBe(0)
     await expect(repoChangesAt(repoRecord, 'HEAD; rm -rf /')).rejects.toThrow()

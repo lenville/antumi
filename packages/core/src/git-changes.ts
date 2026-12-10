@@ -135,12 +135,16 @@ export async function commitsSince(root: string, base: string, head = 'HEAD', bo
       return { sha, subject }
     })
   }
-  const log = await git(root, ['log', `--max-count=${MAX_COMMITS}`, '--format=%h%x00%s%x00%b%x1e', `${base}..${head}`])
-  return log.split('\x1e').map((entry) => entry.replace(/^\n/, '')).filter(Boolean).map((entry) => {
-    const [sha = '', subject = '', rest = ''] = entry.split('\0')
+  // Split on NUL alone, which no message can hold: three fields a commit, each ended by one.
+  const fields = (await git(root, ['log', '-z', `--max-count=${MAX_COMMITS}`, '--format=%H%x00%s%x00%b', `${base}..${head}`])).split('\0')
+  const commits: Commit[] = []
+  for (let at = 0; at + 2 < fields.length; at += 3) {
+    const [sha = '', subject = '', rest = ''] = fields.slice(at, at + 3)
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error(`git log gave no commit id: ${sha.slice(0, 80)}`)
     const body = rest.trim()
-    return { sha, subject, ...(body ? { body: body.length > 4_000 ? `${body.slice(0, 3_990)}\n……` : body } : {}) }
-  })
+    commits.push({ sha: sha.slice(0, 12), subject, ...(body ? { body: body.length > 4_000 ? `${body.slice(0, 3_990)}\n……` : body } : {}) })
+  }
+  return commits
 }
 
 // `file` must come from `changedFiles` for the same root and base, which keeps its path inside the tree.

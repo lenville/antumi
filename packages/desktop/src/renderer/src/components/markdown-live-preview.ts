@@ -5,8 +5,11 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type Decoration
 import type { SyntaxNode } from '@lezer/common'
 import { PRIMARY_KEY_LABEL, hasPrimaryModifier } from '../shortcut-keys'
 
-// An opening or closing fence with at most a language name after it.
-export const BARE_FENCE = /^\s{0,3}(?:`{3,}|~{3,})[\w+#.-]*\s*$/
+// An opening or closing fence with at most a language name after it, short as language names are.
+export const BARE_FENCE = /^\s{0,3}(?:`{3,}|~{3,})[\w+#.-]{0,20}\s*$/
+// A link target hidden behind its text only where it is a plain web address: one in angle
+// brackets may hold any words (CommonMark lets it), shown then as written.
+export const PLAIN_URL = /^https?:\/\/\S{1,200}$/
 
 // Live preview: Markdown renders in place and its markup is hidden. A mark shows again only while
 // the cursor touches it (the `-` of a list item, the `**` of bold), so the line being written keeps
@@ -165,7 +168,7 @@ function buildDecorations(view: EditorView): DecorationSet {
           const close = marks[1]
           // Reference-style links have no inline URL; leave them as written. Nor one with a title,
           // which would show only on hover: text anyone may have written stays in sight.
-          if (!url || !open || !close || node.getChild('LinkTitle')) {
+          if (!url || !open || !close || node.getChild('LinkTitle') || !PLAIN_URL.test(text(url))) {
             return
           }
           linkMark(open.to, close.from, text(url))

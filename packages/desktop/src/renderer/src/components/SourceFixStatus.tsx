@@ -77,7 +77,10 @@ function FixApproval({ runId, step, revision, revisionAt, message, taskId, appro
 
 // Text anyone may have written, with what a reader would not see in it shown by its code point:
 // direction marks (Trojan Source), zero-width and tag characters a model reads all the same.
-const shownText = invisibleShown
+// Runs of blank lines and of white space too: either could push what follows out of the reader's sight.
+const shownText = (text: string) => invisibleShown(text)
+  .replace(/\n(?:[^\S\n]*\n){2,}/g, (run) => `\n⟦${t('SourceFix.blankLines', { count: run.split('\n').length - 2 })}⟧\n`)
+  .replace(/[^\S\n]{20,}/g, (run) => `⟦${t('SourceFix.blankRun', { count: run.length })}⟧`)
 
 // The commit a delivery's revision names in each repo, for a core that shows no more of it.
 function revisionCommits(revision: string): string {

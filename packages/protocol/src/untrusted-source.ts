@@ -8,7 +8,10 @@ const CLOSING_TAG = /<\/untrusted-source/gi
 // bidi overrides, and all a renderer leaves out (default ignorable: zero-width marks, the tag block
 // that spells ASCII out of sight, variation selectors), private use and unassigned code points.
 // Kept: the joiners and the emoji presentation selector, part of how emoji and some scripts draw.
-const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]|(?![\u200C\u200D\uFE0F])[\p{Default_Ignorable_Code_Point}\p{Co}\p{Cn}]/gu
+// C1 controls too, which draw as nothing. A joiner stays only alone between two characters past
+// ASCII, as it is in an emoji or a word of a script that needs it; in a run, or by plain text,
+// it says nothing a reader sees.
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069]|(?![\u200C\u200D\uFE0F])[\p{Default_Ignorable_Code_Point}\p{Co}\p{Cn}\p{Cf}]|[\u200C\u200D]{2,}|(?<![^\u0000-\u007F])[\u200C\u200D]|[\u200C\u200D](?![^\u0000-\u007F])/gu
 
 // Where each snapshot image sits on this machine; null once the file is gone.
 export type SnapshotImagePath = { name: string; path: string | null }
@@ -17,7 +20,7 @@ export type SnapshotImagePath = { name: string; path: string | null }
 export const withoutInvisible = (text: string): string => text.replace(INVISIBLE, '')
 // The same text for a reader deciding what goes to an agent: each such character shown as its code
 // point (⟦U+E0041⟧), so what they read has all the agent would.
-export const invisibleShown = (text: string): string => text.replace(INVISIBLE, (mark) => `⟦U+${mark.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟧`)
+export const invisibleShown = (text: string): string => text.replace(INVISIBLE, (marks) => [...marks].map((mark) => `⟦U+${mark.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟧`).join(''))
 
 const clean = (text: string) => withoutInvisible(text).replace(CLOSING_TAG, '<\\/untrusted-source')
 

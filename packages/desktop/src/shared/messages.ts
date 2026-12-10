@@ -470,6 +470,8 @@ export const MESSAGES = {
   "SourceFix.approveDeliver": {"zh": "推送并创建 PR", "en": "Push and open PR"},
   "SourceFix.approveRevision": {"zh": "确认的是提交 {revision} 和 Agent 最新的总结，之后有变化会再问你", "en": "This lets go commit {revision} and the agent’s latest summary; any change after that is asked about again"},
   "SourceFix.approveImagesLeft": {"zh": "{count} 张图片不会附上", "en": "{count} images not sent"},
+  "SourceFix.blankLines": {"zh": "省略 {count} 个空行", "en": "{count} blank lines left out"},
+  "SourceFix.blankRun": {"zh": "省略 {count} 个空白字符", "en": "{count} blank characters left out"},
   "SourceFix.approveTruncated": {"zh": "评论过长，Agent 只收到这一部分", "en": "Too long: the agent gets only this part"},
   "SourceFix.approveMoreCommits": {"zh": "另有 {count} 个更早的提交", "en": "{count} earlier commits not listed"},
   "SourceFix.approveLoading": {"zh": "正在读取这次确认会放行的内容", "en": "Reading what this go-ahead lets go"},

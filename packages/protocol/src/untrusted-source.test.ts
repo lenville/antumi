@@ -49,3 +49,12 @@ describe('text a reader would not see', () => {
     expect(invisibleShown('ok\u{E0041}​')).toBe('ok⟦U+E0041⟧⟦U+200B⟧')
   })
 })
+
+describe('joiners and controls a reader would not see', () => {
+  it('drops C1 controls, joiners by plain text or in a run, and keeps one inside an emoji', () => {
+    expect(withoutInvisible('a\u0085b\u009Fc')).toBe('abc')
+    expect(withoutInvisible('ok‌‍‌‍ done‍')).toBe('ok done')
+    expect(withoutInvisible('👨‍👩')).toBe('👨‍👩')
+    expect(invisibleShown('x‍‌y')).toBe('x⟦U+200D⟧⟦U+200C⟧y')
+  })
+})

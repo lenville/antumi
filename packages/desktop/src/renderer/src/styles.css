@@ -6925,8 +6925,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 .source-fix-approval-text {
-  max-height: 320px;
-  overflow: auto;
+  /* Whole, with no box to scroll: what goes to the agent is all in sight. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .image-viewer {

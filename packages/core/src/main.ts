@@ -1404,7 +1404,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   }),
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
-      title: withoutInvisible(proposal.title), agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
+      title: withoutInvisible(proposal.title).trim() || '（标题只有看不见的字符）', agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
       details: withoutInvisible(proposal.details),
       dependsOn: proposal.dependsOn,
       // Given to a saved agent, it takes the agent's own at each start.

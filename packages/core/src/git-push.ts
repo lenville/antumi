@@ -28,6 +28,7 @@ export async function pushBranch(dir: string, status: GitStatus, action: { remot
   // By the commit last fetched, named outright: the remote may be given as a URL, which has no
   // remote-tracking branch for git to take it from. A branch the remote lacks needs no force.
   const lease = action.force ? (await gitOrNull(dir, ['rev-parse', '--verify', '--quiet', `refs/remotes/${remoteName}/${name}`]))?.trim() : null
+  if (action.head !== undefined && !/^[0-9a-f]{40,64}$/.test(action.head)) throw new Rejection('invalid-params', '要推送的提交不是一个提交 id。')
   if (action.head && !await git(dir, ['merge-base', '--is-ancestor', action.head, `refs/heads/${branch}`]).then(() => true, () => false)) {
     throw new Rejection('git-branch-changed', `${branch} 上已经没有要推送的提交 ${action.head.slice(0, 12)}。`)
   }
