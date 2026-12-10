@@ -13,7 +13,7 @@ vi.mock('@antumi/protocol/node', () => ({
   runningCore: vi.fn(),
   stopBackendForInstall: vi.fn()
 }))
-vi.mock('./login-shell-path', () => ({ loginShellPath: async () => '' }))
+vi.mock('./login-shell-path', () => ({ loginShell: async () => ({ path: '', relative: false }) }))
 
 afterEach(() => {
   vi.resetModules()

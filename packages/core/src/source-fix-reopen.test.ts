@@ -25,6 +25,15 @@ function reopener(unchanged: boolean) {
 }
 
 describe('sourceFixReopener', () => {
+  it('hands pull request feedback back only as the user read it', async () => {
+    const asked: unknown[] = []
+    const reopen = sourceFixReopener({
+      session: () => 'session', delivered: () => asked.length > 0, resume: async () => {}, say: async () => {}, updates: () => null,
+      prs: () => ({ handoff: async (...args: unknown[]) => { asked.push(args[4]) } }) as never
+    })
+    await reopen(task, { kind: 'pull', ref: 'p', repoPath: '/repo', number: 3, handoff: 'reviews', ids: ['r1'], text: 'digest', tries: 0 })
+    expect(asked).toEqual([{ automatic: true, ref: 'p', expected: 'digest' }])
+  })
   it('checks a rework\'s comments against the go-ahead before its agent wakes', async () => {
     const changed = reopener(false)
     await expect(changed.reopen(task, rework)).rejects.toMatchObject({ reason: 'source-comments-changed' })

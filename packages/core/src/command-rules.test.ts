@@ -268,7 +268,10 @@ describe('readOnlyCommand, round ten', () => {
     expect(relativePathEntries('C:\\Windows;D:/tools;\\\\server\\bin;', 'win32')).toBe(false)
     expect(relativePathEntries('C:\\Windows;tools', 'win32')).toBe(true)
     // Unasked, a read only where no program is looked up in the project.
-    expect(readOnlyCommandHere('git status', '/usr/bin')).toBe(true)
-    expect(readOnlyCommandHere('git status', '.:/usr/bin')).toBe(false)
+    expect(readOnlyCommandHere('git status', { PATH: '/usr/bin' })).toBe(process.platform === 'win32' ? false : true)
+    expect(readOnlyCommandHere('git status', { PATH: '.:/usr/bin' })).toBe(false)
+    // Cleaned by the desktop, but empty or made from $PWD as the shell gave it.
+    expect(readOnlyCommandHere('git status', { PATH: '/usr/bin', ANTUMI_SHELL_PATH_RELATIVE: '1' })).toBe(false)
+    expect(relativePathEntries('C:\\Windows;;D:\\bin', 'win32')).toBe(true)
   })
 })

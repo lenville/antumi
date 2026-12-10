@@ -115,8 +115,19 @@ export async function changedFiles(root: string, base: string | null): Promise<C
   return [...tracked, ...added].sort((a, b) => a.path.localeCompare(b.path))
 }
 
-export async function commitsSince(root: string, base: string): Promise<Commit[]> {
-  const log = await git(root, ['log', `--max-count=${MAX_COMMITS}`, '--format=%h%x00%s', `${base}..HEAD`])
+// The files a commit changed from `base`, nothing of the working tree: what pushing it lets out.
+export async function committedFiles(root: string, base: string, head: string): Promise<ChangedFile[]> {
+  return parseDiffSummary(await git(root, ['diff', '--raw', '--numstat', '-z', '-M', base, head])).sort((a, b) => a.path.localeCompare(b.path))
+}
+
+// How many commits lie between base and head, past the ones commitsSince lists.
+export async function commitsPast(root: string, base: string, head: string): Promise<number> {
+  const count = Number((await git(root, ['rev-list', '--count', `${base}..${head}`])).trim())
+  return Number.isFinite(count) ? Math.max(0, count - MAX_COMMITS) : 0
+}
+
+export async function commitsSince(root: string, base: string, head = 'HEAD'): Promise<Commit[]> {
+  const log = await git(root, ['log', `--max-count=${MAX_COMMITS}`, '--format=%h%x00%s', `${base}..${head}`])
   return log.split('\n').filter(Boolean).map((line) => {
     const [sha = '', subject = ''] = line.split('\0')
     return { sha, subject }

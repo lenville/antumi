@@ -61,7 +61,7 @@ import type { ProjectRegistry } from './project-registry'
 import { needsSlug } from './branch-slug'
 import { readerMode } from './agent-profile-service'
 import { Rejection } from './rejection'
-import { fileDiff, repoChanges } from './task-changes'
+import { fileDiff, repoChanges, repoChangesAt } from './task-changes'
 import type { TaskPatch, TaskStore } from './task-store'
 import type { TrustedSetup } from './project-config'
 import type { WorktreeSetup } from './worktree-setup'
@@ -375,6 +375,11 @@ export class TaskService {
 
   changes(id: string): Promise<RepoChanges[]> {
     return Promise.all(this.get(id).repos.map(repoChanges))
+  }
+
+  // As of the commit named for each repo by its path; repos not named are left out.
+  changesAt(id: string, heads: Readonly<Record<string, string>>): Promise<Array<RepoChanges & { more: number }>> {
+    return Promise.all(this.get(id).repos.filter((repo) => Object.hasOwn(heads, repo.path)).map((repo) => repoChangesAt(repo, heads[repo.path]!)))
   }
 
   async diff(id: string, repoPath: string, file: string): Promise<FileDiff> {

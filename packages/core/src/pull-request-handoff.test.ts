@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Task, type PullRequestComment, type PullRequestLink, type PullRequestStatus } from '@antumi/protocol'
 import { GitHubClient } from './github-client'
 import { actionsRun, checksPrompt, failedJob, gitlabJob, reviewsPrompt } from './pull-request-handoff'
-import { PullRequestService, type PullRequestChat } from './pull-request-service'
+import { PullRequestService, handoffDigest, type PullRequestChat } from './pull-request-service'
 import { PullRequestStore } from './pull-request-store'
 import { TaskStore } from './task-store'
 
@@ -128,6 +128,14 @@ describe('PullRequestService.handoff', () => {
     const text = String(chat.send.mock.calls[0]?.[1])
     expect(text).toContain('1. bob 的评审')
     expect(text).toContain('2. ann 在 src/a.ts:12')
+  })
+
+  it('sends core\'s hand-back only as the user read it', async () => {
+    const shown = await service.handoffText(task.id, '/repo', 'reviews', ['review:1'], { automatic: true })
+    await expect(service.handoff(task.id, '/repo', 'reviews', ['review:1'], { automatic: true, ref: 'r', expected: 'other' })).rejects.toMatchObject({ reason: 'source-comments-changed' })
+    expect(chat.send).not.toHaveBeenCalled()
+    await service.handoff(task.id, '/repo', 'reviews', ['review:1'], { automatic: true, ref: 'r', expected: handoffDigest(shown.text) })
+    expect(chat.send).toHaveBeenCalledWith(task.conversationId, shown.text, 'r')
   })
 
   it('keeps a long message as a file the agent reads', async () => {

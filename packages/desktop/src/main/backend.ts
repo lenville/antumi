@@ -12,7 +12,7 @@ import {
   type BackendStop,
   type InstallBlocker
 } from '@antumi/protocol/node'
-import { loginShellPath } from './login-shell-path'
+import { loginShell } from './login-shell-path'
 
 const START_WAIT_MS = 15_000
 let launchedCore: ChildProcess | null = null
@@ -30,10 +30,13 @@ async function launch(names: ('daemon' | 'core')[]): Promise<void> {
   const logs = join(antumiPaths().home, 'logs')
   mkdirSync(logs, { recursive: true, mode: 0o700 })
   const backend = join(process.resourcesPath, 'backend')
+  const shell = await loginShell()
   const env = {
     // Without Windows' own Path, which a PATH beside it would leave the children to pick between.
-    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH')),
-    PATH: await loginShellPath(),
+    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH' && key !== 'ANTUMI_SHELL_PATH_RELATIVE')),
+    PATH: shell.path,
+    // What the PATH looked up before it was cleaned: core runs no command unasked where it would.
+    ...(shell.relative ? { ANTUMI_SHELL_PATH_RELATIVE: '1' } : {}),
     // The Electron binary doubles as the Node that runs them; each strips or scopes the flag
     // before anything of the user's inherits it.
     ELECTRON_RUN_AS_NODE: '1',

@@ -1,5 +1,5 @@
 import type { FileDiff, RepoChanges, TaskRepo } from '@antumi/protocol'
-import { changedFileAt, changedFiles, commitsSince, diffOf, gitOrNull } from './git-changes'
+import { changedFileAt, changedFiles, commitsPast, commitsSince, committedFiles, diffOf, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 
 // Where the task's branch started: the commit Antumi recorded when it made the branch, or for a
@@ -7,11 +7,11 @@ import { Rejection } from './rejection'
 // in case the branch was rebased since. Without either (the reflog expired, or the branch came
 // from elsewhere) the fork point with the repo's own HEAD will do. Either way a branch stacked on
 // a dependency's does not count that dependency's work as its own.
-async function branchBase(repo: TaskRepo & { worktreePath: string }): Promise<string | null> {
+async function branchBase(repo: TaskRepo & { worktreePath: string }, head = 'HEAD'): Promise<string | null> {
   const reflog = !repo.start && repo.branch ? await gitOrNull(repo.worktreePath, ['reflog', 'show', '--format=%H', `refs/heads/${repo.branch}`]) : null
   const created = repo.start?.commit ?? reflog?.split('\n').at(-1)
   const start = created ?? (await gitOrNull(repo.path, ['rev-parse', 'HEAD']))
-  return start ? gitOrNull(repo.worktreePath, ['merge-base', start, 'HEAD']) : null
+  return start ? gitOrNull(repo.worktreePath, ['merge-base', start, head]) : null
 }
 
 // The full base commit rides along so a diff never has to resolve the short one again.
@@ -26,6 +26,16 @@ async function inspect(repo: TaskRepo): Promise<{ changes: RepoChanges; base: st
 
 export async function repoChanges(repo: TaskRepo): Promise<RepoChanges> {
   return (await inspect(repo)).changes
+}
+
+// The task's changes as of one commit (a delivery's go-ahead names it): its commits since the
+// branch started, how many more there are, and the files it changed; the working tree aside.
+export async function repoChangesAt(repo: TaskRepo, head: string): Promise<RepoChanges & { more: number }> {
+  if (!repo.worktreePath || !/^[0-9a-f]{7,64}$/.test(head)) throw new Rejection('file-not-changed', `${repo.path} has no commit ${head}`)
+  const base = await branchBase({ ...repo, worktreePath: repo.worktreePath }, head)
+  if (!base) throw new Rejection('file-not-changed', `${repo.path} has no base for ${head}`)
+  const [commits, files, more] = await Promise.all([commitsSince(repo.worktreePath, base, head), committedFiles(repo.worktreePath, base, head), commitsPast(repo.worktreePath, base, head)])
+  return { path: repo.path, branch: repo.branch, base: base.slice(0, 7), commits, files, more }
 }
 
 // Only a file the change list names can be read, so the path cannot reach outside the worktree.

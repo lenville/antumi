@@ -6924,6 +6924,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
   overflow-wrap: anywhere;
 }
 
+.source-fix-approval-text {
+  max-height: 320px;
+  overflow: auto;
+}
+
 .image-viewer {
   width: min(1100px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);

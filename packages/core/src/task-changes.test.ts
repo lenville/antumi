@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { fileDiff, repoChanges } from './task-changes'
+import { fileDiff, repoChanges, repoChangesAt } from './task-changes'
 
 describe('task changes', () => {
   let root: string
@@ -28,6 +28,22 @@ describe('task changes', () => {
   })
 
   afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+  it('reads the changes as of a named commit, not the worktree as it is', async () => {
+    const dir = worktree('antumi/at', 'HEAD')
+    writeFileSync(path.join(dir, 'a.txt'), 'one\nA\n')
+    git(dir, 'commit', '-q', '-am', 'first')
+    const first = git(dir, 'rev-parse', 'HEAD')
+    writeFileSync(path.join(dir, 'b.txt'), 'B\n')
+    git(dir, 'commit', '-q', '-am', 'second')
+    writeFileSync(path.join(dir, 'c.txt'), 'untracked\n')
+    const repoRecord = { path: repo, worktreePath: dir, branch: 'antumi/at', startRef: null, start: null, reference: false }
+    const at = await repoChangesAt(repoRecord, first)
+    expect(at.commits.map((commit) => commit.subject)).toEqual(['first'])
+    expect(at.files.map((file) => file.path)).toEqual(['a.txt'])
+    expect(at.more).toBe(0)
+    await expect(repoChangesAt(repoRecord, 'HEAD; rm -rf /')).rejects.toThrow()
+  })
 
   it('lists committed and uncommitted work since the branch started, and nothing main did after', async () => {
     const dir = worktree('antumi/x', 'HEAD')

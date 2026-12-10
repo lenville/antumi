@@ -34,7 +34,7 @@ import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
-import { RELATIVE_PATH_MESSAGE, absolutePathEntries, readOnlyAgentEnv, relativePathEntries } from './command-rules'
+import { RELATIVE_PATH_MESSAGE, absolutePathEntries, readOnlyAgentEnv, shellPathRelative } from './command-rules'
 import { antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -2249,8 +2249,7 @@ export class ConversationService {
       // Not on Windows, which has no shebang and whose Path a PATH beside it would only shadow.
       const corePath: Record<string, string> = process.platform !== 'win32' && process.env.PATH ? { PATH: process.env.PATH } : {}
       // What only reads runs unasked only where its commands are the ones it names.
-      const shellPath = process.platform === 'win32' ? process.env.Path ?? process.env.PATH : process.env.PATH
-      if (readsOnly && shellPath && relativePathEntries(shellPath)) throw new Rejection('unsafe-path', RELATIVE_PATH_MESSAGE)
+      if (readsOnly && shellPathRelative()) throw new Rejection('unsafe-path', RELATIVE_PATH_MESSAGE)
       let env: Record<string, string> = { ...corePath, ...command.env, ...(readsOnly ? readOnlyAgentEnv(process.env) : {}) }
       if (readsOnly && process.platform !== 'win32' && env.PATH) env.PATH = absolutePathEntries(env.PATH)
       let unsetEnv = [...(command.unsetEnv ?? [])]

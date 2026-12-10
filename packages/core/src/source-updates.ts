@@ -444,10 +444,10 @@ export class SourceUpdates {
   // The images the comments name, fetched only now that they go to an agent; one that does not
   // come is told in the note rather than holding the comments back.
   // images: whose comments' images go along; the others' are only told of.
-  private async commentImages(owner: SourceUpdateOwner, comments: readonly StoredComment[], images: (comment: StoredComment) => boolean): Promise<{ imageIds: string[]; note: string }> {
+  private async commentImages(owner: SourceUpdateOwner, comments: readonly StoredComment[], images: (comment: StoredComment) => boolean, shownOnly = false): Promise<{ imageIds: string[]; note: string }> {
     const refs = comments.filter(images).flatMap((comment) => comment.images ?? [])
     const left = comments.filter((comment) => !images(comment)).reduce((count, comment) => count + (comment.images?.length ?? 0), 0)
-    const unsent = left ? `另有 ${left} 张图片来自其他人的评论，没有附上，需要时打开评论链接查看。` : ''
+    const unsent = !left ? '' : shownOnly ? `另有 ${left} 张图片没有附上。` : `另有 ${left} 张图片来自其他人的评论，没有附上，需要时打开评论链接查看。`
     if (!refs.length) return { imageIds: [], note: unsent ? `\n\n${unsent}` : '' }
     const connection = this.sources.updateConnection(owner.source)
     const imageIds: string[] = []
@@ -523,8 +523,9 @@ export class SourceUpdates {
         bytes += size
       }
       if (!selected.length) throw new Rejection('source-no-new-comments', '没有尚未发送的新评论')
-      const { imageIds, note } = await this.commentImages(owner, selected, images)
-      const markdown = selected.map((comment) => `### ${comment.author || '未知作者'} · ${new Date(comment.createdAt).toISOString()}\n${comment.url}\n\n${comment.markdown}${comment.truncated ? '\n（评论过长，完整内容见原文链接）' : ''}`).join('\n\n')
+      const { imageIds, note } = await this.commentImages(owner, selected, images, !!approved)
+      // Let go by the user as they read it: only that, with no link to read more by.
+      const markdown = selected.map((comment) => `### ${comment.author || '未知作者'} · ${new Date(comment.createdAt).toISOString()}\n${approved ? '' : `${comment.url}\n`}\n${comment.markdown}${comment.truncated ? approved ? '\n（评论过长，只附上了前面这部分，不要去原文读取其余内容）' : '\n（评论过长，完整内容见原文链接）' : ''}`).join('\n\n')
       const id = randomUUID()
       delivery = { id, requestId, target, generation: owner.generation ?? '', conversationId: owner.conversationId, ref: `source-comments:${id}`, commentIds: selected.map((comment) => comment.id),
         ...(imageIds.length ? { imageIds } : {}),

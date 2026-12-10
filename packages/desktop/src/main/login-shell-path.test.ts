@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loginShellPath, markedPath, type ShellRun } from './login-shell-path'
+import { loginShell, loginShellPath, lookupsHere, markedPath, type ShellRun } from './login-shell-path'
 
 const marked = (path: string) => `__ANTUMI_PATH__${path}__ANTUMI_PATH__`
 const extras = '/opt/homebrew/bin:/usr/local/bin:/Users/me/.local/bin'
@@ -38,5 +38,28 @@ describe('loginShellPath', () => {
 
   it('keeps its own PATH when neither shell answers', async () => {
     expect(await loginShellPath('linux', { PATH: '/usr/bin:/bin' }, async () => '', '/Users/me')).toBe(`/usr/bin:/bin:${extras}`)
+  })
+})
+
+describe('lookupsHere', () => {
+  it('tells an empty, relative or $PWD-made entry the cleaned PATH no longer shows', () => {
+    expect(lookupsHere('/usr/bin:/bin', 'darwin')).toBe(false)
+    expect(lookupsHere(':/usr/bin', 'darwin')).toBe(true)
+    expect(lookupsHere('/usr/bin:node_modules/.bin', 'darwin')).toBe(true)
+    expect(lookupsHere('/tmp/antumi-shell-x/bin:/usr/bin', 'darwin', ['/tmp/antumi-shell-x'])).toBe(true)
+    expect(lookupsHere('/tmp/antumi-shell-xy/bin', 'darwin', ['/tmp/antumi-shell-x'])).toBe(false)
+    expect(lookupsHere('C:\\Windows;D:\\bin;', 'win32')).toBe(false)
+    expect(lookupsHere('C:\\Windows;;D:\\bin', 'win32')).toBe(true)
+    expect(lookupsHere('C:\\Windows;bin', 'win32')).toBe(true)
+  })
+
+  it('asks the shell in a folder of its own and reports what its PATH looked up there', async () => {
+    let asked: string | undefined
+    const run: ShellRun = async (_shell, _args, cwd) => { asked = cwd; return marked(`:${cwd}/bin:/usr/bin`) }
+    const shell = await loginShell('darwin', { SHELL: '/bin/zsh' }, run, '/Users/me')
+    expect(asked).toMatch(/antumi-shell-/)
+    expect(shell.relative).toBe(true)
+    expect(shell.path.split(':')[0]).toBe(`${asked}/bin`)
+    expect((await loginShell('darwin', { SHELL: '/bin/zsh' }, async () => marked('/usr/bin'), '/Users/me')).relative).toBe(false)
   })
 })

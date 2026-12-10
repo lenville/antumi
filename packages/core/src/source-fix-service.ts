@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { checkAcceptOnMerge, type Conversation, type PullRequestLink, type RepoChanges, type SourceComment, type SourceFixApproval, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
+import { handoffDigest } from './pull-request-service'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord, type Reopen } from './source-fix-store'
@@ -70,11 +71,27 @@ type Deps = {
   // where no comments are kept for the task.
   // shown: those comments as they read, for the card that asks the go-ahead.
   reworkComments?(task: Task, since: number): { synced: boolean; comments: Record<string, string>; shown?: SourceComment[] } | null
-  // The task's commits and changed files, as the detail shows them, for a delivery's go-ahead.
-  changes?(task: Task): Promise<RepoChanges[]>
+  // The task's commits and changed files as of the commit named for each repo by its path, for a
+  // delivery's go-ahead.
+  // What handing a pull request's feedback back would tell the agent, read now (PullRequestService.handoffText).
+  pullText?(task: Task, step: Extract<Reopen, { kind: 'pull' }>): Promise<string>
+  changes?(task: Task, heads: Readonly<Record<string, string>>): Promise<Array<RepoChanges & { more?: number }>>
   // Core accepting the task for the user, its work finished elsewhere: no rule for the user's
   // acceptance writes back for it (TaskService.acceptFinished).
   accept?(task: Task): void
+}
+// The commit a delivery's revision names for each repo, by its path (sourceFixRevision's form).
+export function revisionHeads(revision: string): Record<string, string> | null {
+  try {
+    const repos = JSON.parse(revision) as unknown
+    if (!Array.isArray(repos)) return null
+    const heads: Record<string, string> = {}
+    for (const repo of repos) {
+      if (typeof repo?.path !== 'string' || typeof repo?.head !== 'string') return null
+      heads[repo.path] = repo.head
+    }
+    return heads
+  } catch { return null }
 }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32)
 // What the user reads before a task starts with all its rights: all its first message carries, its
@@ -122,6 +139,9 @@ const taskStart = (analysis: SourceRunFacts | undefined, now: SourceTransitions 
 // The investigation opens the issue's task; core owns it and all external effects from there. Each
 // task advances on its own, without keeping the investigation's agent alive.
 export class SourceFixService {
+  // The revisions cards were shown with, by run: the key each names, and for pull request
+  // feedback the digest of the message shown.
+  private readonly shown = new Map<string, Map<string, { key: string; text?: string }>>()
   private running: Promise<void> | null = null
   private rerun = false
   private timer: ReturnType<typeof setInterval> | undefined
@@ -751,7 +771,13 @@ export class SourceFixService {
         if (!(await this.deps.reopen(task, step))) failure = '消息还没有送出'
       } catch (error) {
         // A comment the user let go was edited since: theirs to look at again.
-        if (error instanceof Rejection && error.reason === 'source-comments-changed') { this.askRework(this.live(record.id), `事项评论在你确认后被改过。${REWORK_APPROVAL_MESSAGE}`); return }
+        if (error instanceof Rejection && error.reason === 'source-comments-changed') {
+          const current = this.live(record.id)
+          if (step.kind === 'rework') this.askRework(current, `事项评论在你确认后被改过。${REWORK_APPROVAL_MESSAGE}`)
+          // Pull request feedback reading otherwise than the user let it go: asked about again.
+          else this.update(current, { state: 'waiting-user', approval: 'start', startApproved: undefined, startKey: this.seenKey(current), reopen: { ...step, text: undefined, tries: 0, retryAt: undefined }, message: `${error.message}。${REWORK_APPROVAL_MESSAGE}` })
+          return
+        }
         wait = error instanceof Rejection && REOPEN_WAITS.has(error.reason)
         failure = error instanceof Error ? error.message : String(error)
       }
@@ -789,26 +815,50 @@ export class SourceFixService {
     const step = record.reopen
     if (!step) return { step: 'start', kind: 'task', revision: record.startKey ?? null }
     if (step.kind === 'pull') {
-      return { step: 'start', kind: 'pull', revision: this.seen(record, task).key, pull: { number: step.number, handoff: step.handoff, ids: step.ids, ...(step.more ? { more: step.more } : {}) } }
+      const text = this.deps.pullText ? await this.deps.pullText(task, step).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))) : null
+      if (text instanceof Error) return { step: 'start', kind: 'pull', revision: null, pending: text.message }
+      if (text !== null && text.length > 500_000) return { step: 'start', kind: 'pull', revision: null, pending: 'PR 的反馈太长，这里显示不下，请到 PR 页面处理后接手任务' }
+      return this.issue(id, this.seen(record, task).key, { step: 'start', kind: 'pull', pull: { number: step.number, handoff: step.handoff, ids: step.ids, ...(step.more ? { more: step.more } : {}), ...(text !== null ? { text } : {}) } }, text !== null ? handoffDigest(text) : undefined)
     }
     try {
       const seen = this.seen(record, task)
-      return { step: 'start', kind: 'rework', revision: seen.key, comments: seen.shown ?? [] }
+      return this.issue(id, seen.key, { step: 'start', kind: 'rework', comments: seen.shown ?? [] })
     } catch (error) {
       if (error instanceof Rejection) return { step: 'start', kind: 'rework', revision: null, pending: error.message }
       throw error
     }
   }
-  // A delivery's: the code and summary its key names, read twice around the changes so the files
-  // shown are of the commits it lets out; changed in between, the card waits for the next read.
+  // A delivery's: the commits its key names, read at those commits (not the worktree, which may
+  // move), and the summary; the key checked first so a card waits while the code is changing.
   private async deliverView(record: FixRecord, task: Task): Promise<SourceFixApproval> {
     const report = this.deps.taskReport(task)
-    const key = async () => `${await this.deps.revision(task).catch(() => null)}@${report?.updatedAt}`
+    const now = `${await this.deps.revision(task).catch(() => null)}@${report?.updatedAt}`
     const waiting = { step: 'deliver' as const, kind: 'deliver' as const, revision: null, pending: '改动正在更新，请稍后' }
-    if (!record.deliverKey || !this.deps.changes || await key() !== record.deliverKey) return waiting
-    const repos = await this.deps.changes(task)
-    if (await key() !== record.deliverKey) return waiting
-    return { step: 'deliver', kind: 'deliver', revision: record.deliverKey, repos: repos.map((repo) => ({ path: repo.path, commits: repo.commits, files: repo.files })), summary: report ? [report.text, report.verification].filter(Boolean).join('\n\n') : null }
+    const heads = record.revision ? revisionHeads(record.revision) : null
+    if (!record.deliverKey || !this.deps.changes || !heads || now !== record.deliverKey) return waiting
+    const repos = await this.deps.changes(task, heads).catch(() => null)
+    if (!repos) return waiting
+    return this.issue(record.id, record.deliverKey, { step: 'deliver', kind: 'deliver', repos: repos.map((repo) => ({ path: repo.path, commits: repo.commits, ...(repo.more ? { more: repo.more } : {}), files: repo.files })), summary: report ? [report.text, report.verification].filter(Boolean).join('\n\n') : null })
+  }
+  // A card's view with the revision its go-ahead gives back: one of its own, which names the key
+  // it was read under, so a go-ahead lets go only what some card showed (approveShown).
+  private issue(id: string, key: string, view: Omit<SourceFixApproval, 'revision'>, text?: string): SourceFixApproval {
+    const revision = digest([key, view, randomUUID()])
+    const shown = this.shown.get(id) ?? new Map<string, { key: string; text?: string }>()
+    shown.set(revision, { key, ...(text !== undefined ? { text } : {}) })
+    for (const old of [...shown.keys()].slice(0, Math.max(0, shown.size - 8))) shown.delete(old)
+    this.shown.set(id, shown)
+    return { ...view, revision }
+  }
+  // The user's go-ahead from a card (sources.approveFix). A rework, pull request feedback or
+  // delivery names the revision its card was shown with, so it lets go what the card showed and
+  // nothing a client could name without it (the key itself goes out with the run); a first start
+  // names the task the detail shows.
+  approveShown(id: string, step: 'start' | 'deliver', revision?: string): void {
+    const record = this.store.get(id)
+    const shown = revision ? this.shown.get(id)?.get(revision) : undefined
+    if (shown === undefined && (step === 'deliver' || record?.reopen)) throw new Rejection('source-fix-changed', '请在任务详情里查看这次确认会放行的内容后再确认')
+    this.approve(id, step, shown?.key ?? revision, shown?.text)
   }
   // What the waiting card names for the user to see, once it can be told (read again when they go ahead).
   private seenKey(record: FixRecord): string | undefined {
@@ -830,7 +880,8 @@ export class SourceFixService {
   }
   // The user's go-ahead for what a task waits on: its start, or its delivery as it was checked.
   // A delivery's go-ahead names the code the user looked at: changed since, it lets nothing out.
-  approve(id: string, step: 'start' | 'deliver', revision?: string): void {
+  // text: for pull request feedback, a digest of the message the user read (approveShown).
+  approve(id: string, step: 'start' | 'deliver', revision?: string, text?: string): void {
     const record = this.store.get(id)
     if (record?.state !== 'waiting-user' || record.approval !== step || record.stop) throw new Rejection('invalid-params', '这个任务没有在等你确认这一步')
     if (step === 'deliver' && (!record.deliverKey || revision !== record.deliverKey)) throw new Rejection('invalid-params', '改动或总结和你查看时不一样了，请重新查看')
@@ -842,7 +893,8 @@ export class SourceFixService {
       if (record.startKey !== seen.key) this.update(record, { startKey: seen.key })
       throw new Rejection('source-fix-changed', CHANGED_SINCE_SEEN)
     }
-    const reopen = record.reopen?.kind === 'rework' ? { ...record.reopen, comments: seen?.comments ?? {} } : record.reopen
+    const reopen = record.reopen?.kind === 'rework' ? { ...record.reopen, comments: seen?.comments ?? {} }
+      : record.reopen?.kind === 'pull' ? { ...record.reopen, text } : record.reopen
     this.update(record, seen
       // A rework's go-ahead sends what it owes the agent (reopen); a first one starts the task.
       ? { state: record.reopen ? 'working' : 'preparing', approval: undefined, startApproved: seen.key, startKey: undefined, reopen, message: record.reopen?.kind === 'rework' ? REWORKING : null }

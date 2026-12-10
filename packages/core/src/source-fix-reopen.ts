@@ -44,7 +44,7 @@ export function sourceFixReopener(deps: Deps): (task: Task, step: Reopen) => Pro
     if (step.kind === 'pull') {
       const prs = deps.prs()
       if (!prs) throw new Error('PR 服务尚未连接')
-      await prs.handoff(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ref: step.ref, ...(step.more ? { more: step.more } : {}) })
+      await prs.handoff(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ref: step.ref, ...(step.more ? { more: step.more } : {}), ...(step.text ? { expected: step.text } : {}) })
       return deps.delivered(conversationId, step.ref)
     }
     if (!updates) throw new Rejection('source-comments-unavailable')

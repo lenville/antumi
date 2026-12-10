@@ -155,6 +155,15 @@ describe('watched issue updates', () => {
     expect(sent.commentIds).toEqual(['seen'])
     expect(Object.keys(updates.pending(target, 0).comments)).toEqual(['later'])
   })
+  it('sends what the user let go with no link to read more by', async () => {
+    comments.push({ ...comment('long', 2000), url: 'https://example.test/D-1#c-long', truncated: true })
+    await updates.poll()
+    const sent = await updates.send(target, randomUUID(), Number.MAX_SAFE_INTEGER, { approved: updates.pending(target, 0).comments })
+    const text = store.deliveries().find((delivery) => delivery.id === sent.id)!.text
+    expect(text).not.toContain('#c-long')
+    expect(text).toContain('不要去原文读取')
+    expect(text).not.toContain('完整内容见原文链接')
+  })
   it('drops a batch readied before the go-ahead when it holds a comment the user did not let go', async () => {
     comments.push(comment('early', 2000))
     await updates.poll()

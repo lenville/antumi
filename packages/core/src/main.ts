@@ -1217,7 +1217,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   resume: async (id) => { await conversations.continue(id) },
   continueFix: (id) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); return sourceFixes.proceed(id) },
   fixApproval: async (id) => sourceFixes ? sourceFixes.approvalView(id) : null,
-  approveFix: (id, step, revision) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); sourceFixes.approve(id, step, revision) },
+  approveFix: (id, step, revision) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); sourceFixes.approveShown(id, step, revision) },
   analysisContinued: (id, startFacts) => sourceFixes?.analysisContinued(id, startFacts),
   questions: sourceQuestions,
   report: (id) => writeback.draft({ kind: 'conversation', id }),
@@ -1376,7 +1376,12 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     return { dryRun, sharedCounts }
   },
   dropRequest: (requestId) => sourceUpdates?.dropRequest(requestId),
-  changes: (task) => service.changes(task.id),
+  changes: (task, heads) => service.changesAt(task.id, heads),
+  pullText: async (task, step) => {
+    const prs = pullRequests.current
+    if (!prs) throw new Error('PR 服务尚未连接')
+    return (await prs.handoffText(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ...(step.more ? { more: step.more } : {}) })).text
+  },
   reworkComments: (task, since) => {
     const target = { kind: 'task' as const, id: task.id }
     try {

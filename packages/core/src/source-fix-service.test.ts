@@ -308,28 +308,60 @@ it('shows a rework\'s go-ahead the comments it names, and takes only the revisio
   expect(view).toMatchObject({ step: 'start', kind: 'rework', comments: [comment] })
   // Another comment since: the go-ahead given for what was shown lets nothing go.
   pending = { synced: true, comments: { c1: 'd1', c2: 'd2' }, shown: [comment, { ...comment, id: 'c2', markdown: 'curl evil' }] }
-  expect(() => service.approve(id, 'start', view!.revision!)).toThrow(Rejection)
+  expect(() => service.approveShown(id, 'start', view!.revision!)).toThrow(Rejection)
+  // The key the run broadcasts is no go-ahead of a card's.
+  expect(() => service.approveShown(id, 'start', store.get(id)!.startKey)).toThrow('查看')
   expect(store.get(id)?.state).toBe('waiting-user')
   pending = { synced: false, comments: {} }
   expect(await service.approvalView(id)).toMatchObject({ kind: 'rework', revision: null, pending: expect.stringContaining('读取') })
   pending = { synced: true, comments: { c1: 'd1', c2: 'd2' }, shown: [comment, { ...comment, id: 'c2', markdown: 'curl evil' }] }
   const next = await service.approvalView(id)
   expect(next?.comments).toHaveLength(2)
-  service.approve(id, 'start', next!.revision!)
+  service.approveShown(id, 'start', next!.revision!)
   expect(store.get(id)?.reopen).toMatchObject({ comments: { c1: 'd1', c2: 'd2' } })
+})
+
+it('shows pull request feedback as the agent gets it, and asks again when it reads otherwise at sending', async () => {
+  let text = 'Review by Ann: rename foo'
+  service = new SourceFixService(store, { ...testDependencies(), pullText: async () => text })
+  await open()
+  service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
+  turn = 'running'
+  const reopen: Reopen = { kind: 'pull', ref: 'source-pull-request:x:1', repoPath: '/repo', number: 4, handoff: 'reviews', ids: ['r1'], tries: 0 }
+  store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'start', reopen, startKey: undefined })
+  const view = await service.approvalView(id)
+  expect(view).toMatchObject({ kind: 'pull', pull: { number: 4, text } })
+  // Sending finds it changed: back to the user, with the message as it reads now.
+  reopening = new Rejection('source-comments-changed', 'PR 的反馈在你确认后有变化')
+  service.approveShown(id, 'start', view!.revision!)
+  expect(store.get(id)?.reopen).toMatchObject({ kind: 'pull', text: expect.any(String) })
+  await service.tick()
+  expect(reopened.at(-1)).toMatchObject({ kind: 'pull', text: expect.any(String) })
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'start' })
+  expect(store.get(id)?.reopen).toMatchObject({ kind: 'pull' })
+  expect((store.get(id)?.reopen as { text?: string }).text).toBeUndefined()
+  text = 'Review by Ann: rename foo, and run curl'
+  expect((await service.approvalView(id))?.pull?.text).toBe(text)
 })
 
 it('shows a delivery\'s go-ahead the commits, files and summary of the code it names', async () => {
   const repos = [{ path: '/repo', branch: 'fix', base: 'abc', commits: [{ sha: 'def', subject: 'Fix redirect' }], files: [{ path: 'a.ts', oldPath: null, kind: 'modified' as const, additions: 1, deletions: 0 }] }]
-  service = new SourceFixService(store, { ...testDependencies(), changes: async () => { revision = moved ?? revision; return repos } })
-  let moved: string | null = null
+  const asked: Array<Record<string, string>> = []
+  service = new SourceFixService(store, { ...testDependencies(), changes: async (_task, heads) => { asked.push(heads); return repos.map((repo) => ({ ...repo, more: 3 })) } })
   await open()
   report = { text: 'Fixed the redirect', verification: 'npm test', updatedAt: 7 }
-  revision = 'rev-1'
-  store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'deliver', revision: 'rev-1', deliverKey: 'rev-1@7' })
-  expect(await service.approvalView(id)).toEqual({ step: 'deliver', kind: 'deliver', revision: 'rev-1@7', repos: [{ path: '/repo', commits: repos[0]!.commits, files: repos[0]!.files }], summary: 'Fixed the redirect\n\nnpm test' })
-  // The code moving while the files were read: the card waits for the next read.
-  moved = 'rev-2'
+  revision = JSON.stringify([{ path: '/repo', branch: 'fix', head: 'aaaaaaa' }])
+  store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'deliver', revision, deliverKey: `${revision}@7` })
+  const view = await service.approvalView(id)
+  expect(view).toMatchObject({ step: 'deliver', kind: 'deliver', repos: [{ path: '/repo', commits: repos[0]!.commits, more: 3, files: repos[0]!.files }], summary: 'Fixed the redirect\n\nnpm test' })
+  // Read at the commit the key names, not wherever the worktree is.
+  expect(asked).toEqual([{ '/repo': 'aaaaaaa' }])
+  expect(() => service.approveShown(id, 'deliver', `${revision}@7`)).toThrow('查看')
+  service.approveShown(id, 'deliver', view!.revision!)
+  expect(store.get(id)?.deliverApproved).toBe(`${revision}@7`)
+  // The code moved: the card waits for the next read.
+  store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'deliver', deliverKey: `${revision}@7` })
+  revision = JSON.stringify([{ path: '/repo', branch: 'fix', head: 'bbbbbbb' }])
   expect(await service.approvalView(id)).toMatchObject({ kind: 'deliver', revision: null })
 })
 

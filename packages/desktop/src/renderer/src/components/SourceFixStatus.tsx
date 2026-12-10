@@ -63,6 +63,7 @@ function FixApproval({ runId, step, revision, revisionAt, message, taskId, appro
   return <div className="source-run-stop">
     <p className="source-fix-reason" data-attention>{message || t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')}</p>
     {viewed && view && <FixApprovalView view={view} />}
+    {!viewed && step === 'deliver' && revision && <p className="muted">{t('SourceFix.approveRevision', { revision: revisionCommits(revision) })}</p>}
     <div className="source-fix-actions">
       {!approvable ? taskId && <button type="button" className="button" onClick={() => selectTask(taskId, 'detail')}>{t('SourceFix.reviewInTask')}</button>
         : busy ? <span className="muted">{t('SourceRunStop.continuing')}</span>
@@ -72,6 +73,21 @@ function FixApproval({ runId, step, revision, revisionAt, message, taskId, appro
       {children}
     </div>
   </div>
+}
+
+// Text anyone may have written, with its hidden direction marks shown: one can make what is read
+// here differ from what the agent reads (Trojan Source).
+const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g
+function shownText(text: string): string {
+  return text.replace(BIDI, (mark) => `⟦U+${mark.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟧`)
+}
+
+// The commit a delivery's revision names in each repo, for a core that shows no more of it.
+function revisionCommits(revision: string): string {
+  try {
+    const repos = JSON.parse(revision.slice(0, revision.lastIndexOf('@'))) as Array<{ head?: unknown }>
+    return repos.map((repo) => typeof repo.head === 'string' ? repo.head.slice(0, 12) : '?').join(', ')
+  } catch { return '?' }
 }
 
 // What a go-ahead lets go, as core read it: the comments a rework sends, the pull request's
@@ -84,28 +100,33 @@ function FixApprovalView({ view }: { view: SourceFixApproval }) {
       {view.comments.map((comment) => (
         <article key={comment.id} className="snapshot-comment">
           <span className="muted">{comment.author} · {dayAndTime(comment.updatedAt ?? comment.createdAt)}
-            {(comment.images?.length ?? 0) > 0 && ` · ${t('SourceSnapshotCard.commentImages', { count: comment.images!.length })}`}</span>
-          <p className="snapshot-comment-body">{comment.markdown}</p>
+            {(comment.images?.length ?? 0) > 0 && ` · ${t('SourceFix.approveImagesLeft', { count: comment.images!.length })}`}
+            {comment.truncated && ` · ${t('SourceFix.approveTruncated')}`}</span>
+          <p className="snapshot-comment-body source-fix-approval-text">{shownText(comment.markdown)}</p>
         </article>
       ))}
     </div>
   }
   if (view.kind === 'pull' && view.pull) {
     const count = view.pull.ids.length + (view.pull.more ?? 0)
-    return <p className="muted source-fix-approval-view">{t(view.pull.handoff === 'checks' ? 'SourceFix.approvePullChecks' : 'SourceFix.approvePullReviews', { number: view.pull.number, count })}</p>
+    return <div className="snapshot-comments source-fix-approval-view">
+      <span className="muted">{t(view.pull.handoff === 'checks' ? 'SourceFix.approvePullChecks' : 'SourceFix.approvePullReviews', { number: view.pull.number, count })}</span>
+      {view.pull.text && <p className="snapshot-comment-body source-fix-approval-text">{shownText(view.pull.text)}</p>}
+    </div>
   }
   if (view.kind === 'deliver' && view.repos) {
     return <div className="snapshot-comments source-fix-approval-view">
       {view.repos.map((repo) => (
         <article key={repo.path} className="snapshot-comment">
           <span className="muted">{repo.path}</span>
-          {repo.commits.map((commit) => <span key={commit.sha} className="mono">{commit.sha.slice(0, 12)} {commit.subject}</span>)}
+          {repo.commits.map((commit) => <span key={commit.sha} className="mono">{commit.sha.slice(0, 12)} {shownText(commit.subject)}</span>)}
+          {(repo.more ?? 0) > 0 && <span className="muted">{t('SourceFix.approveMoreCommits', { count: repo.more! })}</span>}
           {repo.files.map((file) => <span key={file.path} className="mono">{file.kind} {file.path}{file.additions !== null ? ` +${file.additions}` : ''}{file.deletions !== null ? ` -${file.deletions}` : ''}</span>)}
         </article>
       ))}
       {view.summary && <article className="snapshot-comment">
         <span className="muted">{t('SourceFix.approveSummary')}</span>
-        <p className="snapshot-comment-body">{view.summary}</p>
+        <p className="snapshot-comment-body source-fix-approval-text">{shownText(view.summary)}</p>
       </article>}
     </div>
   }

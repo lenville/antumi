@@ -215,14 +215,23 @@ export function absolutePathEntries(value: string): string {
 // an agent that runs its commands in a shell set up from that config (Claude Code's snapshot,
 // Codex's login shell) has such an entry back whatever PATH it was started with.
 export function relativePathEntries(value: string, platform: NodeJS.Platform = process.platform): boolean {
-  return platform === 'win32'
-    ? value.split(';').some((entry) => entry !== '' && !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(entry))
-    : value.split(':').some((entry) => !entry.startsWith('/'))
+  if (platform !== 'win32') return value.split(':').some((entry) => !entry.startsWith('/'))
+  // An empty entry between two: Git Bash reads it as the folder a command runs in.
+  const parts = value.split(';')
+  return parts.some((entry, index) => entry === '' ? index > 0 && index < parts.length - 1 : !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(entry))
+}
+// Core's PATH as the user's shell config gives it looks a program up in the project: as it is, or
+// as the desktop found it before cleaning it (ANTUMI_SHELL_PATH_RELATIVE: an empty entry, one made
+// from $PWD), which an agent setting its shell up from that config has back.
+export function shellPathRelative(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  if (env.ANTUMI_SHELL_PATH_RELATIVE === '1') return true
+  const path = platform === 'win32' ? env.Path ?? env.PATH : env.PATH
+  return !!path && relativePathEntries(path, platform)
 }
 // A command that only reads, run unasked by core's word: never where core's PATH, as the user's shell
 // config gives it, would look a program up in the project.
-export function readOnlyCommandHere(command: string, path = process.platform === 'win32' ? process.env.Path ?? process.env.PATH : process.env.PATH): boolean {
-  return !(path && relativePathEntries(path)) && readOnlyCommand(command)
+export function readOnlyCommandHere(command: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return !shellPathRelative(env) && readOnlyCommand(command)
 }
 export const RELATIVE_PATH_MESSAGE = '你的 PATH 里有相对目录（如 . 或 node_modules/.bin），项目里同名的程序会顶替 git、rg 等命令运行，所以不能自动放行只读命令。请从 shell 配置的 PATH 里去掉相对目录后再试'
 
