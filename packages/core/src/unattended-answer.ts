@@ -1,7 +1,7 @@
 import { RESERVED_MCP_SERVER_NAME, isCommandTool, isPlanApproval, mcpToolParts, type ChatItem, type UnattendedMode } from '@antumi/protocol'
 import type { ChatAnswer } from './chat-driver'
 import { antumiReadTools } from './agent-command'
-import { readOnlyCommand } from './command-rules'
+import { readOnlyCommandHere } from './command-rules'
 
 export const UNATTENDED_DENIAL = '这是无人值守运行，当前模式不允许这一步，已自动拒绝。换一种在项目内完成的做法；做不到就跳过，并在最后的总结里写清楚需要我做什么。'
 export const READ_ONLY_PLAN_DENIAL = '这是只读的自动分析，不会执行计划，已自动拒绝。把结论和方案写进最后的报告，后续执行由 Antumi 另行安排。'
@@ -19,7 +19,7 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'read', 'search', 'thi
 // nothing anywhere (a planning Claude still asks for them). Antumi's that act on a browser page or a
 // terminal are not among them.
 function onlyReads(item: Extract<ChatItem, { kind: 'approval' }>, command: string | null, mcpReadOnly: ReadonlySet<string>): boolean {
-  if (isCommandTool(item.tool)) return command !== null && item.cwd == null && readOnlyCommand(command)
+  if (isCommandTool(item.tool)) return command !== null && item.cwd == null && readOnlyCommandHere(command)
   if (READ_TOOLS.has(item.tool)) return true
   const mcp = mcpToolParts(item.tool, null)
   if (!mcp) return false

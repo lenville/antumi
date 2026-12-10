@@ -1549,6 +1549,7 @@ export function createRpcHandlers(
       if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
       return sources.automatic.proceed(id)
     },
+    'sources.fixApproval': ({ id }) => sources.automatic?.fixApproval(id) ?? null,
     'sources.approveFix': ({ id, step, revision }) => {
       if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
       return sources.automatic.approveFix(id, step, revision)

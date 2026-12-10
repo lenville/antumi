@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { absolutePathEntries, commandPrefixes, readOnlyAgentEnv, readOnlyCommand, wrappedShellScript } from './command-rules'
+import { absolutePathEntries, commandPrefixes, readOnlyCommandHere, relativePathEntries, readOnlyAgentEnv, readOnlyCommand, wrappedShellScript } from './command-rules'
 import { READ_ONLY_COMMAND_SOURCE } from '@antumi/protocol'
 
 const of = (command: string) => commandPrefixes(command)?.map((words) => words.join(' ')) ?? null
@@ -262,5 +262,13 @@ describe('readOnlyCommand, round ten', () => {
   })
   it('keeps only the absolute folders of a PATH', () => {
     expect(absolutePathEntries('/usr/bin:.:node_modules/.bin::/opt/bin')).toBe('/usr/bin:/opt/bin')
+    expect(relativePathEntries('/usr/bin:/opt/bin', 'darwin')).toBe(false)
+    expect(relativePathEntries('/usr/bin:node_modules/.bin', 'darwin')).toBe(true)
+    expect(relativePathEntries('/usr/bin::/opt/bin', 'darwin')).toBe(true)
+    expect(relativePathEntries('C:\\Windows;D:/tools;\\\\server\\bin;', 'win32')).toBe(false)
+    expect(relativePathEntries('C:\\Windows;tools', 'win32')).toBe(true)
+    // Unasked, a read only where no program is looked up in the project.
+    expect(readOnlyCommandHere('git status', '/usr/bin')).toBe(true)
+    expect(readOnlyCommandHere('git status', '.:/usr/bin')).toBe(false)
   })
 })

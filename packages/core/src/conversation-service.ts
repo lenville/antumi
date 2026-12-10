@@ -34,7 +34,7 @@ import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
-import { absolutePathEntries, readOnlyAgentEnv } from './command-rules'
+import { RELATIVE_PATH_MESSAGE, absolutePathEntries, readOnlyAgentEnv, relativePathEntries } from './command-rules'
 import { antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -300,6 +300,9 @@ export class ConversationService {
   isGitPending(id: string): boolean { return this.launching.has(id) || this.gitSending.has(id) }
 
   setGitGuard(guard: (dirs: readonly string[]) => Promise<void>): void { this.gitGuard = guard }
+  // What must be out of a chat's queue before the user sends it (SourceUpdates.beforeQueueSend).
+  private queueGuard: ((id: string) => void) | null = null
+  setQueueGuard(guard: (id: string) => void): void { this.queueGuard = guard }
   private worktreeSetup: Pick<WorktreeSetup, 'requireTrusted' | 'setUp'> | null = null
   setWorktreeSetup(setup: Pick<WorktreeSetup, 'requireTrusted' | 'setUp'>): void { this.worktreeSetup = setup }
 
@@ -2245,6 +2248,9 @@ export class ConversationService {
       // on core's: a script's `#!/usr/bin/env node` would look its interpreter up on the former.
       // Not on Windows, which has no shebang and whose Path a PATH beside it would only shadow.
       const corePath: Record<string, string> = process.platform !== 'win32' && process.env.PATH ? { PATH: process.env.PATH } : {}
+      // What only reads runs unasked only where its commands are the ones it names.
+      const shellPath = process.platform === 'win32' ? process.env.Path ?? process.env.PATH : process.env.PATH
+      if (readsOnly && shellPath && relativePathEntries(shellPath)) throw new Rejection('unsafe-path', RELATIVE_PATH_MESSAGE)
       let env: Record<string, string> = { ...corePath, ...command.env, ...(readsOnly ? readOnlyAgentEnv(process.env) : {}) }
       if (readsOnly && process.platform !== 'win32' && env.PATH) env.PATH = absolutePathEntries(env.PATH)
       let unsetEnv = [...(command.unsetEnv ?? [])]
@@ -3468,6 +3474,7 @@ export class ConversationService {
     this.gitSending.set(id, (this.gitSending.get(id) ?? 0) + 1)
     try {
       await this.gitGuard?.(this.get(id).projectPaths)
+      this.queueGuard?.(id)
       await this.chats.sendQueued(id, ref, now)
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }

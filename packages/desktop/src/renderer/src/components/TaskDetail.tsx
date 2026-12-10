@@ -121,7 +121,8 @@ function TaskDetailBody({ task }: { task: Task }) {
               </button>
             )}
           </div>
-          {!task.conversationId && task.sourceInvestigationConversationId && <ConversationSourceFix id={task.sourceInvestigationConversationId} showTaskLink={false} approvable />}
+          {/* The automatic run's go-ahead, given here only: with or without its chat, the source connected or not. */}
+          {task.sourceInvestigationConversationId && <ConversationSourceFix id={task.sourceInvestigationConversationId} showTaskLink={false} approvable />}
         </div>
 
         <aside className="task-detail-side" aria-label={t('TaskDetail.taskProperties')}>

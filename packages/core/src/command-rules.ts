@@ -210,6 +210,22 @@ export function absolutePathEntries(value: string): string {
   return value.split(':').filter((entry) => entry.startsWith('/')).join(':')
 }
 
+// Whether a PATH looks anything up from where a command runs: an empty or relative entry, or on
+// Windows one with no drive or share. The user's shell config is where core's PATH comes from, and
+// an agent that runs its commands in a shell set up from that config (Claude Code's snapshot,
+// Codex's login shell) has such an entry back whatever PATH it was started with.
+export function relativePathEntries(value: string, platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32'
+    ? value.split(';').some((entry) => entry !== '' && !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(entry))
+    : value.split(':').some((entry) => !entry.startsWith('/'))
+}
+// A command that only reads, run unasked by core's word: never where core's PATH, as the user's shell
+// config gives it, would look a program up in the project.
+export function readOnlyCommandHere(command: string, path = process.platform === 'win32' ? process.env.Path ?? process.env.PATH : process.env.PATH): boolean {
+  return !(path && relativePathEntries(path)) && readOnlyCommand(command)
+}
+export const RELATIVE_PATH_MESSAGE = '你的 PATH 里有相对目录（如 . 或 node_modules/.bin），项目里同名的程序会顶替 git、rg 等命令运行，所以不能自动放行只读命令。请从 shell 配置的 PATH 里去掉相对目录后再试'
+
 // What an agent whose commands may run unasked because they only read starts with, so that git and
 // the shell do no more than the command says: git takes no bare repository but one named outright
 // (a project can check one in as a folder, and its config runs programs: diff.external, core.pager),

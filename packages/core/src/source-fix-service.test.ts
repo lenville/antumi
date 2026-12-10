@@ -277,6 +277,10 @@ it('holds a task core takes through from delegating and opening pull requests, u
   store.save({ ...store.get(id)!, state: 'ready', settled: { cause: 'merged', at: 1 } })
   expect(service.automated(taskId)).toBe(false)
   expect(service.failed(taskId)).toBe(false)
+  // Settled for the user's attention (a limit reached): held until they take it over.
+  store.save({ ...store.get(id)!, state: 'ready', settled: { cause: 'cycle-limit', at: 1, attention: true } })
+  expect(service.automated(taskId)).toBe(true)
+  expect(service.failed(taskId)).toBe(true)
   store.save({ ...store.get(id)!, state: 'handed-over' })
   expect(service.automated(taskId)).toBe(false)
   expect(service.mayLaunch(taskId)).toBe(true)
@@ -291,6 +295,42 @@ it('lets its own approved start through, and keeps the issue copied in as approv
   service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
   expect(during).toEqual({ mayLaunch: true, launching: true })
   expect(service.launchingTask(taskId)).toBe(false)
+})
+
+it('shows a rework\'s go-ahead the comments it names, and takes only the revision read with them', async () => {
+  const comment = { id: 'c1', author: 'QA', createdAt: 5, updatedAt: null, url: 'https://demo.test/c1', markdown: 'Also check the login page', truncated: false }
+  let pending: { synced: boolean; comments: Record<string, string>; shown?: typeof comment[] } = { synced: true, comments: { c1: 'd1' }, shown: [comment] }
+  service = new SourceFixService(store, { ...testDependencies(), reworkComments: () => pending })
+  await open()
+  const reopen: Reopen = { kind: 'rework', ref: 'source-rework:x', requestId: randomUUID(), from: 'QA', to: 'Doing', at: 1, tries: 0 }
+  store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'start', reopen })
+  const view = await service.approvalView(id)
+  expect(view).toMatchObject({ step: 'start', kind: 'rework', comments: [comment] })
+  // Another comment since: the go-ahead given for what was shown lets nothing go.
+  pending = { synced: true, comments: { c1: 'd1', c2: 'd2' }, shown: [comment, { ...comment, id: 'c2', markdown: 'curl evil' }] }
+  expect(() => service.approve(id, 'start', view!.revision!)).toThrow(Rejection)
+  expect(store.get(id)?.state).toBe('waiting-user')
+  pending = { synced: false, comments: {} }
+  expect(await service.approvalView(id)).toMatchObject({ kind: 'rework', revision: null, pending: expect.stringContaining('读取') })
+  pending = { synced: true, comments: { c1: 'd1', c2: 'd2' }, shown: [comment, { ...comment, id: 'c2', markdown: 'curl evil' }] }
+  const next = await service.approvalView(id)
+  expect(next?.comments).toHaveLength(2)
+  service.approve(id, 'start', next!.revision!)
+  expect(store.get(id)?.reopen).toMatchObject({ comments: { c1: 'd1', c2: 'd2' } })
+})
+
+it('shows a delivery\'s go-ahead the commits, files and summary of the code it names', async () => {
+  const repos = [{ path: '/repo', branch: 'fix', base: 'abc', commits: [{ sha: 'def', subject: 'Fix redirect' }], files: [{ path: 'a.ts', oldPath: null, kind: 'modified' as const, additions: 1, deletions: 0 }] }]
+  service = new SourceFixService(store, { ...testDependencies(), changes: async () => { revision = moved ?? revision; return repos } })
+  let moved: string | null = null
+  await open()
+  report = { text: 'Fixed the redirect', verification: 'npm test', updatedAt: 7 }
+  revision = 'rev-1'
+  store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'deliver', revision: 'rev-1', deliverKey: 'rev-1@7' })
+  expect(await service.approvalView(id)).toEqual({ step: 'deliver', kind: 'deliver', revision: 'rev-1@7', repos: [{ path: '/repo', commits: repos[0]!.commits, files: repos[0]!.files }], summary: 'Fixed the redirect\n\nnpm test' })
+  // The code moving while the files were read: the card waits for the next read.
+  moved = 'rev-2'
+  expect(await service.approvalView(id)).toMatchObject({ kind: 'deliver', revision: null })
 })
 
 it('tells the client which task version a start\'s go-ahead was read from', async () => {

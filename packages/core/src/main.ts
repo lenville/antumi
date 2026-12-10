@@ -437,6 +437,7 @@ const sources = new SourceService([], sourceConfig, credentials, new LoginFlows(
 })
 sources.setConversations(conversations)
 sources.setInvestigationTask((conversation, snapshot) => service.ensureInvestigationTask(conversation, snapshot))
+conversations.setQueueGuard((id) => sourceUpdates?.beforeQueueSend(id))
 const sourceUpdateStore = new SourceUpdateStore(paths.database)
 sourceUpdates = new SourceUpdates(sourceUpdateStore, sources, {
   owners: () => {
@@ -457,7 +458,11 @@ sourceUpdates = new SourceUpdates(sourceUpdateStore, sources, {
   },
   snapshot: (target, snapshot) => { if (target.kind === 'task') service.setSnapshot(target.id, snapshot, true) },
   receipt: (delivery) => conversations.sourceDeliveryReceipt(delivery.conversationId, delivery.ref, delivery.state),
-  withdraw: (delivery) => conversations.cancelQueued(delivery.conversationId, delivery.ref),
+  // A chat that is gone has no queue to take it out of.
+  withdraw: (delivery) => {
+    try { conversations.get(delivery.conversationId) } catch (error) { if (error instanceof Rejection && error.reason === 'conversation-not-found') return; throw error }
+    conversations.cancelQueued(delivery.conversationId, delivery.ref)
+  },
   release: async (delivery) => {
     try { await conversations.sendQueued(delivery.conversationId, delivery.ref) }
     catch (error) {
@@ -1211,6 +1216,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   sent: sourceRunDelivered,
   resume: async (id) => { await conversations.continue(id) },
   continueFix: (id) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); return sourceFixes.proceed(id) },
+  fixApproval: async (id) => sourceFixes ? sourceFixes.approvalView(id) : null,
   approveFix: (id, step, revision) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); sourceFixes.approve(id, step, revision) },
   analysisContinued: (id, startFacts) => sourceFixes?.analysisContinued(id, startFacts),
   questions: sourceQuestions,
@@ -1370,6 +1376,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     return { dryRun, sharedCounts }
   },
   dropRequest: (requestId) => sourceUpdates?.dropRequest(requestId),
+  changes: (task) => service.changes(task.id),
   reworkComments: (task, since) => {
     const target = { kind: 'task' as const, id: task.id }
     try {

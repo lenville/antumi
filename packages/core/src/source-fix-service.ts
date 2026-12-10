@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { checkAcceptOnMerge, type Conversation, type PullRequestLink, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
+import { checkAcceptOnMerge, type Conversation, type PullRequestLink, type RepoChanges, type SourceComment, type SourceFixApproval, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
@@ -68,7 +68,10 @@ type Deps = {
   // The issue's comments a rework would hand the agent now, by a digest of what each says, and
   // whether the issue was read since the task was sent back (read again where it was not); null
   // where no comments are kept for the task.
-  reworkComments?(task: Task, since: number): { synced: boolean; comments: Record<string, string> } | null
+  // shown: those comments as they read, for the card that asks the go-ahead.
+  reworkComments?(task: Task, since: number): { synced: boolean; comments: Record<string, string>; shown?: SourceComment[] } | null
+  // The task's commits and changed files, as the detail shows them, for a delivery's go-ahead.
+  changes?(task: Task): Promise<RepoChanges[]>
   // Core accepting the task for the user, its work finished elsewhere: no rule for the user's
   // acceptance writes back for it (TaskService.acceptFinished).
   accept?(task: Task): void
@@ -155,11 +158,15 @@ export class SourceFixService {
   // longer followed in review) is theirs, as one handed over.
   automated(taskId: string): boolean {
     const record = this.store.forTask(taskId)
-    return !!record && !['handed-over', 'skipped'].includes(record.state) && !(record.state === 'ready' && record.settled)
+    // Settled for good is the user's; settled for their attention (a limit reached) is held until
+    // they take it over, its agent having read what anyone wrote.
+    return !!record && !['handed-over', 'skipped'].includes(record.state) && !(record.state === 'ready' && record.settled && !record.settled.attention)
   }
-  // Failed: what the user does with its chat next (a retry, going on with it) is their own work.
+  // Failed, or settled for the user's attention: what the user does with its chat next (a retry,
+  // going on with it) is their own work.
   failed(taskId: string): boolean {
-    return this.store.forTask(taskId)?.state === 'failed'
+    const record = this.store.forTask(taskId)
+    return record?.state === 'failed' || (record?.state === 'ready' && !!record.settled?.attention)
   }
   // Whether a start of the task with nobody watching is this service's own, approved one.
   mayLaunch(taskId: string): boolean {
@@ -762,14 +769,46 @@ export class SourceFixService {
   }
   // What the user's go-ahead for a start names: the task as it reads now, a rework's unsent comments
   // by what each says (read since it was sent back), or a pull request's feedback by its ids.
-  private seen(record: FixRecord, task: Task): { key: string; comments?: Record<string, string> } {
+  private seen(record: FixRecord, task: Task): { key: string; comments?: Record<string, string>; shown?: SourceComment[] } {
     const step = record.reopen
     if (!step) return { key: startContent(task) }
     if (step.kind === 'pull') return { key: digest([step.ref, step.ids]) }
     const pending = this.deps.reworkComments ? this.deps.reworkComments(task, step.at ?? 0) : { synced: true, comments: {} }
     if (pending && !pending.synced) throw new Rejection('source-comments-syncing', '还在读取打回之后的评论，请稍后再确认')
     const comments = pending?.comments ?? {}
-    return { key: digest(Object.entries(comments).sort(([a], [b]) => a.localeCompare(b, 'en'))), comments }
+    return { key: digest(Object.entries(comments).sort(([a], [b]) => a.localeCompare(b, 'en'))), comments, shown: pending?.shown ?? [] }
+  }
+  // What the go-ahead a task waits on lets go, read with the revision that names it: the card shows
+  // this and gives that revision back, so what the user read is all it lets go.
+  async approvalView(id: string): Promise<SourceFixApproval | null> {
+    const record = this.store.get(id)
+    if (record?.state !== 'waiting-user' || !record.approval || record.stop) return null
+    const task = record.taskId ? this.deps.task(record.taskId) : null
+    if (!task) return null
+    if (record.approval === 'deliver') return this.deliverView(record, task)
+    const step = record.reopen
+    if (!step) return { step: 'start', kind: 'task', revision: record.startKey ?? null }
+    if (step.kind === 'pull') {
+      return { step: 'start', kind: 'pull', revision: this.seen(record, task).key, pull: { number: step.number, handoff: step.handoff, ids: step.ids, ...(step.more ? { more: step.more } : {}) } }
+    }
+    try {
+      const seen = this.seen(record, task)
+      return { step: 'start', kind: 'rework', revision: seen.key, comments: seen.shown ?? [] }
+    } catch (error) {
+      if (error instanceof Rejection) return { step: 'start', kind: 'rework', revision: null, pending: error.message }
+      throw error
+    }
+  }
+  // A delivery's: the code and summary its key names, read twice around the changes so the files
+  // shown are of the commits it lets out; changed in between, the card waits for the next read.
+  private async deliverView(record: FixRecord, task: Task): Promise<SourceFixApproval> {
+    const report = this.deps.taskReport(task)
+    const key = async () => `${await this.deps.revision(task).catch(() => null)}@${report?.updatedAt}`
+    const waiting = { step: 'deliver' as const, kind: 'deliver' as const, revision: null, pending: '改动正在更新，请稍后' }
+    if (!record.deliverKey || !this.deps.changes || await key() !== record.deliverKey) return waiting
+    const repos = await this.deps.changes(task)
+    if (await key() !== record.deliverKey) return waiting
+    return { step: 'deliver', kind: 'deliver', revision: record.deliverKey, repos: repos.map((repo) => ({ path: repo.path, commits: repo.commits, files: repo.files })), summary: report ? [report.text, report.verification].filter(Boolean).join('\n\n') : null }
   }
   // What the waiting card names for the user to see, once it can be told (read again when they go ahead).
   private seenKey(record: FixRecord): string | undefined {

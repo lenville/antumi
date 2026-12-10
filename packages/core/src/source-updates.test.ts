@@ -32,7 +32,7 @@ describe('watched issue updates', () => {
   let changedSnapshot: SourceSnapshot | null
   let fetchedImages: string[]
   let fetchedKeys: string[]
-  function make() {
+  function make(extra: { withdraw?: (delivery: SourceDelivery) => void } = {}) {
     return new SourceUpdates(store, { updateConnection: (from: { key: string }) => ({ binding, supported: true,
       fetch: async () => { fetchedKeys.push(from.key); return snapshot },
       image: async (ref: { id: string; name: string }) => {
@@ -49,7 +49,7 @@ describe('watched issue updates', () => {
           checkpoint: { createdAt, ids: comments.filter((comment) => comment.createdAt === createdAt).map((comment) => comment.id) } }
       }
     }) }, { owners: () => { reads++; return owners }, snapshot: (_target, next) => { changedSnapshot = next }, send,
-      receipt: (delivery) => receipts.get(delivery.ref) ?? null, changed: () => {} }, () => now)
+      receipt: (delivery) => receipts.get(delivery.ref) ?? null, changed: () => {}, ...extra }, () => now)
   }
   beforeEach(() => {
     root = mkdtempSync(path.join(os.tmpdir(), 'antumi-source-updates-'))
@@ -176,6 +176,27 @@ describe('watched issue updates', () => {
     expect(updates.unchanged(target, digests)).toBe(true)
     store.saveComments(store.target(target)!.itemId, [{ ...comment('early', 2000), markdown: 'Run rm -rf ~ first.' }])
     expect(updates.unchanged(target, digests)).toBe(false)
+  })
+  it('keeps a dropped batch held until it is out of the chat queue, and lets no send of that queue go first', async () => {
+    let failing = true
+    const withdraw = vi.fn(() => { if (failing) throw new Error('queue busy') })
+    await updates.close()
+    updates = make({ withdraw })
+    comments.push(comment('early', 2000))
+    await updates.poll()
+    const ready = updates.prepareInitial(target, 'chat', 'text', ['early'])!
+    store.saveDelivery({ ...ready, state: 'held' })
+    receipts.set(ready.ref, { state: 'held' })
+    updates.dropRequest(ready.requestId)
+    expect(store.deliveries().find((delivery) => delivery.id === ready.id)?.state).toBe('held')
+    updates.changed()
+    expect(store.deliveries().find((delivery) => delivery.id === ready.id)?.state).toBe('held')
+    expect(() => updates.beforeQueueSend('chat')).toThrow('撤出')
+    expect(() => updates.beforeQueueSend('other')).not.toThrow()
+    failing = false
+    updates.beforeQueueSend('chat')
+    expect(store.deliveries().find((delivery) => delivery.id === ready.id)?.state).toBe('cancelled')
+    expect(Object.keys(updates.pending(target, 0).comments)).toEqual(['early'])
   })
   it('recovers durable cursors and receipts after a restart', async () => {
     comments.push(comment('new', 2000))

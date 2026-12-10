@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { CommentCheckpoint, MAX_TASK_IMAGES, SourceCommentPage, SourceDeliveryInfo, untrustedSource, type SourceDelivery, type SourceSnapshot, type SourceUpdateSummary, type SourceUpdates as UpdatePage, type SourceUpdateTarget, type TaskSource } from '@antumi/protocol'
+import { CommentCheckpoint, MAX_TASK_IMAGES, SourceCommentPage, SourceDeliveryInfo, untrustedSource, type SourceComment, type SourceDelivery, type SourceSnapshot, type SourceUpdateSummary, type SourceUpdates as UpdatePage, type SourceUpdateTarget, type TaskSource } from '@antumi/protocol'
 import type { SourceService } from './source-service'
 import { SourceUpdateStore, type SourceItem, type SourceTargetRecord, type StoredComment } from './source-update-store'
 import { Rejection } from './rejection'
@@ -28,6 +28,8 @@ export const QUESTION_POLL_MS = 2 * 60_000
 // only: the comments that may go at all; the others stay unsent.
 export type SendOptions = { intro?: string; images?: (comment: StoredComment) => boolean; approved?: Readonly<Record<string, string>>; only?: (comment: StoredComment) => boolean }
 // What a comment says, as the user saw it: edited since, it is another comment.
+// A dropped batch still in its chat's queue: taken out before anything else of that queue goes.
+const WITHDRAWING = '返工确认已重新发起，正在从队列撤出'
 export const commentDigest = ({ sequence: _sequence, ...comment }: StoredComment) => createHash('sha256').update(JSON.stringify(comment)).digest('hex').slice(0, 32)
 export type SourceUpdateQuestions = { awaiting(): readonly SourceUpdateTarget[]; synced(targets: readonly SourceUpdateTarget[], startedAt: number): void }
 
@@ -156,12 +158,13 @@ export class SourceUpdates {
   summary(target: SourceUpdateTarget): SourceUpdateSummary { return this.summaryOf(this.owner(target)) }
   // The comments a send would hand the target's agent now, by what each says, and whether the issue
   // was read since `since` (a source that keeps no comments always was).
-  pending(target: SourceUpdateTarget, since: number): { synced: boolean; comments: Record<string, string> } {
+  pending(target: SourceUpdateTarget, since: number): { synced: boolean; comments: Record<string, string>; shown: SourceComment[] } {
     const owner = this.owner(target)
     const connection = this.sources.updateConnection(owner.source)
     const { item, comments, reserved } = this.records(owner)
     const synced = !connection?.supported || (item.problem === null && (item.refreshedAt ?? 0) >= since)
-    return { synced, comments: Object.fromEntries(comments.filter((comment) => !reserved.has(comment.id)).map((comment) => [comment.id, commentDigest(comment)])) }
+    const kept = comments.filter((comment) => !reserved.has(comment.id))
+    return { synced, comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
   }
   // Whether every comment the user let go that is still there says what it did when they did.
   unchanged(target: SourceUpdateTarget, approved: Record<string, string>): boolean {
@@ -177,13 +180,34 @@ export class SourceUpdates {
     let dropped = false
     for (const delivery of this.store.deliveries()) {
       if (delivery.requestId !== requestId || !['prepared', 'held', 'failed'].includes(delivery.state)) continue
+      // Still in the chat's queue, it stays held (its comments with it) for the next try: marked
+      // dropped there, it would go out with the next send of the queue all the same.
       if (delivery.state === 'held') {
-        try { this.hooks.withdraw?.(delivery) } catch (error) { console.error('[antumi-core] withdrawing a held comment batch failed:', error) }
+        try { this.hooks.withdraw?.(delivery) } catch (error) {
+          console.error('[antumi-core] withdrawing a held comment batch failed:', error)
+          this.store.saveDelivery({ ...delivery, error: WITHDRAWING })
+          dropped = true
+          continue
+        }
       }
       this.store.saveDelivery({ ...delivery, state: 'cancelled', error: '返工确认已重新发起' })
       dropped = true
     }
     if (dropped) this.emit()
+  }
+  // A dropped batch whose withdrawal from the chat's queue failed, tried again: true once it is out.
+  private withdrawn(delivery: SourceDelivery): boolean {
+    if (delivery.state !== 'held' || delivery.error !== WITHDRAWING) return false
+    try { this.hooks.withdraw?.(delivery) } catch { return false }
+    this.store.saveDelivery({ ...delivery, state: 'cancelled', error: '返工确认已重新发起' })
+    return true
+  }
+  // Before a chat's queue goes out: every dropped batch still in it comes out first, or nothing goes.
+  beforeQueueSend(conversationId: string): void {
+    const stuck = this.store.deliveries().filter((delivery) => delivery.conversationId === conversationId && delivery.state === 'held' && delivery.error === WITHDRAWING)
+    const left = stuck.filter((delivery) => !this.withdrawn(delivery))
+    if (stuck.length > 0) this.emit()
+    if (left.length > 0) throw new Rejection('source-update-withdrawing', '队列里有已作废的事项评论还没撤出，请稍后再发送')
   }
   // Every comment synced on a target's issue, Antumi's own included, in the order they came.
   comments(target: SourceUpdateTarget): StoredComment[] {
@@ -238,8 +262,10 @@ export class SourceUpdates {
     for (const owner of owners) this.ensure(owner)
     for (const delivery of this.store.deliveries()) {
       if (['cancelled', 'failed', 'submitted'].includes(delivery.state)) continue
+      if (this.withdrawn(delivery)) continue
       const receipt = this.hooks.receipt(delivery)
-      if (receipt && (receipt.state !== delivery.state || (receipt.error ?? null) !== delivery.error)) this.store.saveDelivery({ ...delivery, state: receipt.state, error: receipt.error ?? null })
+      const error = receipt?.state === 'held' && delivery.error === WITHDRAWING ? WITHDRAWING : receipt?.error ?? null
+      if (receipt && (receipt.state !== delivery.state || error !== delivery.error)) this.store.saveDelivery({ ...delivery, state: receipt.state, error })
     }
   }
   connectionsChanged(): void {

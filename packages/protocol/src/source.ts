@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { SourceCommentState } from './source-comments'
+import { SourceComment, SourceCommentState } from './source-comments'
+import { ChangedFile, Commit } from './changes'
 import { TextTranslations, type UiLocale } from './localization'
 import { TaskImage } from './attachments'
 import { AgentKind } from './agent'
@@ -206,6 +207,24 @@ export const SourceFixInfo = z.object({
   revisionAt: z.number().optional()
 })
 export type SourceFixInfo = z.infer<typeof SourceFixInfo>
+
+// What a go-ahead lets go, read by core with the revision it names (sources.fixApproval): the card
+// shows this and gives the revision it came with, so the go-ahead covers what the user read and no
+// more. task: the task as the detail shows it; rework: the issue's comments sent with it; pull: the
+// pull request's feedback handed back; deliver: the commits and files pushed with the summary.
+// revision null: nothing to let go yet, pending says why (the comments still being read, the code
+// changing under the check).
+export const SourceFixApproval = z.object({
+  step: z.enum(['start', 'deliver']),
+  kind: z.enum(['task', 'rework', 'pull', 'deliver']),
+  revision: z.string().nullable(),
+  pending: z.string().max(2000).optional(),
+  comments: z.array(SourceComment).max(10_000).optional(),
+  pull: z.object({ number: z.number().int().positive(), handoff: z.enum(['checks', 'reviews']), ids: z.array(z.string()).max(100), more: z.number().int().nonnegative().optional() }).optional(),
+  repos: z.array(z.object({ path: z.string(), commits: z.array(Commit), files: z.array(ChangedFile) })).optional(),
+  summary: z.string().nullable().optional()
+})
+export type SourceFixApproval = z.infer<typeof SourceFixApproval>
 
 export const AutoInvestigationConfig = z.object({
   enabled: z.boolean().default(false),

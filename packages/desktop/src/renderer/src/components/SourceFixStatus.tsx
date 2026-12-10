@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, type AutoInvestigationRun, type SourceFixInfo } from '@antumi/protocol'
+import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, type AutoInvestigationRun, type SourceFixApproval, type SourceFixInfo } from '@antumi/protocol'
+import { dayAndTime } from '../labels'
 import { perform, selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
 import { SourceRunStopNotice } from './SourceRunStop'
@@ -21,32 +22,94 @@ export function AutomationStatus({ tone, state, facts = [], children }: { tone: 
 
 // A task that waits on the user's go-ahead: to start, or to push what was checked. Why, and the way on.
 // Either go-ahead is given only where the task is in front of the user (approvable), with what it
-// will do or what it changed: elsewhere they are sent to the task's detail to read it first, since
-// the go-ahead names the task as it is then. Its chat has no place to give it, so the detail.
+// will do or what it changed: elsewhere they are sent to the task's detail to read it first. There,
+// a core with source-fix-approval-view tells what the go-ahead lets go with the revision naming it
+// (FixApprovalView), and the go-ahead gives that revision back: what is shown is all it lets go.
 function FixApproval({ runId, step, revision, revisionAt, message, taskId, approvable, onContinued, children }: { runId: string; step: 'start' | 'deliver'; revision?: string; revisionAt?: number; message: string | null; taskId: string | null; approvable: boolean; onContinued?: (run: AutoInvestigationRun) => void; children?: ReactNode }) {
+  const rpc = useCore((s) => s.rpc)
   const [busy, setBusy] = useState(false)
+  const [view, setView] = useState<SourceFixApproval | null | undefined>(undefined)
+  const [reads, setReads] = useState(0)
+  const viewed = approvable && !!rpc?.features.includes('source-fix-approval-view')
+  // Read again whenever core names another revision, or a go-ahead was turned down for a change.
+  useEffect(() => {
+    setView(undefined)
+    if (!viewed || !rpc) return
+    let live = true
+    void rpc.call('sources.fixApproval', { id: runId }).then((value) => { if (live) setView(value) }, () => { if (live) setView(null) })
+    return () => { live = false }
+  }, [viewed, rpc, runId, step, revision, reads])
+  // A rework's comments read again as the issue is: the card shows the ones the go-ahead names now.
+  const rework = view?.kind === 'rework'
+  useEffect(() => {
+    if (!viewed || !rpc || !rework) return
+    return rpc.on('sources.updatesChanged', () => setReads((count) => count + 1))
+  }, [viewed, rpc, rework])
   // The go-ahead names the task as core read it: one shown here from before that waits for the newer.
   const shownAt = useCore((s) => taskId ? s.tasks[taskId]?.updatedAt : undefined)
-  const behind = step === 'start' && revisionAt !== undefined && (shownAt === undefined || shownAt < revisionAt)
+  const kind = viewed ? view?.kind : step === 'deliver' ? 'deliver' : 'task'
+  const named = !viewed || kind === 'task' ? revision : view?.revision ?? undefined
+  const behind = kind === 'task' && step === 'start' && revisionAt !== undefined && (shownAt === undefined || shownAt < revisionAt)
+  const ready = !!named && (!viewed || (view !== undefined && view !== null && view.step === step))
   const approve = async () => {
-    if (busy) return
+    if (busy || !ready) return
     setBusy(true)
     try {
-      const run = await perform((rpc) => rpc.call('sources.approveFix', { id: runId, step, ...(revision ? { revision } : {}) }))
+      const run = await perform((rpc) => rpc.call('sources.approveFix', { id: runId, step, ...(named ? { revision: named } : {}) }))
       if (run) onContinued?.(run)
+      else setReads((count) => count + 1)
     } finally { setBusy(false) }
   }
   return <div className="source-run-stop">
     <p className="source-fix-reason" data-attention>{message || t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')}</p>
-    {step === 'deliver' && revision && <p className="muted">{t('SourceFix.approveRevision', { revision: revision.split('@')[0]!.slice(0, 12) })}</p>}
+    {viewed && view && <FixApprovalView view={view} />}
     <div className="source-fix-actions">
       {!approvable ? taskId && <button type="button" className="button" onClick={() => selectTask(taskId, 'detail')}>{t('SourceFix.reviewInTask')}</button>
         : busy ? <span className="muted">{t('SourceRunStop.continuing')}</span>
         : behind ? <span className="muted">{t('SourceFix.approveUpdating')}</span>
+        : !ready ? <span className="muted">{view?.pending ?? t('SourceFix.approveLoading')}</span>
         : <button type="button" className="button" data-tooltip={t(step === 'start' ? 'SourceFix.approveStartHint' : 'SourceFix.approveDeliverHint')} onClick={() => void approve()}>{t(step === 'start' ? 'SourceFix.approveStart' : 'SourceFix.approveDeliver')}</button>}
       {children}
     </div>
   </div>
+}
+
+// What a go-ahead lets go, as core read it: the comments a rework sends, the pull request's
+// feedback, or the commits, files and summary a delivery pushes. A first start shows nothing here:
+// the detail it sits in is the task it starts.
+function FixApprovalView({ view }: { view: SourceFixApproval }) {
+  if (view.kind === 'rework' && view.comments) {
+    return <div className="snapshot-comments source-fix-approval-view">
+      <span className="muted">{view.comments.length > 0 ? t('SourceFix.approveComments', { count: view.comments.length }) : t('SourceFix.approveNoComments')}</span>
+      {view.comments.map((comment) => (
+        <article key={comment.id} className="snapshot-comment">
+          <span className="muted">{comment.author} · {dayAndTime(comment.updatedAt ?? comment.createdAt)}
+            {(comment.images?.length ?? 0) > 0 && ` · ${t('SourceSnapshotCard.commentImages', { count: comment.images!.length })}`}</span>
+          <p className="snapshot-comment-body">{comment.markdown}</p>
+        </article>
+      ))}
+    </div>
+  }
+  if (view.kind === 'pull' && view.pull) {
+    const count = view.pull.ids.length + (view.pull.more ?? 0)
+    return <p className="muted source-fix-approval-view">{t(view.pull.handoff === 'checks' ? 'SourceFix.approvePullChecks' : 'SourceFix.approvePullReviews', { number: view.pull.number, count })}</p>
+  }
+  if (view.kind === 'deliver' && view.repos) {
+    return <div className="snapshot-comments source-fix-approval-view">
+      {view.repos.map((repo) => (
+        <article key={repo.path} className="snapshot-comment">
+          <span className="muted">{repo.path}</span>
+          {repo.commits.map((commit) => <span key={commit.sha} className="mono">{commit.sha.slice(0, 12)} {commit.subject}</span>)}
+          {repo.files.map((file) => <span key={file.path} className="mono">{file.kind} {file.path}{file.additions !== null ? ` +${file.additions}` : ''}{file.deletions !== null ? ` -${file.deletions}` : ''}</span>)}
+        </article>
+      ))}
+      {view.summary && <article className="snapshot-comment">
+        <span className="muted">{t('SourceFix.approveSummary')}</span>
+        <p className="snapshot-comment-body">{view.summary}</p>
+      </article>}
+    </div>
+  }
+  return null
 }
 
 // runId: the run the task belongs to, so a stop for the issue's change can be gone on from here.

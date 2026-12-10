@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, answersUnattended, checkHubProfile, isStartRef, savedHubProfile, sourceHubConfig, sourceHubRun, sourceRunStop, type AgentKind, type AgentProfile, type ChatItem,
-  type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
+  type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixApproval, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
@@ -57,6 +57,8 @@ type Deps = {
   continueFix?(id: string): Promise<void>
   // The user's go-ahead for a task that waits on it: to start, or to deliver what was checked.
   approveFix?(id: string, step: 'start' | 'deliver', revision?: string): void
+  // What that go-ahead lets go, as core reads it now.
+  fixApproval?(id: string): Promise<SourceFixApproval | null>
   // The analysis went on from these facts: a task it opened starts from them too.
   analysisContinued?(id: string, startFacts: SourceRunFacts | undefined): void
   // Asking on the issue when the analysis needs input, by the report it saved.
@@ -809,6 +811,11 @@ export class SourceInvestigationService {
     this.continuing.add(run.id)
     try { await this.deps.send(run.id, CONTINUE_INSTRUCTION, ref) }
     finally { this.continuing.delete(run.id); void this.tick() }
+  }
+  // What the run's task waits on the user's go-ahead for, to show before it is given.
+  async fixApproval(id: string): Promise<SourceFixApproval | null> {
+    this.require(id)
+    return this.deps.fixApproval ? this.deps.fixApproval(id) : null
   }
   // The user lets the run's task start, or its checked change go out.
   approveFix(id: string, step: 'start' | 'deliver', revision?: string): AutoInvestigationRun {
