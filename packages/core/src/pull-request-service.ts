@@ -274,7 +274,8 @@ export class PullRequestService {
 
   // byAgent: the task's own agent asked, through Antumi's tools, from within its turn. hosts: the
   // hosts the asking client reads links of; one elsewhere is refused before anything is pushed.
-  async create(fields: CreateFields, { byAgent = false, verify, hosts }: { byAgent?: boolean; verify?: () => Promise<void>; hosts?: readonly PullRequestHostKind[] } = {}): Promise<PullRequestLink> {
+  // head: the commit to push in place of the branch's tip (an automatic delivery, as the user let it go).
+  async create(fields: CreateFields, { byAgent = false, verify, hosts, head }: { byAgent?: boolean; verify?: () => Promise<void>; hosts?: readonly PullRequestHostKind[]; head?: string } = {}): Promise<PullRequestLink> {
     const task = this.tasks.get(fields.taskId)
     const repo = this.writableRepos(task, fields.repoPath)[0]
     if (!repo) throw new Rejection('repo-not-found')
@@ -286,7 +287,7 @@ export class PullRequestService {
     if (hosts && !hosts.includes(eligibility.repo.host)) throw new Rejection('pull-request-not-github')
     if (eligibility.headBranch !== fields.from) throw new Rejection('git-branch-changed', `当前分支已经是 ${eligibility.headBranch}，不是对话框里的 ${fields.from}。请刷新后再试。`)
     const target: GitTarget = { kind: 'task', id: task.id, project: repo.path }
-    if (eligibility.needsPush) await this.git.execute(target, { kind: 'push', from: fields.from }, { ownTurn: byAgent })
+    if (eligibility.needsPush) await this.git.execute(target, { kind: 'push', from: fields.from, ...(head ? { head } : {}) }, { ownTurn: byAgent })
     await verify?.()
     let pull: HostPull
     try {
@@ -314,7 +315,7 @@ export class PullRequestService {
   // about first, not taken as last polled: one closed or merged since takes no more, and the
   // commits go up in a new one, opened with `opening` (a closed one's way, or from the same branch
   // after a merge). Unknown for now, nothing is pushed.
-  async push(taskId: string, repoPath: string, { verify, opening }: { verify?: () => Promise<void>; opening?: { title: string; body: string; draft: boolean } } = {}): Promise<PullRequestLink> {
+  async push(taskId: string, repoPath: string, { verify, opening, head }: { verify?: () => Promise<void>; opening?: { title: string; body: string; draft: boolean }; head?: string } = {}): Promise<PullRequestLink> {
     const task = this.tasks.get(taskId)
     const repo = this.writableRepos(task, repoPath)[0]
     if (!repo) throw new Rejection('repo-not-found')
@@ -328,23 +329,23 @@ export class PullRequestService {
     const state = fresh.status.state
     if (state !== 'open') {
       if (!opening) throw new Rejection(state === 'merged' ? 'pull-request-merged' : 'pull-request-not-open', `PR #${existing.number} 已经${state === 'merged' ? '合并' : '关闭'}，新的提交需要另开 PR。`)
-      return this.openAfter(task, repo, fresh, opening, verify)
+      return this.openAfter(task, repo, fresh, opening, verify, head)
     }
     await verify?.()
-    await this.git.execute({ kind: 'task', id: task.id, project: repo.path }, { kind: 'push', from: existing.headBranch })
+    await this.git.execute({ kind: 'task', id: task.id, project: repo.path }, { kind: 'push', from: existing.headBranch, ...(head ? { head } : {}) })
     return this.refreshLink(fresh, true)
   }
 
   // The branch's commits past a pull request merged or closed, in a new one into the same base.
-  private async openAfter(task: Task, repo: TaskRepo, gone: PullRequestLink, opening: { title: string; body: string; draft: boolean }, verify?: () => Promise<void>): Promise<PullRequestLink> {
+  private async openAfter(task: Task, repo: TaskRepo, gone: PullRequestLink, opening: { title: string; body: string; draft: boolean }, verify?: () => Promise<void>, head?: string): Promise<PullRequestLink> {
     const merged = gone.status?.state === 'merged'
     const failed = (error: unknown) => new Rejection(merged ? 'pull-request-merged' : 'pull-request-not-open',
       `PR #${gone.number} 已经${merged ? '合并' : '关闭'}，返工的提交没能另开 PR：${error instanceof Error ? error.message : String(error)}`)
     // A closed one is left behind as before (create looks the branch up and opens anew).
-    if (!merged) return this.create({ taskId: task.id, repoPath: repo.path, base: gone.base, from: gone.headBranch, ...opening }, { verify }).catch((error: unknown) => { throw failed(error) })
+    if (!merged) return this.create({ taskId: task.id, repoPath: repo.path, base: gone.base, from: gone.headBranch, ...opening }, { verify, ...(head ? { head } : {}) }).catch((error: unknown) => { throw failed(error) })
     await verify?.()
     try {
-      await this.git.execute({ kind: 'task', id: task.id, project: repo.path }, { kind: 'push', from: gone.headBranch })
+      await this.git.execute({ kind: 'task', id: task.id, project: repo.path }, { kind: 'push', from: gone.headBranch, ...(head ? { head } : {}) })
       await verify?.()
       const pull = await this.hostFor(gone.repo).createPull(gone.repo, { title: opening.title, body: opening.body, head: gone.headBranch, base: gone.base, draft: opening.draft })
       // The merged one is kept out of the task's way, as one the user cut loose is.

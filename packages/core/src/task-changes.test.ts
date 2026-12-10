@@ -32,14 +32,14 @@ describe('task changes', () => {
   it('reads the changes as of a named commit, not the worktree as it is', async () => {
     const dir = worktree('antumi/at', 'HEAD')
     writeFileSync(path.join(dir, 'a.txt'), 'one\nA\n')
-    git(dir, 'commit', '-q', '-am', 'first')
+    git(dir, 'commit', '-q', '-am', 'first', '-m', 'Also sends this line out.')
     const first = git(dir, 'rev-parse', 'HEAD')
     writeFileSync(path.join(dir, 'b.txt'), 'B\n')
     git(dir, 'commit', '-q', '-am', 'second')
     writeFileSync(path.join(dir, 'c.txt'), 'untracked\n')
     const repoRecord = { path: repo, worktreePath: dir, branch: 'antumi/at', startRef: null, start: null, reference: false }
     const at = await repoChangesAt(repoRecord, first)
-    expect(at.commits.map((commit) => commit.subject)).toEqual(['first'])
+    expect(at.commits.map(({ subject, body }) => ({ subject, body }))).toEqual([{ subject: 'first', body: 'Also sends this line out.' }])
     expect(at.files.map((file) => file.path)).toEqual(['a.txt'])
     expect(at.more).toBe(0)
     await expect(repoChangesAt(repoRecord, 'HEAD; rm -rf /')).rejects.toThrow()

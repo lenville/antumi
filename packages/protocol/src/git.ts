@@ -63,7 +63,8 @@ export const GitAction = z.discriminatedUnion('kind', [
   // refused once the checkout has moved on (needs git-push-target). The upstream is set only when
   // the branch has none.
   // force: --force-with-lease, against the remote branch as last fetched; needs git-force-push.
-  z.object({ kind: z.literal('push'), remote: z.string().optional(), name: Ref.optional(), from: Ref.optional(), force: z.boolean().optional() }),
+  // head: the commit to push in place of the branch's tip, for a delivery the user let go as that commit.
+  z.object({ kind: z.literal('push'), remote: z.string().optional(), name: Ref.optional(), from: Ref.optional(), force: z.boolean().optional(), head: z.string().regex(/^[0-9a-f]{40,64}$/).optional() }),
   // A local branch set to track a remote one (refs/remotes/…), or to track none; needs git-push-target.
   z.object({ kind: z.literal('track'), ref: Ref, upstream: Ref.nullable() }),
   // amend: folds the changes into the commit checked out, its message replaced; needs git-amend.

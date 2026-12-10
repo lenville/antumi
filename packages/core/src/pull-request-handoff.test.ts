@@ -35,11 +35,18 @@ describe('checksPrompt', () => {
 
   it('names a GitLab merge request and points at glab for a job log it could not read', () => {
     const gitlab = { number: 3, url: 'https://git.example.com/team/app/-/merge_requests/3', headBranch: 'antumi/abc', repo: { host: 'gitlab' as const, owner: 'team', name: 'app', origin: 'https://git.example.com' } }
-    const prompt = checksPrompt(gitlab, [{ id: 'job:70', name: 'test', state: 'failure', url: 'https://git.example.com/team/app/-/jobs/70', completedAt: null, log: null }], true)
+    const failed = [{ id: 'job:70', name: 'test', state: 'failure' as const, url: 'https://git.example.com/team/app/-/jobs/70', completedAt: null, log: null }]
+    const prompt = checksPrompt(gitlab, failed)
     expect(prompt).toContain('MR !3（https://git.example.com/team/app/-/merge_requests/3）在分支 antumi/abc 上有 1 项检查失败')
     expect(prompt).toContain('（GitLab CI，日志：glab ci trace 70 -R https://git.example.com/team/app）')
-    expect(prompt).toContain('不要在 GitLab 上回复')
     expect(prompt).not.toContain('gh run view')
+    // Handed back on its own, it goes as the user read it: no link, no log to go and fetch.
+    const automatic = checksPrompt(gitlab, failed, true, 2)
+    expect(automatic).toContain('MR !3在分支 antumi/abc 上有 1 项检查失败')
+    expect(automatic).toContain('不要在 GitLab 上回复')
+    expect(automatic).toContain('不要自行拉取')
+    expect(automatic).toContain('不要去 MR 上查看其余的')
+    expect(automatic).not.toMatch(/https?:|glab ci trace/)
     expect(reviewsPrompt(gitlab, [])).toContain('MR !3')
   })
 
@@ -200,5 +207,16 @@ describe('PullRequestService.handoff', () => {
     await expect(service.handoff(task.id, '/repo', 'checks', ['run:1'])).rejects.toMatchObject({ reason: 'not-done' })
     task = Task.parse({ ...task, status: 'running', conversationId: '11111111-1111-4111-8111-111111111111' })
     await expect(service.handoff(task.id, '/other', 'checks', ['run:1'])).rejects.toMatchObject({ reason: 'pull-request-not-found' })
+  })
+})
+
+describe('handing review feedback back on its own', () => {
+  it('names no link and cuts long text with no hint to read the rest', () => {
+    const link = { number: 7, url: 'https://github.com/o/r/pull/7', headBranch: 'antumi/x', repo: { host: 'github' as const } }
+    const review = { id: 'r1', author: 'rev', state: 'changes_requested' as const, body: 'x'.repeat(4_100), submittedAt: 1, url: 'https://github.com/o/r/pull/7#r1' }
+    const prompt = reviewsPrompt(link, [review], true, 3)
+    expect(prompt).not.toMatch(/https?:/)
+    expect(prompt).toContain('后面还有 100 字没有附上，不要去原文读取')
+    expect(prompt).toContain('不要去 PR 上查看其余的')
   })
 })

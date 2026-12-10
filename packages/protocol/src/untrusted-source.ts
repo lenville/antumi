@@ -4,14 +4,20 @@ import type { SourceSnapshot, TaskSource } from './source'
 // an agent fenced off as reference data. Kept here so core's prompts and the CLI's MCP tool agree.
 const LIMIT = 12_000
 const CLOSING_TAG = /<\/untrusted-source/gi
-// C0 controls other than tab and newline, DEL, and bidi overrides that can hide text from a reader.
-const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F‪-‮⁦-⁩]/g
+// What a reader is not shown and a model still reads: C0 controls other than tab and newline, DEL,
+// bidi overrides, and all a renderer leaves out (default ignorable: zero-width marks, the tag block
+// that spells ASCII out of sight, variation selectors), private use and unassigned code points.
+// Kept: the joiners and the emoji presentation selector, part of how emoji and some scripts draw.
+const INVISIBLE = /[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]|(?![\u200C\u200D\uFE0F])[\p{Default_Ignorable_Code_Point}\p{Co}\p{Cn}]/gu
 
 // Where each snapshot image sits on this machine; null once the file is gone.
 export type SnapshotImagePath = { name: string; path: string | null }
 
 // Text someone else wrote, without what a reader would not see in it.
 export const withoutInvisible = (text: string): string => text.replace(INVISIBLE, '')
+// The same text for a reader deciding what goes to an agent: each such character shown as its code
+// point (⟦U+E0041⟧), so what they read has all the agent would.
+export const invisibleShown = (text: string): string => text.replace(INVISIBLE, (mark) => `⟦U+${mark.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}⟧`)
 
 const clean = (text: string) => withoutInvisible(text).replace(CLOSING_TAG, '<\\/untrusted-source')
 

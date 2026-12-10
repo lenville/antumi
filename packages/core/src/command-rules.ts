@@ -224,7 +224,8 @@ export function relativePathEntries(value: string, platform: NodeJS.Platform = p
 // as the desktop found it before cleaning it (ANTUMI_SHELL_PATH_RELATIVE: an empty entry, one made
 // from $PWD), which an agent setting its shell up from that config has back.
 export function shellPathRelative(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
-  if (env.ANTUMI_SHELL_PATH_RELATIVE === '1') return true
+  // 'unknown': the shell gave no PATH in time, so nothing says it has no such entry.
+  if (env.ANTUMI_SHELL_PATH_RELATIVE === '1' || env.ANTUMI_SHELL_PATH_RELATIVE === 'unknown') return true
   const path = platform === 'win32' ? env.Path ?? env.PATH : env.PATH
   return !!path && relativePathEntries(path, platform)
 }
@@ -233,7 +234,7 @@ export function shellPathRelative(env: NodeJS.ProcessEnv = process.env, platform
 export function readOnlyCommandHere(command: string, env: NodeJS.ProcessEnv = process.env): boolean {
   return !shellPathRelative(env) && readOnlyCommand(command)
 }
-export const RELATIVE_PATH_MESSAGE = '你的 PATH 里有相对目录（如 . 或 node_modules/.bin），项目里同名的程序会顶替 git、rg 等命令运行，所以不能自动放行只读命令。请从 shell 配置的 PATH 里去掉相对目录后再试'
+export const RELATIVE_PATH_MESSAGE = '你的 PATH 里有相对目录（如 . 或 node_modules/.bin），或者跟着当前目录变的目录（如 $PWD/bin、$(git rev-parse --show-toplevel)/bin），项目里同名的程序会顶替 git、rg 等命令运行，所以不能自动放行只读命令。请从 shell 配置的 PATH 里去掉这类目录后重启 Antumi。如果你的 shell 启动很慢，Antumi 可能没读到 PATH，也会这样提示'
 
 // What an agent whose commands may run unasked because they only read starts with, so that git and
 // the shell do no more than the command says: git takes no bare repository but one named outright

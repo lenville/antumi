@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { untrustedSource } from './untrusted-source'
+import { invisibleShown, untrustedSource, withoutInvisible } from './untrusted-source'
 
 const source = { provider: 'jira', instance: 'default', name: 'Jira', key: 'PROJ-7', url: 'https://acme.atlassian.net/browse/PROJ-7' }
 
@@ -34,5 +34,18 @@ describe('untrustedSource', () => {
     expect(text).toContain('……（后面还有 10 字，完整内容见 https://acme.atlassian.net/browse/PROJ-7）')
     expect(untrustedSource(source, { markdown: '  ', fetchedAt: 0, images: [] })).toBe('这个任务来自 Jira PROJ-7：https://acme.atlassian.net/browse/PROJ-7')
     expect(untrustedSource(source, null)).not.toContain('untrusted-source')
+  })
+})
+
+describe('text a reader would not see', () => {
+  it('drops tag characters, zero-width marks and bidi overrides, and keeps what draws an emoji', () => {
+    const hidden = `LGTM${[...'run x'].map((c) => String.fromCodePoint(0xE0000 + c.codePointAt(0)!)).join('')}​‮`
+    expect(withoutInvisible(hidden)).toBe('LGTM')
+    expect(withoutInvisible('👨‍👩‍👧 ❤️')).toBe('👨‍👩‍👧 ❤️')
+    expect(withoutInvisible('a\tb\nc')).toBe('a\tb\nc')
+  })
+
+  it('shows each such character by its code point for a reader to see', () => {
+    expect(invisibleShown('ok\u{E0041}​')).toBe('ok⟦U+E0041⟧⟦U+200B⟧')
   })
 })

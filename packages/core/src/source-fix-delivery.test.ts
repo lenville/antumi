@@ -36,6 +36,14 @@ describe('deliverSourceFix', () => {
     expect(prs.create.mock.calls[0]?.[0]).toMatchObject({ repoPath: '/web', from: 'antumi/fix', base: 'main', body: 'Why.' })
   })
 
+  it('pushes each repo at the commit the user let go, where one is named', async () => {
+    const { prs, verify } = deliver([eligible('/api', { blocker: 'existing-pr', existing: link('/api', 7), needsPush: true }), eligible('/web')])
+    const heads = { '/api': 'a'.repeat(40), '/web': 'b'.repeat(40) }
+    await deliverSourceFix(task, { prs, body: 'Why.', verify, since: async () => '1', heads })
+    expect(prs.push).toHaveBeenCalledWith(task.id, '/api', { verify, opening: { title: task.title, body: 'Why.', draft: false }, head: 'a'.repeat(40) })
+    expect((prs.create.mock.calls[0] as unknown[] | undefined)?.[1]).toEqual({ verify, head: 'b'.repeat(40) })
+  })
+
   it('leaves a pull request with nothing new as it is', async () => {
     const { prs, run } = deliver([eligible('/api', { blocker: 'existing-pr', existing: link('/api', 7), needsPush: false })])
     expect(await run()).toEqual({ urls: ['https://github.com/o/r/pull/7'], local: [] })

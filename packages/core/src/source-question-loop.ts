@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import type { SourceDelivery, SourceReport, SourceRunQuestion, SourceUpdateTarget, SourceWrite, TaskSource, WritebackOptions } from '@antumi/protocol'
+import type { SourceComment, SourceDelivery, SourceReport, SourceRunQuestion, SourceUpdateTarget, SourceWrite, TaskSource, WritebackOptions } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import { QUESTIONS_PER_CYCLE, REPLY_WINDOW_MS, heard, postedQuestion, replies } from './source-question'
 import { sourceRunSent } from './source-run-reconcile'
 import type { StoredComment } from './source-update-store'
-import type { SendOptions } from './source-updates'
+import { commentDigest, type SendOptions } from './source-updates'
 import { QUESTION_STATE, type SourceQuestion, type SourceQuestionStore } from './source-question-store'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import type { QuestionRequest } from './source-writeback'
@@ -211,7 +211,21 @@ export class SourceQuestionLoop {
   // a restart or a retry included, as the request id is the question's. True once it is in.
   // A try that does not get the reply to the agent waits 1, 5, then 15 minutes for the next, and
   // after the fourth hands the run to the user.
-  async deliver(question: SourceQuestion): Promise<boolean> {
+  // What waking the agent with a question's reply would send now, for the user's go-ahead in a run
+  // whose agent has all its rights: the comments it may hear from, up to the reply, not yet sent,
+  // by a digest of what each says. Null where there is no reply to send.
+  pendingReply(questionId: string): { comments: Record<string, string>; shown: SourceComment[] } | null {
+    const question = this.store.get(questionId)
+    if (question?.state !== QUESTION_STATE.asked || !question.wake) return null
+    const { responders } = this.deps.options(question.source.provider, question.source.instance)
+    const kept = this.deps.comments(question.target).filter((comment) => comment.sequence <= question.wake!.sequence &&
+      heard(comment, question, { responders: responders ?? [] }) && !this.deps.delivered(question.target, comment.id))
+    return { comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
+  }
+
+  // approved: in a run whose agent has all its rights, the comments the user let go (pendingReply);
+  // one said otherwise since stops it (source-comments-changed, thrown for the run to ask again).
+  async deliver(question: SourceQuestion, approved?: Readonly<Record<string, string>>): Promise<boolean> {
     const current = this.store.get(question.id)
     if (current?.state === QUESTION_STATE.answered) return true
     if (current?.state !== QUESTION_STATE.asked || !current.wake) return false
@@ -222,11 +236,12 @@ export class SourceQuestionLoop {
       // Only what the question may hear from goes, images included: the user let the question out,
       // not whatever else anyone wrote under it, which waits for them.
       const images = (comment: StoredComment) => heard(comment, current, { responders: responders ?? [] })
-      const batch = await this.deps.send(current.target, current.requestId, wake.sequence, { intro: REPLY_INTRO, images, only: images })
+      const batch = await this.deps.send(current.target, current.requestId, wake.sequence, { intro: REPLY_INTRO, images, only: images, ...(approved ? { approved } : {}) })
       if (!sourceRunSent(batch.state)) failure = batch.error ?? NOT_SENT[batch.state] ?? '没有发出'
       // In: but only the batch that holds the reply answers the question.
       else if (!batch.commentIds.includes(wake.commentId) && !this.deps.delivered(current.target, wake.commentId)) failure = '回复不在送出的评论里'
     } catch (error) {
+      if (approved && error instanceof Rejection && error.reason === 'source-comments-changed') throw error
       // Another batch took them, which counts only where it took the reply.
       if (!(error instanceof Rejection && error.reason === 'source-no-new-comments' && this.deps.delivered(current.target, wake.commentId))) {
         failure = error instanceof Error ? error.message : String(error)
@@ -444,4 +459,4 @@ export class SourceQuestionLoop {
 }
 
 // What a service asks of the loop.
-export type QuestionDesk = Pick<SourceQuestionLoop, 'approve' | 'wanted' | 'handled' | 'state' | 'deliver' | 'missed' | 'hold' | 'resume' | 'cancel' | 'view'>
+export type QuestionDesk = Pick<SourceQuestionLoop, 'approve' | 'wanted' | 'handled' | 'state' | 'deliver' | 'missed' | 'hold' | 'resume' | 'cancel' | 'view' | 'pendingReply'>

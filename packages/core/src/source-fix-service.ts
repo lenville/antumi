@@ -88,7 +88,8 @@ export function revisionHeads(revision: string): Record<string, string> | null {
     const heads: Record<string, string> = {}
     for (const repo of repos) {
       if (typeof repo?.path !== 'string' || typeof repo?.head !== 'string') return null
-      heads[repo.path] = repo.head
+      // As git printed it, its newline included (the key keeps it as read).
+      heads[repo.path] = repo.head.trim()
     }
     return heads
   } catch { return null }
@@ -117,6 +118,9 @@ const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, sta
 // its agent starts with all it may do, and its branch and pull request go out, only on the user's word.
 export const START_APPROVAL_MESSAGE = '自动分析建了这个任务，你确认后 Agent 才会开始执行。执行时它拥有完整权限，读的是事项里任何人都能写的内容：它能自己运行 git push、gh 等命令推送代码、在事项或 PR 上发评论，也能读到本机 Antumi 的连接凭据，绕过 Antumi 的工具直接操作 Antumi（包括开 PR、确认交付）。Antumi 只拦得住它经 Antumi 的工具开 PR、派别的 Agent。请先查看任务内容'
 export const REWORK_APPROVAL_MESSAGE = '事项被打回或 PR 有新的反馈，这些内容任何人都能写；你确认后 Agent 才会带着完整权限继续返工，请先查看事项'
+export const REPLY_APPROVAL_MESSAGE = '事项上有人回复了 Agent 的提问，回复任何人都能写；你确认后才会把这些回复交给有完整权限的 Agent，请先查看回复'
+// What a reply's go-ahead names: the question, and the comments that go with it.
+const replyKey = (question: string, comments: Readonly<Record<string, string>>) => digest(['reply', question, Object.entries(comments).sort(([a], [b]) => a.localeCompare(b, 'en'))])
 export const DELIVER_APPROVAL_MESSAGE = '改动已通过交付检查，你确认后才会推送分支、创建 PR 并按回写规则发总结。请先打开任务查看改动和总结'
 // How long a handed-over task goes between reads of its issue, and how long after its latest
 // handover it is followed at all.
@@ -466,7 +470,7 @@ export class SourceFixService {
     const chat = task ? this.deps.conversation(task) : null
     const interrupted = !!chat && chat.sessionId !== null && (chat.chat?.turn !== 'idle' || !!chat.starting)
     const at = Date.now()
-    this.update(record, { state: 'waiting-user', awaitsAnswer: false, awaitsReply: undefined, message: verdict.message, interrupted,
+    this.update(record, { state: 'waiting-user', awaitsAnswer: false, awaitsReply: undefined, ...(record.reply ? { approval: undefined, reply: undefined } : {}), message: verdict.message, interrupted,
       stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at } })
     this.event(record.id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'execution', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
     return interrupted && task ? this.stopTask(record.id, task) : Promise.resolve()
@@ -502,7 +506,8 @@ export class SourceFixService {
     if (record?.state !== 'waiting-user' || !record.awaitsReply) return
     const run = this.deps.candidates().find((each) => each.id === id)
     const task = record.taskId ? this.deps.task(record.taskId) : null
-    const settle = (patch: Partial<FixRecord>) => this.update(record, { awaitsReply: undefined, question: questions.view(id, 'execution'), ...patch })
+    // Done waiting: a reply's go-ahead still asked for goes with it.
+    const settle = (patch: Partial<FixRecord>) => this.update(record, { awaitsReply: undefined, ...(record.reply ? { approval: undefined, reply: undefined } : {}), question: questions.view(id, 'execution'), ...patch })
     const allowed = run ? this.deps.allowed(run) : false
     // The source unread for now is no reason to stop waiting: the next pass looks again.
     if (allowed === null) return
@@ -533,11 +538,19 @@ export class SourceFixService {
     else if (state.kind === 'undelivered') settle({ message: undeliveredMessage(state.question) })
     else if (state.kind === 'cancelled') settle({ message: '事项上的提问已取消' })
     else if (state.kind === 'answered') settle({ state: 'working', message: null })
-    else await this.wake(record, run, task, state.question, questions)
+    else {
+      // A reply goes to an agent with all its rights only as the user read it.
+      const approved = record.reply?.question === state.question.id ? record.reply.comments : undefined
+      if (!approved) {
+        if (record.approval !== 'start' || record.reply?.question !== state.question.id) this.update(record, { approval: 'start', reply: { question: state.question.id }, message: REPLY_APPROVAL_MESSAGE, question })
+        return
+      }
+      await this.wake(record, run, task, state.question, questions, approved)
+    }
   }
   // Someone answered: the issue is checked against where the task started, its agent is started
   // again if it exited while it waited, and the reply goes to it. Not the user taking over.
-  private async wake(record: FixRecord, run: InvestigationRun, task: Task, question: SourceQuestion, questions: QuestionDesk): Promise<void> {
+  private async wake(record: FixRecord, run: InvestigationRun, task: Task, question: SourceQuestion, questions: QuestionDesk, approved: Readonly<Record<string, string>>): Promise<void> {
     const facts = record.startFacts && this.deps.checks ? await this.deps.checks.facts(run, `execution:${record.id}`) : null
     if (this.closed) return
     let current = this.store.get(record.id)
@@ -559,9 +572,17 @@ export class SourceFixService {
         return
       }
     }
-    if (!(await questions.deliver(question)) || this.closed) return
+    try {
+      if (!(await questions.deliver(question, approved)) || this.closed) return
+    } catch (error) {
+      // A comment the user let go was edited since: theirs to look at again.
+      if (!(error instanceof Rejection && error.reason === 'source-comments-changed')) throw error
+      const latest = this.store.get(record.id)
+      if (latest) this.update(latest, { approval: 'start', reply: { question: question.id }, message: `事项上的回复在你确认后被改过。${REPLY_APPROVAL_MESSAGE}` })
+      return
+    }
     current = this.store.get(record.id)
-    if (current?.state === 'waiting-user' && current.awaitsReply) this.update(current, { state: 'working', awaitsReply: undefined, message: null, question: questions.view(record.id, 'execution') })
+    if (current?.state === 'waiting-user' && current.awaitsReply) this.update(current, { state: 'working', awaitsReply: undefined, reply: undefined, message: null, question: questions.view(record.id, 'execution') })
   }
   // A task handed over, looked at once a round: what its issue and pull requests became since.
   private async watch(id: string): Promise<void> {
@@ -812,6 +833,11 @@ export class SourceFixService {
     const task = record.taskId ? this.deps.task(record.taskId) : null
     if (!task) return null
     if (record.approval === 'deliver') return this.deliverView(record, task)
+    if (record.awaitsReply) {
+      const pending = record.reply ? this.deps.questions?.pendingReply(record.reply.question) : null
+      if (!pending) return { step: 'start', kind: 'reply', revision: null, pending: '正在读取事项上的回复' }
+      return this.issue(id, replyKey(record.reply!.question, pending.comments), { step: 'start', kind: 'reply', comments: pending.shown })
+    }
     const step = record.reopen
     if (!step) return { step: 'start', kind: 'task', revision: record.startKey ?? null }
     if (step.kind === 'pull') {
@@ -857,7 +883,7 @@ export class SourceFixService {
   approveShown(id: string, step: 'start' | 'deliver', revision?: string): void {
     const record = this.store.get(id)
     const shown = revision ? this.shown.get(id)?.get(revision) : undefined
-    if (shown === undefined && (step === 'deliver' || record?.reopen)) throw new Rejection('source-fix-changed', '请在任务详情里查看这次确认会放行的内容后再确认')
+    if (shown === undefined && (step === 'deliver' || record?.reopen || record?.awaitsReply)) throw new Rejection('source-fix-changed', '请在任务详情里查看这次确认会放行的内容后再确认')
     this.approve(id, step, shown?.key ?? revision, shown?.text)
   }
   // What the waiting card names for the user to see, once it can be told (read again when they go ahead).
@@ -885,6 +911,7 @@ export class SourceFixService {
     const record = this.store.get(id)
     if (record?.state !== 'waiting-user' || record.approval !== step || record.stop) throw new Rejection('invalid-params', '这个任务没有在等你确认这一步')
     if (step === 'deliver' && (!record.deliverKey || revision !== record.deliverKey)) throw new Rejection('invalid-params', '改动或总结和你查看时不一样了，请重新查看')
+    if (step === 'start' && record.awaitsReply) { this.approveReply(record, revision); return }
     const task = step === 'start' && record.taskId ? this.deps.task(record.taskId) : null
     if (step === 'start' && !task) throw new Rejection('not-found', '关联任务已被删除')
     // A start's go-ahead names what the user read: the task as it is, or the comments a rework sends.
@@ -900,6 +927,14 @@ export class SourceFixService {
       ? { state: record.reopen ? 'working' : 'preparing', approval: undefined, startApproved: seen.key, startKey: undefined, reopen, message: record.reopen?.kind === 'rework' ? REWORKING : null }
       : { state: 'opening-pr', approval: undefined, deliverApproved: record.deliverKey, deliverKey: undefined, message: null })
     this.event(id, SOURCE_RUN_EVENT.userApproved, { stage: 'execution', step, ...(step === 'deliver' ? { revision: record.deliverKey } : {}) })
+    void this.tick()
+  }
+  // The go-ahead for a reply to the task's question: the comments as the user read them go.
+  private approveReply(record: FixRecord, revision?: string): void {
+    const pending = record.reply ? this.deps.questions?.pendingReply(record.reply.question) : null
+    if (!record.reply || !pending || revision !== replyKey(record.reply.question, pending.comments)) throw new Rejection('source-fix-changed', CHANGED_SINCE_SEEN)
+    this.update(record, { approval: undefined, reply: { question: record.reply.question, comments: pending.comments }, message: REPLY_GOING_ON })
+    this.event(record.id, SOURCE_RUN_EVENT.userApproved, { stage: 'execution', step: 'start' })
     void this.tick()
   }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
@@ -959,6 +994,9 @@ export class SourceFixService {
     // A start's go-ahead read now: with the task's updatedAt it was read from.
     const at = patch.startKey && record.taskId ? { startAt: this.deps.task(record.taskId)?.updatedAt } : 'startKey' in patch ? { startAt: undefined } : {}
     const next = this.store.save({ ...record, ...('state' in patch && !('approval' in patch) ? { approval: undefined } : {}), ...patch, ...at })
+    // A go-ahead given, ended or asked for anew: the cards shown for the one before let nothing go,
+    // even where the next names the same content (a second rework on the same comments).
+    if (stored && (stored.approval !== next.approval || stored.startKey !== next.startKey || stored.deliverKey !== next.deliverKey || stored.reopen?.ref !== next.reopen?.ref)) this.shown.delete(next.id)
     this.deps.changed(next.id, info(next))
     return next
   }

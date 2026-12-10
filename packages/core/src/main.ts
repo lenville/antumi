@@ -2,7 +2,7 @@ import { QuotaAlerts } from './quota-alerts'
 import { WechatRemoteService } from './wechat-remote'
 import { WechatRemoteStore } from './wechat-remote-store'
 import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
-import { SourceFixService } from './source-fix-service'
+import { SourceFixService, revisionHeads } from './source-fix-service'
 import { deliverSourceFix } from './source-fix-delivery'
 import { sourceFixReopener } from './source-fix-reopen'
 import { SourceFixStore } from './source-fix-store'
@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { agentCallOpen, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { agentCallOpen, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, withoutInvisible, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -1404,8 +1404,8 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   }),
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
-      title: proposal.title, agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
-      details: proposal.details,
+      title: withoutInvisible(proposal.title), agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
+      details: withoutInvisible(proposal.details),
       dependsOn: proposal.dependsOn,
       // Given to a saved agent, it takes the agent's own at each start.
       launch: proposal.profileId ? {} : { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },
@@ -1435,6 +1435,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     const body = redact(withoutMachinePaths([report?.text ?? task.title, report?.verification, task.source ? `来源：${task.source.url}` : ''].filter(Boolean).join('\n\n'), os.homedir(), roots)).text
     return deliverSourceFix(task, {
       prs, body,
+      heads: revisionHeads(sourceFixes?.deliveryRevision(task.id) ?? ''),
       verify: async () => {
         const expected = sourceFixes?.deliveryRevision(task.id)
         if (!expected || await sourceFixRevision(task) !== expected) throw new Rejection('source-fix-changed', '任务已被接手或检查后的代码发生变化')

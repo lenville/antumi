@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { loginShell, loginShellPath, lookupsHere, markedPath, type ShellRun } from './login-shell-path'
 
@@ -61,5 +62,18 @@ describe('lookupsHere', () => {
     expect(shell.relative).toBe(true)
     expect(shell.path.split(':')[0]).toBe(`${asked}/bin`)
     expect((await loginShell('darwin', { SHELL: '/bin/zsh' }, async () => marked('/usr/bin'), '/Users/me')).relative).toBe(false)
+  })
+
+  it('asks where git finds a repository, so an entry made from its top shows as one', async () => {
+    const run: ShellRun = async (_shell, _args, cwd) => {
+      const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8' }).stdout.trim()
+      return marked(`${top}/node_modules/.bin:/usr/bin`)
+    }
+    expect((await loginShell('darwin', { SHELL: '/bin/zsh' }, run, '/Users/me')).relative).toBe(true)
+  })
+
+  it('takes a shell that gave no PATH in time as one that may look a program up anywhere', async () => {
+    const shell = await loginShell('darwin', { SHELL: '/bin/zsh', PATH: '/usr/bin' }, async () => '', '/Users/me')
+    expect(shell.relative).toBe('unknown')
   })
 })

@@ -34,7 +34,7 @@ export async function repoChangesAt(repo: TaskRepo, head: string): Promise<RepoC
   if (!repo.worktreePath || !/^[0-9a-f]{7,64}$/.test(head)) throw new Rejection('file-not-changed', `${repo.path} has no commit ${head}`)
   const base = await branchBase({ ...repo, worktreePath: repo.worktreePath }, head)
   if (!base) throw new Rejection('file-not-changed', `${repo.path} has no base for ${head}`)
-  const [commits, files, more] = await Promise.all([commitsSince(repo.worktreePath, base, head), committedFiles(repo.worktreePath, base, head), commitsPast(repo.worktreePath, base, head)])
+  const [commits, files, more] = await Promise.all([commitsSince(repo.worktreePath, base, head, true), committedFiles(repo.worktreePath, base, head), commitsPast(repo.worktreePath, base, head)])
   return { path: repo.path, branch: repo.branch, base: base.slice(0, 7), commits, files, more }
 }
 

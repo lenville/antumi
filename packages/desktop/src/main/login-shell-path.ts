@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { AGENT_KINDS, agentDescriptor } from '@antumi/protocol'
@@ -29,7 +29,8 @@ export function lookupsHere(path: string, platform: NodeJS.Platform, asked: read
   return path.split(':').some((entry) => !entry.startsWith('/') || asked.some((dir) => entry === dir || entry.startsWith(`${dir}/`)))
 }
 
-export type LoginShell = { path: string; relative: boolean }
+// relative: 'unknown' where the shell gave no PATH in time, which core takes as one that may.
+export type LoginShell = { path: string; relative: boolean | 'unknown' }
 
 // A GUI app inherits launchd's PATH, which has no homebrew or ~/.local: the agents and the
 // user's shell live there, so ask the login shell once and pass the result down. Interactive,
@@ -39,7 +40,8 @@ export async function loginShellPath(platform: NodeJS.Platform = process.platfor
   return (await loginShell(platform, env, run, home)).path
 }
 
-// Asked in an empty folder of its own, so an entry made from the folder shows as one.
+// Asked in an empty folder of its own that git takes for a repository, so an entry made from the
+// folder or the repository's top ($PWD/bin, $(git rev-parse --show-toplevel)/bin) shows as one.
 export async function loginShell(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, run: ShellRun = runLoginShell, home = homedir()): Promise<LoginShell> {
   if (platform === 'win32') {
     const raw = env.PATH ?? ''
@@ -54,6 +56,7 @@ export async function loginShell(platform: NodeJS.Platform = process.platform, e
   const shell = env.SHELL || (platform === 'linux' ? '/bin/sh' : '/bin/zsh')
   const folder = await mkdtemp(posix.join(tmpdir(), 'antumi-shell-')).catch(() => undefined)
   try {
+    if (folder) await looksLikeRepo(folder).catch(() => {})
     const asked = folder ? [...new Set([folder, await realpath(folder).catch(() => folder)])] : []
     const found = markedPath(await run(shell, ['-i', '-l', '-c', PRINT_PATH], folder)) ?? markedPath(await run(shell, ['-l', '-c', PRINT_PATH], folder))
     const raw = found ?? env.PATH ?? ''
@@ -62,8 +65,15 @@ export async function loginShell(platform: NodeJS.Platform = process.platform, e
     for (const dir of ['/opt/homebrew/bin', '/usr/local/bin', posix.join(home, '.local/bin')]) {
       if (!parts.includes(dir)) parts.push(dir)
     }
-    return { path: parts.join(':'), relative: lookupsHere(raw, platform, asked) }
+    return { path: parts.join(':'), relative: found === null ? 'unknown' : lookupsHere(raw, platform, asked) }
   } finally {
     if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {})
   }
+}
+
+// The least git reads as a repository: what the shell's config asks of git there names the folder.
+async function looksLikeRepo(folder: string): Promise<void> {
+  await mkdir(posix.join(folder, '.git', 'objects'), { recursive: true })
+  await mkdir(posix.join(folder, '.git', 'refs'), { recursive: true })
+  await writeFile(posix.join(folder, '.git', 'HEAD'), 'ref: refs/heads/main\n')
 }

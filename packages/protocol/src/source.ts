@@ -216,7 +216,7 @@ export type SourceFixInfo = z.infer<typeof SourceFixInfo>
 // changing under the check).
 export const SourceFixApproval = z.object({
   step: z.enum(['start', 'deliver']),
-  kind: z.enum(['task', 'rework', 'pull', 'deliver']),
+  kind: z.enum(['task', 'rework', 'pull', 'deliver', 'reply']),
   revision: z.string().nullable(),
   pending: z.string().max(2000).optional(),
   comments: z.array(SourceComment).max(10_000).optional(),

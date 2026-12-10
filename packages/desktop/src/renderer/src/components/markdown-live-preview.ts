@@ -5,6 +5,9 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type Decoration
 import type { SyntaxNode } from '@lezer/common'
 import { PRIMARY_KEY_LABEL, hasPrimaryModifier } from '../shortcut-keys'
 
+// An opening or closing fence with at most a language name after it.
+export const BARE_FENCE = /^\s{0,3}(?:`{3,}|~{3,})[\w+#.-]*\s*$/
+
 // Live preview: Markdown renders in place and its markup is hidden. A mark shows again only while
 // the cursor touches it (the `-` of a list item, the `**` of bold), so the line being written keeps
 // its formatting; fenced code and rules, whose source is the point, show while their line is
@@ -160,8 +163,9 @@ function buildDecorations(view: EditorView): DecorationSet {
           const url = node.getChild('URL')
           const open = marks[0]
           const close = marks[1]
-          // Reference-style links have no inline URL; leave them as written.
-          if (!url || !open || !close) {
+          // Reference-style links have no inline URL; leave them as written. Nor one with a title,
+          // which would show only on hover: text anyone may have written stays in sight.
+          if (!url || !open || !close || node.getChild('LinkTitle')) {
             return
           }
           linkMark(open.to, close.from, text(url))
@@ -211,12 +215,14 @@ function buildDecorations(view: EditorView): DecorationSet {
             const isFence = index === 0 || (closed && index === count - 1)
             return [...codeLines(index, count), isFence && !active && 'cm-lp-fence']
           })
+          // A fence is hidden only as the bare fence and language it usually is: words after it
+          // (```sh run this first) stay in sight, as anything else written there would.
           if (!active) {
             const first = doc.lineAt(node.from)
-            hide(first.from, first.to)
+            if (BARE_FENCE.test(first.text)) hide(first.from, first.to)
             if (closed) {
               const last = doc.lineAt(node.to)
-              hide(last.from, last.to)
+              if (BARE_FENCE.test(last.text)) hide(last.from, last.to)
             }
           }
           return false

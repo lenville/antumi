@@ -126,11 +126,20 @@ export async function commitsPast(root: string, base: string, head: string): Pro
   return Number.isFinite(count) ? Math.max(0, count - MAX_COMMITS) : 0
 }
 
-export async function commitsSince(root: string, base: string, head = 'HEAD'): Promise<Commit[]> {
-  const log = await git(root, ['log', `--max-count=${MAX_COMMITS}`, '--format=%h%x00%s', `${base}..${head}`])
-  return log.split('\n').filter(Boolean).map((line) => {
-    const [sha = '', subject = ''] = line.split('\0')
-    return { sha, subject }
+// bodies: each message past its subject too, cut at 4,000 characters, for a reader deciding what goes out.
+export async function commitsSince(root: string, base: string, head = 'HEAD', bodies = false): Promise<Commit[]> {
+  if (!bodies) {
+    const log = await git(root, ['log', `--max-count=${MAX_COMMITS}`, '--format=%h%x00%s', `${base}..${head}`])
+    return log.split('\n').filter(Boolean).map((line) => {
+      const [sha = '', subject = ''] = line.split('\0')
+      return { sha, subject }
+    })
+  }
+  const log = await git(root, ['log', `--max-count=${MAX_COMMITS}`, '--format=%h%x00%s%x00%b%x1e', `${base}..${head}`])
+  return log.split('\x1e').map((entry) => entry.replace(/^\n/, '')).filter(Boolean).map((entry) => {
+    const [sha = '', subject = '', rest = ''] = entry.split('\0')
+    const body = rest.trim()
+    return { sha, subject, ...(body ? { body: body.length > 4_000 ? `${body.slice(0, 3_990)}\n……` : body } : {}) }
   })
 }
 

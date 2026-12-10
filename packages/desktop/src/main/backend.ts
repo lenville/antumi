@@ -36,7 +36,7 @@ async function launch(names: ('daemon' | 'core')[]): Promise<void> {
     ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH' && key !== 'ANTUMI_SHELL_PATH_RELATIVE')),
     PATH: shell.path,
     // What the PATH looked up before it was cleaned: core runs no command unasked where it would.
-    ...(shell.relative ? { ANTUMI_SHELL_PATH_RELATIVE: '1' } : {}),
+    ...(shell.relative ? { ANTUMI_SHELL_PATH_RELATIVE: shell.relative === 'unknown' ? 'unknown' : '1' } : {}),
     // The Electron binary doubles as the Node that runs them; each strips or scopes the flag
     // before anything of the user's inherits it.
     ELECTRON_RUN_AS_NODE: '1',

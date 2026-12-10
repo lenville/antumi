@@ -14,7 +14,8 @@ export const ChangedFile = z.object({
 })
 export type ChangedFile = z.infer<typeof ChangedFile>
 
-export const Commit = z.object({ sha: z.string(), subject: z.string() })
+// body: the message past its subject, where the reader decides what goes out with it (a delivery).
+export const Commit = z.object({ sha: z.string(), subject: z.string(), body: z.string().max(4_000).optional() })
 export type Commit = z.infer<typeof Commit>
 
 export const RepoChanges = z.object({

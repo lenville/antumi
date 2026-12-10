@@ -646,6 +646,18 @@ describe('Git management', () => {
       expect(upstreamOf('feature')).toBe('origin/main')
     })
 
+    it('pushes the commit it is told to, not one made on the branch since, and sets the upstream', async () => {
+      git(repo, 'switch', '-q', '-c', 'feature')
+      const approved = commit('a.txt', 'a\n', 'approved')
+      commit('b.txt', 'b\n', 'made after')
+      expect(await service.execute(target, { kind: 'push', remote: 'origin', name: 'feature', from: 'feature', head: approved })).toMatchObject({ state: 'done' })
+      expect(git(remote, 'rev-parse', 'feature')).toBe(approved)
+      expect(upstreamOf('feature')).toBe('origin/feature')
+      // One no longer on the branch goes nowhere.
+      git(repo, 'reset', '-q', '--hard', 'HEAD~2')
+      await expect(service.execute(target, { kind: 'push', remote: 'origin', name: 'feature', from: 'feature', head: approved })).rejects.toMatchObject({ reason: 'git-branch-changed' })
+    })
+
     it('refuses a push from a dialog that saw another branch', async () => {
       git(repo, 'switch', '-q', '-c', 'feature')
       await expect(service.execute(target, { kind: 'push', remote: 'origin', name: 'main', from: 'main' })).rejects.toMatchObject({ reason: 'git-branch-changed' })

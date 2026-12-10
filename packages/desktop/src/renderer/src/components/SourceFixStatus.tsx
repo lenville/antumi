@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, type AutoInvestigationRun, type SourceFixApproval, type SourceFixInfo } from '@antumi/protocol'
+import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, invisibleShown, type AutoInvestigationRun, type SourceFixApproval, type SourceFixInfo } from '@antumi/protocol'
 import { dayAndTime } from '../labels'
 import { perform, selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
@@ -39,8 +39,8 @@ function FixApproval({ runId, step, revision, revisionAt, message, taskId, appro
     void rpc.call('sources.fixApproval', { id: runId }).then((value) => { if (live) setView(value) }, () => { if (live) setView(null) })
     return () => { live = false }
   }, [viewed, rpc, runId, step, revision, reads])
-  // A rework's comments read again as the issue is: the card shows the ones the go-ahead names now.
-  const rework = view?.kind === 'rework'
+  // A rework's or a reply's comments read again as the issue is: the card shows the ones the go-ahead names now.
+  const rework = view?.kind === 'rework' || view?.kind === 'reply'
   useEffect(() => {
     if (!viewed || !rpc || !rework) return
     return rpc.on('sources.updatesChanged', () => setReads((count) => count + 1))
@@ -75,12 +75,9 @@ function FixApproval({ runId, step, revision, revisionAt, message, taskId, appro
   </div>
 }
 
-// Text anyone may have written, with its hidden direction marks shown: one can make what is read
-// here differ from what the agent reads (Trojan Source).
-const BIDI = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g
-function shownText(text: string): string {
-  return text.replace(BIDI, (mark) => `⟦U+${mark.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}⟧`)
-}
+// Text anyone may have written, with what a reader would not see in it shown by its code point:
+// direction marks (Trojan Source), zero-width and tag characters a model reads all the same.
+const shownText = invisibleShown
 
 // The commit a delivery's revision names in each repo, for a core that shows no more of it.
 function revisionCommits(revision: string): string {
@@ -94,7 +91,7 @@ function revisionCommits(revision: string): string {
 // feedback, or the commits, files and summary a delivery pushes. A first start shows nothing here:
 // the detail it sits in is the task it starts.
 function FixApprovalView({ view }: { view: SourceFixApproval }) {
-  if (view.kind === 'rework' && view.comments) {
+  if ((view.kind === 'rework' || view.kind === 'reply') && view.comments) {
     return <div className="snapshot-comments source-fix-approval-view">
       <span className="muted">{view.comments.length > 0 ? t('SourceFix.approveComments', { count: view.comments.length }) : t('SourceFix.approveNoComments')}</span>
       {view.comments.map((comment) => (
@@ -119,7 +116,8 @@ function FixApprovalView({ view }: { view: SourceFixApproval }) {
       {view.repos.map((repo) => (
         <article key={repo.path} className="snapshot-comment">
           <span className="muted">{repo.path}</span>
-          {repo.commits.map((commit) => <span key={commit.sha} className="mono">{commit.sha.slice(0, 12)} {shownText(commit.subject)}</span>)}
+          {repo.commits.map((commit) => <span key={commit.sha} className="mono">{commit.sha.slice(0, 12)} {shownText(commit.subject)}
+            {commit.body && <pre className="source-fix-approval-text">{shownText(commit.body)}</pre>}</span>)}
           {(repo.more ?? 0) > 0 && <span className="muted">{t('SourceFix.approveMoreCommits', { count: repo.more! })}</span>}
           {repo.files.map((file) => <span key={file.path} className="mono">{file.kind} {file.path}{file.additions !== null ? ` +${file.additions}` : ''}{file.deletions !== null ? ` -${file.deletions}` : ''}</span>)}
         </article>

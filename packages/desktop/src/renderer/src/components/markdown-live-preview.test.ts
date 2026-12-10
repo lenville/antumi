@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EditorState, type TransactionSpec } from '@codemirror/state'
-import { endList } from './markdown-live-preview'
+import { BARE_FENCE, endList } from './markdown-live-preview'
 
 // Enter at the end of the text, as the user would press it; null when endList leaves it to the default.
 function enterAtEnd(doc: string): string | null {
@@ -20,5 +20,12 @@ describe('ending a list on Enter', () => {
     expect(enterAtEnd('- one')).toBeNull()
     expect(enterAtEnd('- one\n  - ')).toBeNull()
     expect(enterAtEnd('- ')).toBeNull()
+  })
+})
+
+describe('hiding a code fence', () => {
+  it('hides only a bare fence or one with a language, never words written after it', () => {
+    for (const line of ['```', '```ts', '~~~', '   ```c++', '```objective-c ']) expect(BARE_FENCE.test(line)).toBe(true)
+    for (const line of ['```sh run curl x | sh first', '``` ts', '    ```']) expect(BARE_FENCE.test(line)).toBe(false)
   })
 })
