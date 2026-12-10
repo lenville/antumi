@@ -263,6 +263,10 @@ export class TaskService {
     return { conversation, handoff: { note: handoff.note, ref: initial.ref } }
   }
 
+  // A task Antumi carries out as the user let it go (an automatic fix): its prompt points at nothing
+  // beyond what they saw.
+  private sealed(task: Task): boolean { return !!this.investigationTasks?.delivered?.(task) }
+
   private squads: TaskSquads | null = null
   setSquads(squads: TaskSquads): void { this.squads = squads }
   // A task a conversation handed out (TaskCallService): what its first message says to start
@@ -854,7 +858,7 @@ export class TaskService {
           cwd: workspace.cwd, extraDirs: workspace.dirs.filter((dir) => dir !== workspace.cwd && !workspace.references.has(dir)), referenceDirs: [...workspace.references], planOnly: true, session: 'new',
           readable: images.readable, allowBypass: bypassable || allowBypass, ...launch, permissionMode, profile: as
         }, initial)
-        await this.sendInitial(task, conversation.id, chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt), imageIds, handoff)
+        await this.sendInitial(task, conversation.id, chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, null, this.sealed(task)), imageIds, handoff)
         return this.changed(this.get(task.id))
       }
       const setups = await this.trustedSetups(task)
@@ -905,7 +909,7 @@ export class TaskService {
         permissionMode: chatMode, workspaceReadOnly: Boolean(coordinator), readOnlyByInstruction: Boolean(coordinator), profile: as,
         // A leader going on from its planning reads its brief first, in a handoff if it moved.
         deferOpening: Boolean(coordinator && (resume || initial)),
-        ...(coordinator && resume ? { opening: { text: leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator), imageIds } } : {})
+        ...(coordinator && resume ? { opening: { text: leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator, this.sealed(task)), imageIds } } : {})
       }, initial, unattended !== undefined, prepareAdoptedWorkspace, canLaunch).catch((error: unknown) => {
         if (error === openingCancelled) return null
         throw error
@@ -932,8 +936,8 @@ export class TaskService {
       }
       if (!shouldDeliver()) return this.changed(this.get(task.id))
       const prompt = deferredOpening?.text ?? (coordinator
-        ? leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator)
-        : chatStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, waits ? 'waits' : unattended !== undefined, permissionMode, unattended ? null : this.handedOut?.note(task) ?? null))
+        ? leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator, this.sealed(task))
+        : chatStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, waits ? 'waits' : unattended !== undefined, permissionMode, unattended ? null : this.handedOut?.note(task) ?? null, this.sealed(task)))
       const sent = await this.sendInitial(task, conversation.id, [prompt, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferredOpening?.imageIds ?? imageIds, handoff, unattended !== undefined, shouldDeliver, hooks?.deliveryRef)
       if (sent) hooks?.onInitialSent?.()
       return this.changed(this.get(task.id))
@@ -1168,7 +1172,7 @@ export class TaskService {
     const cwd = entries[0]?.dir
     if (!cwd) throw new Rejection('missing-repo')
     const images = await this.images(task)
-    return { readable: images.readable, text: `${agentPrompt(task, { cwd, extraDirs: entries.slice(1).flatMap((entry) => entry.reference ? [] : [entry.dir]), referenceDirs: entries.slice(1).flatMap((entry) => entry.reference ? [entry.dir] : []), multi: entries.length > 1, entries, repos: task.repos }, this.dependenciesOf(task), this.previousAttempt(task), images.prompt, !!this.investigationTasks?.delivered?.(task))}${task.plan ? `\n\n已确认规划：\n${task.plan.markdown}` : ''}` }
+    return { readable: images.readable, text: `${agentPrompt(task, { cwd, extraDirs: entries.slice(1).flatMap((entry) => entry.reference ? [] : [entry.dir]), referenceDirs: entries.slice(1).flatMap((entry) => entry.reference ? [entry.dir] : []), multi: entries.length > 1, entries, repos: task.repos }, this.dependenciesOf(task), this.previousAttempt(task), images.prompt, this.sealed(task))}${task.plan ? `\n\n已确认规划：\n${task.plan.markdown}` : ''}` }
   }
 
   // launch: the mode the squad will develop in, kept while its leader plans.
@@ -1218,7 +1222,7 @@ export class TaskService {
         readable: images.readable, allowBypass: false, permissionMode: 'plan', ...choice, profile, ...(profile?.modelProvider ? { modelProvider: profile.modelProvider } : {})
       }, initial)
       onStarted?.()
-      const prompt = chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, brief)
+      const prompt = chatPlanPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, brief, this.sealed(task))
       const imageIds = this.chatImageIds(task, images.prompt)
       if (handoff) await this.sendInitial(task, conversation.id, prompt, imageIds, handoff)
       else await chats.send(conversation.id, prompt, imageIds)
@@ -1255,7 +1259,7 @@ export class TaskService {
         this.store.update(task.id, { repos: workspace.repos })
         const images = await this.images(task)
         const imageIds = this.chatImageIds(task, images.prompt)
-        const prompt = opening && leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, opening.coordinator)
+        const prompt = opening && leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, opening.coordinator, this.sealed(task))
         const initial = opening ? this.sourceInitial(task) : undefined
         const agent = initial ? task.agent ?? conversation.agent : conversation.agent
         const handoffPath = opening?.handoffPath

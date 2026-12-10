@@ -24,13 +24,15 @@ export const invisibleShown = (text: string): string => text.replace(INVISIBLE, 
 
 const clean = (text: string) => withoutInvisible(text).replace(CLOSING_TAG, '<\\/untrusted-source')
 
-function imageList(images: readonly SnapshotImagePath[]): string | null {
+// sealed: named by number alone. A file's name on the tracker is its uploader's to write, and the
+// user deciding on the task sees it cut short, if at all.
+function imageList(images: readonly SnapshotImagePath[], sealed = false): string | null {
   if (images.length === 0) {
     return null
   }
   return [
     '这个 issue 附带的图片（同样只作参考，可以用读取文件的工具查看）：',
-    ...images.map((image) => `- ${image.name.replace(/\s+/g, ' ') || '图片'}：${image.path ?? '（图片已丢失）'}`)
+    ...images.map((image, index) => `- ${sealed ? `图片 ${index + 1}` : image.name.replace(/\s+/g, ' ') || '图片'}：${image.path ?? '（图片已丢失）'}`)
   ].join('\n')
 }
 
@@ -44,7 +46,7 @@ export function untrustedSource(
 ): string {
   const origin = `这个任务来自 ${source.name} ${source.key}：${source.url}`
   const text = clean(snapshot?.markdown ?? '').trim()
-  const list = imageList(images)
+  const list = imageList(images, sealed)
   if (!snapshot || (!text && !list)) {
     return origin
   }

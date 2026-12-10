@@ -57,13 +57,17 @@ type Props = {
   // Renders `value` with the same live preview but accepts no input, for showing a proposal.
   readOnly?: boolean
   className?: string
+  // false: the Markdown as written, no mark or link target hidden; for text an agent is about to
+  // be let to act on, where the reader must see what it will read.
+  preview?: boolean
 }
 
 // Uncontrolled: `value` only seeds the editor, so a remote update never clobbers typing.
-export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint, readOnly = false, className }: Props) {
+export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint, readOnly = false, className, preview = true }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const editor = useRef<EditorView | null>(null)
   const wording = useRef(new Compartment())
+  const previewing = useRef(new Compartment())
   const handlers = useRef({ onSave, onChange, onSubmit })
 
   useEffect(() => {
@@ -102,7 +106,7 @@ export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint,
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           markdown({ base: markdownLanguage }),
           syntaxHighlighting(highlight),
-          livePreview,
+          previewing.current.of(preview ? livePreview : []),
           EditorView.lineWrapping,
           wording.current.of([EditorView.contentAttributes.of({ 'aria-label': label }), placeholder(hint)]),
           theme,
@@ -138,6 +142,9 @@ export function MarkdownEditor({ value, onSave, onChange, onSubmit, label, hint,
   useEffect(() => {
     editor.current?.dispatch({ effects: wording.current.reconfigure([EditorView.contentAttributes.of({ 'aria-label': label }), placeholder(hint)]) })
   }, [label, hint])
+  useEffect(() => {
+    editor.current?.dispatch({ effects: previewing.current.reconfigure(preview ? livePreview : []) })
+  }, [preview])
 
   return <div className={['md-editor', readOnly && 'md-editor-readonly', className].filter(Boolean).join(' ')} ref={host} />
 }

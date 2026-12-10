@@ -373,10 +373,12 @@ export function chatStartPrompt(
   unattended: boolean | 'waits' = false,
   mode = 'plan',
   // A task a conversation handed out: what it is told in place of how to start (handedOutTaskNote).
-  handedOut: string | null = null
+  handedOut: string | null = null,
+  // sealed: a task Antumi carries out as the user let it go (agentPrompt).
+  sealed = false
 ): string {
   const sections = [
-    agentPrompt(task, workspace, dependencies, previous, images),
+    agentPrompt(task, workspace, dependencies, previous, images, sealed),
     plan
       ? `依赖的任务完成之前，我们已经定下了下面的计划。先对照现在的代码核对一遍，需要调整的地方说明原因：\n<saved-plan>\n${plan.markdown.trim()}\n</saved-plan>`
       : null,
@@ -414,10 +416,11 @@ export function leaderStartPrompt(
   previous: PreviousAttempt | null,
   images: PromptImages,
   plan: Pick<TaskPlan, 'markdown'> | null,
-  brief: string
+  brief: string,
+  sealed = false
 ): string {
   return [
-    agentPrompt(task, workspace, dependencies, previous, images),
+    agentPrompt(task, workspace, dependencies, previous, images, sealed),
     plan ? `这是用户已经确认的计划，照它分工派活，不要再提交计划：\n<approved-plan>\n${plan.markdown.trim()}\n</approved-plan>` : null,
     brief
   ].filter((section) => section !== null).join('\n\n')
@@ -435,14 +438,15 @@ export function chatPlanPrompt(
   dependencies: readonly Dependency[],
   previous: PreviousAttempt | null = null,
   images: PromptImages = NO_IMAGES,
-  brief: PlanBrief | null = null
+  brief: PlanBrief | null = null,
+  sealed = false
 ): string {
   const sections = [
     brief?.opening ?? '这个任务依赖的任务还没完成，现在先一起规划，等它们完成后再执行。这次只读代码、讨论和规划，不要修改任何文件。',
     `任务：${task.title}`,
     `现在的详情：\n${task.details.trim() || '（还没有详情）'}`,
     imageSection(images.attached),
-    sourceSection(task, images),
+    sourceSection(task, images, sealed),
     codeSection(workspace),
     dependencyDetailsSection(workspace, dependencies),
     previousSection(previous),

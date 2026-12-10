@@ -9,7 +9,7 @@ import { saveTaskText, unsavedTaskText, useTaskSaveState, type SaveState } from 
 import { MarkdownEditor } from './MarkdownEditor'
 import { SourceLink } from './SourceLink'
 import { SourceSnapshotCard } from './SourceSnapshotCard'
-import { ConversationSourceFix } from './SourceFixStatus'
+import { ConversationSourceFix, useAwaitingStart } from './SourceFixStatus'
 import { TaskChannelSourceCard } from './TaskChannelSourceCard'
 import { BoardCrumb } from './TaskBoard'
 import { TaskAlerts } from './TaskAlerts'
@@ -89,6 +89,7 @@ export function TaskDetail({ taskId }: { taskId: string }) {
 
 function TaskDetailBody({ task }: { task: Task }) {
   const tasks = useCore((s) => s.tasks)
+  const awaitingStart = useAwaitingStart(task.sourceInvestigationConversationId ?? null)
   // Text core has not confirmed yet wins over core's copy, so a failed save stays on screen.
   const title = useDraft(unsavedTaskText(task.id, 'title') ?? task.title, (next) => {
     if (next.trim()) {
@@ -166,8 +167,8 @@ function TaskDetailBody({ task }: { task: Task }) {
         </aside>
 
         <div className="task-detail-main">
-          {/* Not yet started from an analysis: what its agent would read is up for the user's go-ahead. */}
-          <SourceSnapshotCard task={task} reviewing={!!task.sourceInvestigationConversationId && task.status === 'pending'} />
+          {/* Not yet started from an analysis, or waiting on the go-ahead to start: what its agent would read is up for the user's go-ahead. */}
+          <SourceSnapshotCard task={task} reviewing={awaitingStart || (!!task.sourceInvestigationConversationId && task.status === 'pending')} />
           <TaskChannelSourceCard taskId={task.id} status={task.status} source={task.channelSource} />
           {task.source && <SourceUpdatesPanel target={{ kind: 'task', id: task.id }} />}
           {task.source && <SourceWritebackPanel target={{ kind: 'task', id: task.id }} />}
@@ -179,6 +180,8 @@ function TaskDetailBody({ task }: { task: Task }) {
             onSave={(next) => saveTaskText(task.id, 'details', next)}
             label={t('NewTaskDialog.taskDetails')}
             hint={t('TaskDetail.goalContextAcceptanceCriteriaImportantFilesMarkdownSupported')}
+            // Written by an analysis and up for the go-ahead to start: shown as written, links and all.
+            preview={!(awaitingStart || (!!task.sourceInvestigationConversationId && task.status === 'pending'))}
           />
         </div>
       </div>

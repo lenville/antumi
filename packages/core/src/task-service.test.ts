@@ -768,6 +768,23 @@ describe('TaskService', () => {
     expect(pastedRule).toMatch(/\/pasted\/[0-9a-f-]{36}\/\*\*\)$/)
   })
 
+  it('points an automatic fix at nothing past the issue text it was let go with', async () => {
+    const repo = initRepo('app')
+    const source = { provider: 'jira', instance: 'default', name: 'Jira', key: 'PROJ-7', url: 'https://acme.atlassian.net/browse/PROJ-7' }
+    const long = { markdown: 'x'.repeat(13_000), fetchedAt: 0, images: [] }
+    const automatic = service.importTask({ title: 'Automatic', agent: 'claude', source, snapshot: long })
+    service.update({ id: automatic.id, repos: [repo] })
+    service.setInvestigationTasks({ ref: () => 'source-fix:first', check() {}, transfer: () => null, beforeDelete() {}, delivered: (task) => task.id === automatic.id })
+    await service.start(automatic.id)
+    expect(told(automatic.id)).toContain('没有附上，不要去原文读取')
+    expect(told(automatic.id)).not.toContain('完整内容见')
+    // One the user carries out goes on pointing at the rest.
+    const attended = service.importTask({ title: 'Attended', agent: 'claude', source: { ...source, key: 'PROJ-8' }, snapshot: long })
+    service.update({ id: attended.id, repos: [repo] })
+    await service.start(attended.id)
+    expect(told(attended.id)).toContain('完整内容见')
+  })
+
   it('puts the issue key of an imported task into its branch, where Jira looks for it', async () => {
     const repo = initRepo('app')
     const source = { provider: 'jira', instance: 'default', name: 'Jira', key: 'PROJ-7', url: 'https://acme.atlassian.net/browse/PROJ-7' }

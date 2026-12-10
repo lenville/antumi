@@ -179,6 +179,23 @@ export function AnalysisStatus({ run, onContinued }: { run: AutoInvestigationRun
 
 // The automatic run of a conversation or of the task it became: where its task is, and a stop for
 // the issue's change in either stage. A core without source-run-reconcile tells of the task alone.
+// Whether an analysis's task waits on the user's go-ahead to start: then what its agent would read
+// is shown whole, as written (SourceSnapshotCard), whatever state the task itself is in.
+export function useAwaitingStart(id: string | null): boolean {
+  const rpc = useCore((state) => state.rpc)
+  const [awaiting, setAwaiting] = useState(false)
+  useEffect(() => {
+    setAwaiting(false)
+    if (!id || !rpc?.features.includes('source-auto-fix')) return
+    let live = true
+    const take = (info: SourceFixInfo | null | undefined) => { if (live) setAwaiting(info?.state === 'waiting-user' && info.approval === 'start') }
+    void rpc.call('sources.fix', { id }).then(take, () => {})
+    const unsubscribe = rpc.on('sources.autoInvestigationChanged', ({ run }) => { if (run?.id === id) take(run.fix) })
+    return () => { live = false; unsubscribe() }
+  }, [rpc, id])
+  return awaiting
+}
+
 export function ConversationSourceFix({ id, showTaskLink, approvable = false }: { id: string; showTaskLink?: boolean; approvable?: boolean }) {
   const rpc = useCore((state) => state.rpc)
   const [info, setInfo] = useState<SourceFixInfo | null>(null)
