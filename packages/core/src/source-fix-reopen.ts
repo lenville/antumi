@@ -44,7 +44,8 @@ export function sourceFixReopener(deps: Deps): (task: Task, step: Reopen) => Pro
     }
     // What was said on the issue, its images only told of: anyone may have written there.
     try {
-      const delivery = await updates.send(target, step.requestId, Number.MAX_SAFE_INTEGER, { intro: reworkIntro(step.from, step.to), images: () => false })
+      // Only the comments the user let go, as they read when they did.
+      const delivery = await updates.send(target, step.requestId, Number.MAX_SAFE_INTEGER, { intro: reworkIntro(step.from, step.to), images: () => false, approved: step.comments ?? {} })
       return sourceRunSent(delivery.state)
     } catch (error) {
       if (!(error instanceof Rejection && error.reason === 'source-no-new-comments')) throw error

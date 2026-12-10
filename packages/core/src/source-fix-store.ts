@@ -12,7 +12,8 @@ import { HandoffFacts } from './source-rework'
 // tries: failed tries so far; retryAt: when the next is due after one failed.
 const Reopen = z.discriminatedUnion('kind', [
   // at: when the issue was seen sent back; the comments are synced past it before the go-ahead goes.
-  z.object({ kind: z.literal('rework'), ref: z.string(), requestId: z.string().uuid(), from: z.string(), to: z.string(), at: z.number().optional(), tries: z.number().int().nonnegative(), retryAt: z.number().optional() }),
+  // comments: the issue's comments the user let go to the agent, by a digest of what each said then.
+  z.object({ kind: z.literal('rework'), ref: z.string(), requestId: z.string().uuid(), from: z.string(), to: z.string(), at: z.number().optional(), tries: z.number().int().nonnegative(), retryAt: z.number().optional(), comments: z.record(z.string(), z.string()).optional() }),
   // more: how many failed checks or reviews there were past the ids named.
   z.object({ kind: z.literal('pull'), ref: z.string(), repoPath: z.string(), number: z.number().int().positive(), handoff: z.enum(['checks', 'reviews']), ids: z.array(z.string()).max(100), more: z.number().int().nonnegative().optional(), tries: z.number().int().nonnegative(), retryAt: z.number().optional() })
 ])
@@ -23,7 +24,8 @@ const Handbacks = z.object({ counts: z.record(z.string(), z.number().int().nonne
 
 const Record = SourceFixInfo.extend({ id: z.string().uuid(), attempts: z.number().int().nonnegative(), revision: z.string().nullable(), transferred: z.boolean().optional(), reportAt: z.number().optional(), awaitsAnswer: z.boolean().optional(), awaitsReply: z.boolean().optional(),
   // The user let the task start, and let the revision named go out (approve).
-  startApproved: z.boolean().optional(), deliverApproved: z.string().optional(),
+  // The start the user let go, by what they saw (startKey): true is an earlier version's, which names nothing.
+  startApproved: z.union([z.boolean(), z.string()]).optional(), startKey: z.string().optional(), deliverApproved: z.string().optional(),
   // What a delivery waiting on the user would let go: the checked revision and the report it sends.
   deliverKey: z.string().optional(),
   proposal: SourceTaskProposal.optional(), startFacts: SourceRunFacts.optional().catch(undefined), startPending: z.boolean().optional(), interrupted: z.boolean().optional(), continueRef: z.string().optional(),

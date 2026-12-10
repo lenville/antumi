@@ -240,6 +240,13 @@ describe('after the handover, wired as core runs it', () => {
       pulls: (current) => prStore.list(current.id),
       accept: (current) => { taskService.acceptFinished(current.id) },
       now: () => clock,
+      // As main.ts reads what a rework would send for the user's go-ahead, read again where it is behind.
+      reworkComments: (current, since) => {
+        const target = { kind: 'task' as const, id: current.id }
+        const pending = updates.pending(target, since)
+        if (!pending.synced) void updates.refresh(target).catch(() => {}).finally(() => fixes.refreshSeen(current.id))
+        return pending
+      },
       // As main.ts sends what is owed: the reopener it builds, the task going on as resumeChat does.
       reopen: sourceFixReopener({
         session: () => 'session',
@@ -307,10 +314,14 @@ describe('after the handover, wired as core runs it', () => {
     clock += OBSERVE_INTERVAL_MS
     await fixes.tick()
     expect(chat).toEqual([])
-    expect(fixStore.get(runId)).toMatchObject({ state: 'working', reopen: { tries: 1 }, message: expect.stringContaining('事项的评论没能同步') })
+    // Not to be let go before what QA wrote is read: the go-ahead waits for it.
+    expect(fixStore.get(runId)).toMatchObject({ state: 'waiting-user', approval: 'start' })
+    expect(() => fixes.approve(runId, 'start', fixStore.get(runId)!.startKey)).toThrow('还在读取')
     commentsDown = false
     clock += 60_000
-    await fixes.tick(); await settled()
+    // The user going ahead again reads the issue, and the card then names what came.
+    expect(() => fixes.approve(runId, 'start', fixStore.get(runId)!.startKey)).toThrow('还在读取')
+    await settled(); await fixes.tick(); await settled()
     expect(chat).toHaveLength(1)
     expect(chat[0]?.text).toContain('Still broken on Safari')
   })

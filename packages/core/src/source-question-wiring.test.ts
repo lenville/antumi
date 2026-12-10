@@ -153,7 +153,8 @@ describe('asking on the issue, wired as core runs it', () => {
     if (woken.kind !== 'wake') throw new Error('expected a wake')
     expect(await loop.deliver(woken.question)).toBe(true)
     expect(chat).toHaveLength(1)
-    expect(chat[0]).toMatchObject({ requestId: woken.question.requestId, commentIds: ['c-2', 'c-3'] })
+    // Only whom the question may hear from: the passer's comment waits for the user.
+    expect(chat[0]).toMatchObject({ requestId: woken.question.requestId, commentIds: ['c-3'] })
     expect(chat[0]?.text.startsWith(REPLY_INTRO)).toBe(true)
     expect(loop.state(subject())).toMatchObject({ kind: 'answered' })
     expect(await loop.deliver(woken.question)).toBe(true)

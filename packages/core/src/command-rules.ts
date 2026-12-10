@@ -182,10 +182,12 @@ export function wrappedShellScript(words: readonly string[], platform?: NodeJS.P
   const [shell = '', ...rest] = words
   const script = rest.at(-1)
   if (!script) return null
-  const flags = rest.slice(0, -1).map((flag) => flag.toLowerCase())
+  // Read as each shell reads them: bash's -C is noclobber, and `bash -C pwd` runs ./pwd as a script.
+  const given = rest.slice(0, -1)
+  const flags = given.map((flag) => flag.toLowerCase())
   const last = flags.at(-1)
   const wrapped = POSIX_SHELL.test(shell)
-    ? (flags.length === 1 && (last === '-lc' || last === '-c')) || (flags.length === 2 && flags[0] === '-l' && last === '-c')
+    ? (given.length === 1 && (given[0] === '-lc' || given[0] === '-c')) || (given.length === 2 && given[0] === '-l' && given[1] === '-c')
     : platform !== undefined && platform !== 'win32' ? false
     : POWERSHELL.test(shell) ? (last === '-command' || last === '-c') && flags.slice(0, -1).every((flag) => /^-(?:nologo|noprofile|noninteractive)$/.test(flag))
       : CMD.test(shell) ? last === '/c' && flags.every((flag) => /^\/[dsc]$/.test(flag))

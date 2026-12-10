@@ -23,6 +23,8 @@ type Options = {
   trust(paths: string[]): Promise<unknown>
   // What else the conversation handed out and has open (its tasks), counted against the same limit.
   openElsewhere?(id: string): number
+  // A conversation that may hand nothing out, whatever its agent may (an automatic task).
+  held?(conversation: Conversation): boolean
 }
 
 // A chat's request becomes an ordinary task; SquadService remains the sole team scheduler.
@@ -83,7 +85,7 @@ export class SquadCallService {
     if (this.options.quota(member).state === 'exhausted') throw new Rejection('agent-quota-exhausted', `${member.name} 的额度已用完，请改派其他成员或等待额度恢复`)
   }
   private eligible(parent: Conversation): boolean {
-    return canDelegate(parent, Boolean(parent.taskId && this.tasks.get(parent.taskId).squadId), parent.profile ? this.profiles.saved(parent.profile.id) : null)
+    return !this.options.held?.(parent) && canDelegate(parent, Boolean(parent.taskId && this.tasks.get(parent.taskId).squadId), parent.profile ? this.profiles.saved(parent.profile.id) : null)
   }
   targets(id: string): SquadCallTarget[] {
     const parent = this.chats.get(id)

@@ -199,9 +199,10 @@ const READ_ONLY_GH_READS = {
   issue: ['view', 'list', 'status'], pr: ['view', 'list', 'status', 'diff', 'checks'], run: ['view', 'list'],
   release: ['view', 'list'], repo: ['view'], label: ['list']
 }
-const READ_ONLY_GH_NAMES = 'repo|limit|state|label|author|assignee|search|json|jq|base|head|branch|sort|order|owner|match|language|created|updated|visibility|topic|stars|user|app|status|event|workflow|commit|mention|milestone|reviewer|color'
+// No --search (-S): a list's query goes to GitHub as the search does.
+const READ_ONLY_GH_NAMES = 'repo|limit|state|label|author|assignee|json|jq|base|head|branch|sort|order|owner|match|language|created|updated|visibility|topic|stars|user|app|status|event|workflow|commit|mention|milestone|reviewer|color'
 const READ_ONLY_GH = readOnlyOptions('', [
-  '--', '-R', '-L', '-s', '-l', '-a', '-A', '-S', '-c', '-q', '-B', '-H', '-b', '-u',
+  '--', '-R', '-L', '-s', '-l', '-a', '-A', '-c', '-q', '-B', '-H', '-b', '-u',
   '--comments', '--log', '--log-failed', '--name-only', '--patch', '--required', '--include-prs', '--archived', '--exit-status',
   ...READ_ONLY_GH_NAMES.split('|').map((name) => '--' + name)
 ], [new RegExp('^--(' + READ_ONLY_GH_NAMES + ')=')])
@@ -240,7 +241,8 @@ function readOnlyUniq(args) {
 }
 
 // diff -l (--paginate) runs its output through pr, and GNU diff before 3.4 took --p for it.
-const READ_ONLY_DIFF = (word) => !/^-[^-]*l/.test(word) && !/^--p/.test(word)
+// Nor -X- (its exclude patterns from the input).
+const READ_ONLY_DIFF = (word) => !/^-[^-]*l/.test(word) && !/^--p/.test(word) && !/^-[^-]*X-$/.test(word)
 
 // tail +1f f is tail -f in BSD's old syntax, which never ends: a + word only as -n's or -c's value.
 const READ_ONLY_TAIL_WORDS = (args) => args.every((word, index) => !word.startsWith('+') || args[index - 1] === '-n' || args[index - 1] === '-c')
@@ -283,7 +285,8 @@ const READ_ONLY_RG_INPUT = (args) => args.includes('--files') || args.includes('
 // waits on the console), and a PowerShell drive (env:GH_TOKEN, HKLM:\...) but a disk's (C:).
 function readOnlyWindowsDevice(word) {
   if (/^[a-z][a-z0-9]+:/i.test(word.slice(word.indexOf('=') + 1))) return true
-  return word.split(/[\\/=]/).some((segment) => /^(con|prn|aux|nul|conin\$|conout\$|com[0-9]|lpt[0-9])(\..*)?$/i.test(segment.trim()))
+  // A drive before it (C:CON) or a space before its extension (CON .txt) names the device too.
+  return word.split(/[\\/=]/).some((segment) => /^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i.test(segment.replace(/^[a-z]:/i, '').split('.')[0].trim()))
 }
 
 // Spelled in any case too: /DEV/zero is /dev/zero on a volume that ignores case (macOS's own).
@@ -304,13 +307,29 @@ function readOnlySystemFile(given) {
 // Each reading tool, and the options it may be given (any, for those with none that writes or runs
 // anything), with a check of its words where the options are not enough.
 const READ_ONLY_TOOLS = {
-  ls: { options: READ_ONLY_ANY }, cat: { options: READ_ONLY_ANY, input: readOnlyInput(1) },
-  head: { options: READ_ONLY_ANY, input: readOnlyInput(1, ['-n', '-c', '--lines', '--bytes']) }, wc: { options: READ_ONLY_ANY, input: readOnlyInput(1) },
-  stat: { options: READ_ONLY_ANY }, du: { options: READ_ONLY_ANY }, df: { options: READ_ONLY_ANY }, which: { options: READ_ONLY_ANY },
+  // Where a tool reads its input given no file, its options are its own, each whole: an option of
+  // another tool, or one cut short (head --line 1, which GNU reads as --lines), may make a file of
+  // a value and leave nothing to read but the input.
+  ls: { options: READ_ONLY_ANY },
+  cat: { options: readOnlyOptions('benstuvAET', ['--', '--number', '--number-nonblank', '--squeeze-blank', '--show-all', '--show-ends', '--show-tabs', '--show-nonprinting'], []), input: readOnlyInput(1) },
+  head: {
+    options: readOnlyOptions('qv', ['--', '-n', '-c', '--lines', '--bytes', '--quiet', '--silent', '--verbose'], [/^-[nc]?-?\d+[bkmKMG]?$/, /^--(lines|bytes)=-?\d+[bkmKMG]?$/]),
+    input: readOnlyInput(1, ['-n', '-c', '--lines', '--bytes'])
+  },
+  wc: { options: readOnlyOptions('clmwL', ['--', '--bytes', '--chars', '--lines', '--words', '--max-line-length'], []), input: readOnlyInput(1) },
+  stat: { options: READ_ONLY_ANY }, du: { options: (word) => !/^-[^-]*X-$/.test(word) }, df: { options: READ_ONLY_ANY }, which: { options: READ_ONLY_ANY },
   basename: { options: READ_ONLY_ANY }, dirname: { options: READ_ONLY_ANY }, realpath: { options: READ_ONLY_ANY },
   readlink: { options: READ_ONLY_ANY }, pwd: { options: READ_ONLY_ANY }, uname: { options: READ_ONLY_ANY },
-  whoami: { options: READ_ONLY_ANY }, cut: { options: READ_ONLY_ANY, input: readOnlyInput(1, ['-d', '-f', '-b', '-c', '--delimiter', '--fields', '--bytes', '--characters', '--output-delimiter']) },
-  tr: { options: READ_ONLY_ANY, input: () => false }, cmp: { options: READ_ONLY_ANY, input: readOnlyInput(2, ['-n', '-i', '--bytes', '--ignore-initial']) },
+  whoami: { options: READ_ONLY_ANY },
+  cut: {
+    options: readOnlyOptions('nswz', ['--', '-d', '-f', '-b', '-c', '--delimiter', '--fields', '--bytes', '--characters', '--output-delimiter',
+      '--complement', '--only-delimited', '--zero-terminated'], [/^-[bcf][0-9,-]+$/, /^-d.+$/, /^--(delimiter|fields|bytes|characters|output-delimiter)=/]),
+    input: readOnlyInput(1, ['-d', '-f', '-b', '-c', '--delimiter', '--fields', '--bytes', '--characters', '--output-delimiter'])
+  },
+  tr: { options: READ_ONLY_ANY, input: () => false }, cmp: {
+    options: readOnlyOptions('bhlsxz', ['--', '-n', '-i', '--bytes', '--ignore-initial', '--print-bytes', '--quiet', '--silent', '--verbose'], [/^-[ni]\d[\d:kKMG]*$/, /^--(bytes|ignore-initial)=[\d:kKMG]+$/]),
+    input: readOnlyInput(2, ['-n', '-i', '--bytes', '--ignore-initial'])
+  },
   diff: { options: READ_ONLY_DIFF }, echo: { options: READ_ONLY_ANY }, true: { options: READ_ONLY_ANY },
   // Not -f or -F: they never end.
   tail: { options: readOnlyOptions('qvr', ['--', '-n', '-c', '--quiet', '--silent', '--verbose'], [/^-[nc]?\+?\d+[bkmKMG]?$/, /^--(lines|bytes)=\+?\d+$/]), words: READ_ONLY_TAIL_WORDS, input: readOnlyInput(1, ['-n', '-c', '--lines', '--bytes']) },

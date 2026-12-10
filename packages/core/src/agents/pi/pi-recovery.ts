@@ -33,7 +33,8 @@ export async function preparePiRecovery(stage: AgentStage, launch: AgentLaunch):
     if (models !== undefined) await writePrivateFile(path.join(home, 'models.json'), models)
   }
   return {
-    args: ['--no-extensions', '--extension', 'builtin:mcp', '--no-approve', '--session-dir', sessions, '--extension', await writePiExtension(stage)],
+    // As the first start was: a run nobody watches makes no network call of its own at start either.
+    args: ['--no-extensions', '--extension', 'builtin:mcp', '--no-approve', ...(launch.unwatched ? ['--offline'] : []), '--session-dir', sessions, '--extension', await writePiExtension(stage)],
     env: { PI_CODING_AGENT_DIR: home }
   }
 }

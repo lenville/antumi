@@ -83,7 +83,7 @@ type UnattendedRun = { mode?: UnattendedMode; permission: ChatPermissionMode; re
 function heldRun({ permission, reads, waits }: { permission: ChatPermissionMode; reads?: 'only'; waits?: true }): UnattendedRun {
   return { permission, ...(reads ? { mode: 'acceptEdits' as const, reads } : {}), ...(waits ? { waits } : {}) }
 }
-type AutomaticInvestigationHooks = { owns(id: string): boolean; takeover(id: string): void; unattended?(id: string): UnattendedRun | null }
+type AutomaticInvestigationHooks = { owns(id: string): boolean; takeover(id: string): void; unattended?(id: string): UnattendedRun | null; fenced?(id: string): UnattendedRun | null }
 // A saved agent's notes from earlier runs, as its conversation's agent is given them (agent-memory-note.ts).
 // prepare: before a start, the note that process gets, at most `room` long; tools: whether its
 // agent has Antumi's tools to write to its memory with. given: what the conversation's process was
@@ -2161,7 +2161,7 @@ export class ConversationService {
     // A run nobody watches that may only read gets the read-only tools too: its approvals are
     // answered by what it launched with (see answerUnattended), so a server started showing all
     // its tools never has one let through unasked.
-    const run = this.unattended.get(id) ?? this.automaticInvestigation?.unattended?.(id)
+    const run = this.fences(id)
     // Nobody watching what it reads go through: only an agent whose project configuration, plugins
     // and own servers Antumi can keep from running (launch.unwatched) starts so.
     if (run?.reads && !UNWATCHED_AGENTS.has(agent)) {
@@ -2524,9 +2524,16 @@ export class ConversationService {
   // and the shell to what they say (numbered from 0: an agent that filters its commands' environment
   // may not pass the ones before), and one nobody watches none of the agent's own servers.
   private readingStage(conversation: Conversation, stage: ConversationStage, chat: ChatStage): ChatStage {
-    const run = this.unattended.get(conversation.id) ?? this.automaticInvestigation?.unattended?.(conversation.id)
+    const run = this.fences(conversation.id)
     if (!userMcpReadOnly(conversation, stage) && !run?.reads) return chat
     return { ...chat, options: { ...chat.options, commandEnv: readOnlyAgentEnv({}), ...(run?.reads ? { unwatched: true } : {}) } }
+  }
+
+  // The fences a run nobody watches starts with: an automatic investigation's for as long as it is
+  // the source's, stopped and waiting on the user included (it goes on unwatched once they let it).
+  private fences(id: string): UnattendedRun | null {
+    const automatic = this.automaticInvestigation
+    return this.unattended.get(id) ?? (automatic?.fenced ? automatic.fenced(id) : automatic?.unattended?.(id)) ?? null
   }
 
   private delegatesFrom(conversation: Conversation): boolean {
@@ -2556,7 +2563,7 @@ export class ConversationService {
     const chosen = this.store.chatOptions(conversation.id)
     // Locked down for an asker: the channel it answers, whose tools and prompt it runs with.
     const locked = isLocked(conversation) ? conversation.channel : null
-    const reading = this.unattended.get(conversation.id) ?? this.automaticInvestigation?.unattended?.(conversation.id)
+    const reading = this.fences(conversation.id)
     const served = locked ? this.channelTools?.mcp(conversation.id) : this.mcp?.(conversation.id)
     const mcp = served && reading?.reads ? readingMcp(served) : served
     let permissionMode = isHelper(conversation) && chosen.permissionMode && !helperAllowsMode(chosen.permissionMode) ? 'ask' : chosen.permissionMode

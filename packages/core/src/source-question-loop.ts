@@ -44,7 +44,7 @@ type Deps = {
   own(source: TaskSource): ReadonlySet<string>
   // Sends the target's comments up to a sequence to its agent, under a request id that makes a
   // second call the same delivery (SourceUpdates.send): the batch that went, or went before.
-  send(target: SourceUpdateTarget, requestId: string, through: number, options: Required<SendOptions>): Promise<Pick<SourceDelivery, 'state' | 'commentIds' | 'error'>>
+  send(target: SourceUpdateTarget, requestId: string, through: number, options: SendOptions & Required<Pick<SendOptions, 'intro' | 'images' | 'only'>>): Promise<Pick<SourceDelivery, 'state' | 'commentIds' | 'error'>>
   // Whether a batch that went to the agent holds the comment (SourceUpdates.delivered).
   delivered(target: SourceUpdateTarget, commentId: string): boolean
   events?: SourceRunEvents
@@ -219,9 +219,10 @@ export class SourceQuestionLoop {
     let failure: string | null = null
     try {
       const { responders } = this.deps.options(current.source.provider, current.source.instance)
-      // Only images from whom the question may hear from go with no one looking; others' are told of.
+      // Only what the question may hear from goes, images included: the user let the question out,
+      // not whatever else anyone wrote under it, which waits for them.
       const images = (comment: StoredComment) => heard(comment, current, { responders: responders ?? [] })
-      const batch = await this.deps.send(current.target, current.requestId, wake.sequence, { intro: REPLY_INTRO, images })
+      const batch = await this.deps.send(current.target, current.requestId, wake.sequence, { intro: REPLY_INTRO, images, only: images })
       if (!sourceRunSent(batch.state)) failure = batch.error ?? NOT_SENT[batch.state] ?? '没有发出'
       // In: but only the batch that holds the reply answers the question.
       else if (!batch.commentIds.includes(wake.commentId) && !this.deps.delivered(current.target, wake.commentId)) failure = '回复不在送出的评论里'

@@ -9,7 +9,8 @@ export class ApprovingFixService extends SourceFixService {
     let self: SourceFixService | null = null
     super(store, { ...deps, changed: (id, info) => {
       deps.changed(id, info)
-      if (self && info.state === 'waiting-user' && info.approval) self.approve(id, info.approval, info.revision)
+      // What is not yet there to approve (comments still being read) is approved once it is.
+      if (self && info.state === 'waiting-user' && info.approval) try { self.approve(id, info.approval, info.revision) } catch { /* asked again when it changes */ }
     } })
     self = this
   }

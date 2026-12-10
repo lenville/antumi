@@ -8,6 +8,9 @@ const agents = (launch: Parameters<typeof opencodeConfig>[0]) => JSON.parse(open
 describe('OpenCode config Antumi adds', () => {
   it('adds a read-only agent that edits nothing and asks before running anything', () => {
     expect(agents({})[OPENCODE_READ_ONLY_AGENT]).toEqual(expect.objectContaining({ mode: 'primary', permissions: [
+      { action: '*', resource: '*', effect: 'ask' },
+      ...['read', 'grep', 'glob', 'list', 'todoread', 'todowrite', 'question', 'antumi_*'].map((action) => ({ action, resource: '*', effect: 'allow' })),
+      { action: 'task', resource: '*', effect: 'deny' },
       { action: 'edit', resource: '*', effect: 'deny' },
       { action: 'shell', resource: '*', effect: 'ask' },
       { action: 'external_directory', resource: '*', effect: 'ask' },

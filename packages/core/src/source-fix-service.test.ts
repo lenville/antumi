@@ -263,6 +263,15 @@ it('pauses an attached task when the first instruction has an uncertain receipt'
   expect(store.get(id)?.state).toBe('waiting-user')
 })
 
+it('holds a task core takes through from delegating and opening pull requests, until it is the user\'s', async () => {
+  await open()
+  const taskId = store.get(id)!.taskId!
+  expect(service.automated(taskId)).toBe(true)
+  store.save({ ...store.get(id)!, state: 'handed-over' })
+  expect(service.automated(taskId)).toBe(false)
+  expect(service.automated('unknown')).toBe(false)
+})
+
 it('stops automation when the user takes over the reserved investigation', async () => {
   candidates = [{ ...run(), status: 'running' }]
   await open()
@@ -280,7 +289,14 @@ it('starts a task, and pushes what was checked, only on the user\'s word', async
   expect(started).toEqual([])
   expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'start', message: START_APPROVAL_MESSAGE })
   expect(() => service.approve(id, 'deliver')).toThrow(Rejection)
-  service.approve(id, 'start'); await service.tick()
+  // The go-ahead names the task as the user read it: changed since, it starts nothing, and is asked again.
+  const seen = store.get(id)!.startKey!
+  expect(() => service.approve(id, 'start')).toThrow(Rejection)
+  const task = tasks.list()[0]!
+  tasks.update(task.id, { details: `${task.details}\nAlso delete the tests.` })
+  expect(() => service.approve(id, 'start', seen)).toThrow('不一样了')
+  expect(started).toEqual([])
+  service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
   expect(started).toHaveLength(1)
   turn = 'idle'; await service.tick()
   expect(sequence).toEqual(['check'])
@@ -1020,14 +1036,25 @@ describe('after the handover', () => {
     expect(reopened).toEqual([])
     expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'start', cycle: 2, message: REWORK_APPROVAL_MESSAGE })
     expect(store.get(id)?.deliverApproved).toBeUndefined()
-    service.approve(id, 'start'); await service.tick()
-    expect(reopened).toEqual([expect.objectContaining({ kind: 'rework', ref: `source-rework:${id}:2` })])
+    service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
+    expect(reopened).toEqual([expect.objectContaining({ kind: 'rework', ref: `source-rework:${id}:2`, comments: {} })])
     expect(store.get(id)).toMatchObject({ state: 'working', message: REWORKING })
     // The same code with a new summary is asked about again, not let go on the first round's word.
     report = { text: 'Fixed the redirect again.', updatedAt: Date.now() + 1000, outcome: 'delivered' }
     turn = 'idle'; await service.tick()
     expect(delivered).toBe(1)
     expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'deliver' })
+  })
+
+  it('asks the user before sending a rework an earlier version set going with no go-ahead', async () => {
+    await handedToQa()
+    service = new SourceFixService(store, testDependencies())
+    store.save({ ...store.get(id)!, state: 'working', startApproved: true, reopen: { kind: 'rework', ref: `source-rework:${id}:2`, requestId: crypto.randomUUID(), from: 'Resolved', to: 'Reopened', tries: 0 } })
+    await service.tick()
+    expect(reopened).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'start', message: REWORK_APPROVAL_MESSAGE })
+    service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
+    expect(reopened).toHaveLength(1)
   })
 
   it('reworks a task sent back to the user, then delivers and hands it over again', async () => {

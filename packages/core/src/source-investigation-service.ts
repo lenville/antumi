@@ -63,6 +63,7 @@ type Deps = {
 }
 const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000]
 const QUEUED = new Set(['queued', 'retry-wait'])
+type InvestigationAnswering = { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'only'; waits?: true }
 const ACTIVE = new Set(['preparing', 'running'])
 const CONNECTION_BLOCKED = new Set(['source-auth-failed', 'source-not-configured', 'source-bad-query', 'source-invalid-settings'])
 const READ_ONLY_UNSUPPORTED = 'agent-read-only-unsupported'
@@ -345,11 +346,23 @@ export class SourceInvestigationService {
     return !!run && ACTIVE.has(run.status)
   }
   // Keep the approval policy of already-started read-only investigations.
-  unattended(id: string): { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'only'; waits?: true } | null {
+  unattended(id: string): InvestigationAnswering | null {
     const run = this.store.run(id)
-    const config = run?.config
     // Waiting on a reply on the issue is still unattended: the reply starts its turn before the run runs again.
-    if (!run || !config?.agent || !(ACTIVE.has(run.status) || (run.status === 'waiting-user' && (run.reason === 'user-input' || run.reason === SOURCE_RUN_AWAITING_REPLY)))) return null
+    if (!run || !(ACTIVE.has(run.status) || (run.status === 'waiting-user' && (run.reason === 'user-input' || run.reason === SOURCE_RUN_AWAITING_REPLY)))) return null
+    return this.answering(run)
+  }
+  // What its agent starts with for as long as the run is the source's, waiting on the user included:
+  // an agent started again where it stopped reads the same issue anyone may write, and goes on
+  // unwatched once the user lets it, so it starts as one (going on, or reattached after a restart).
+  fenced(id: string): InvestigationAnswering | null {
+    const run = this.store.run(id)
+    return run && this.managed(id) ? this.answering(run) : null
+  }
+  private answering(run: InvestigationRun): InvestigationAnswering | null {
+    const id = run.id
+    const config = run.config
+    if (!config?.agent) return null
     const conversation = this.deps.getConversation(id)
     const selected = ChatPermissionMode.safeParse(conversation?.chatOptions?.permissionMode).data
     if (conversation?.workspaceReadOnly) return { mode: 'acceptEdits', permission: selected ?? agentDescriptor(config.agent).readOnlyMode, reads: 'only' }

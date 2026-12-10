@@ -35,6 +35,8 @@ export const OPENCODE_AUTO_AGENT = 'antumi-auto'
 export const OPENCODE_BYPASS_AGENT = 'antumi-bypass'
 
 const rule = (action: string, effect: 'allow' | 'ask' | 'deny', resource = '*') => ({ action, resource, effect })
+// OpenCode's tools that only read, or only keep the session's own list or ask the user.
+const OPENCODE_READ_TOOLS = ['read', 'grep', 'glob', 'list', 'todoread', 'todowrite', 'question']
 
 // The provider as OpenCode names it, and its models under it.
 const DEFAULT_OUTPUT = 16_384
@@ -113,8 +115,15 @@ export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass
       [OPENCODE_READ_ONLY_AGENT]: {
         description: 'Read-only: reads files and answers; edits nothing (Antumi)',
         mode: 'primary',
-        // Fetching a page or searching asks too: Antumi answers for a run nobody watches, refusing it.
-        permissions: [rule('edit', 'deny'), rule('shell', 'ask'), rule('external_directory', 'ask'), rule('webfetch', 'ask'), rule('websearch', 'ask'), rule('codesearch', 'ask'), ...readable]
+        // Everything asks but what only reads (OpenCode lets any tool it does not name, and the
+        // servers of the user's own config, run unasked): Antumi answers for a run nobody watches,
+        // refusing what is not a read. No subagent at all: one runs with its own rules, which let
+        // it run commands and fetch pages. The last rule that matches decides.
+        permissions: [
+          rule('*', 'ask'), ...OPENCODE_READ_TOOLS.map((tool) => rule(tool, 'allow')), rule(`${RESERVED_MCP_SERVER_NAME}_*`, 'allow'),
+          rule('task', 'deny'), rule('edit', 'deny'), rule('shell', 'ask'), rule('external_directory', 'ask'),
+          rule('webfetch', 'ask'), rule('websearch', 'ask'), rule('codesearch', 'ask'), ...readable
+        ]
       },
       [OPENCODE_AUTO_AGENT]: {
         description: 'Automatic: edits and runs commands in the project; never reaches outside it (Antumi)',

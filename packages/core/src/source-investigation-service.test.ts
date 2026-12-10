@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, type SourceDelivery, type SourceIssue, type SourceOutcome, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
+import { AgentProfile, AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SOURCE_RUN_STOPPED, type SourceDelivery, type SourceIssue, type SourceOutcome, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
@@ -623,8 +623,13 @@ describe('automatic source investigations', () => {
     await service.tick()
     expect(store.run(id)?.status).toBe('waiting-user')
     expect(service.unattended(id)).toEqual(reads)
+    // Stopped for the user: answered for nobody, but an agent started again starts fenced.
+    store.saveRun({ ...store.run(id)!, status: 'waiting-user', reason: SOURCE_RUN_STOPPED })
+    expect(service.unattended(id)).toBeNull()
+    expect(service.fenced(id)).toEqual(reads)
     service.takeover(id)
     expect(service.unattended(id)).toBeNull()
+    expect(service.fenced(id)).toBeNull()
     await service.save('demo', 'default', { ...enabled, permissionMode: 'bypass', autoFix: { ...autoFix, enabled: false } })
     await discover('D-1', 'D-2', 'D-3')
     await service.tick()

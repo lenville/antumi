@@ -778,7 +778,9 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
     conversations.refreshDelegation(call.parentId)
     delegationDelivery?.tick()
   }
-}, (id) => terminals.stopForConversation(id), (conversation) => !conversation.taskId || !service.get(conversation.taskId).squadId,
+// An automatic task delegates nothing: the user let its one agent go, none it would start with all
+// its rights besides (each one's pull requests included, which Antumi then opens for them).
+}, (id) => terminals.stopForConversation(id), (conversation) => !conversation.taskId || (!service.get(conversation.taskId).squadId && !service.deliveredByCore(conversation.taskId)),
 {
   ready: () => readyAgents(environment.current(), modelProviders.list(), chatSettings.current().disabledAgents),
   disabled: () => chatSettings.current().disabledAgents,
@@ -984,7 +986,8 @@ squadCalls = new SquadCallService(new SquadCallStore(paths.database), service, s
   disabled: () => chatSettings.current().disabledAgents ?? [],
   quota: (member) => member.profile?.modelProvider ? { state: 'provider', window: null, stale: false } : quotaVerdict(standingUsage.list().find((usage) => usage.agent === member.agent), Date.now(), member.model),
   trust: (projects) => worktreeSetup.requireTrusted(projects),
-  openElsewhere: (id) => taskCalls?.openCount(id) ?? 0
+  openElsewhere: (id) => taskCalls?.openCount(id) ?? 0,
+  held: (conversation) => !!conversation.taskId && service.deliveredByCore(conversation.taskId)
 })
 const teamCalls = squadCalls
 const handedOutTasks = new TaskCallService(new TaskCallStore(paths.database), service, conversations, profiles, {
@@ -1357,6 +1360,18 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     const { dryRun, sharedCounts } = sources.writebackFor(run.provider, run.instance, {}).options
     return { dryRun, sharedCounts }
   },
+  reworkComments: (task, since) => {
+    const target = { kind: 'task' as const, id: task.id }
+    try {
+      const pending = sourceUpdates?.pending(target, since) ?? null
+      // Read now, for the user's next go-ahead, where the return is not yet among what was read.
+      if (pending && !pending.synced) void sourceUpdates?.refresh(target).catch(() => {}).finally(() => sourceFixes?.refreshSeen(task.id))
+      return pending
+    } catch (error) {
+      if (error instanceof Rejection && error.reason === 'source-none') return null
+      throw error
+    }
+  },
   reopen: sourceFixReopener({
     session: (conversationId) => conversations.get(conversationId).sessionId,
     delivered: sourceRunDelivered,
@@ -1391,10 +1406,9 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   revision: sourceFixRevision,
   check: (task) => task.conversationId ? worktreeSetup.check(task.conversationId, task.repos.filter((repo) => !repo.reference).map((repo) => ({ path: repo.path, dir: repo.worktreePath ?? repo.path }))) : Promise.resolve(null),
   repair: async (task, text, ref) => { if (task.conversationId) await sendSourceRunMessage(conversations, task.conversationId, text, ref) },
-  deliver: async (task) => {
+  deliver: async (task, report) => {
     const prs = pullRequests.current
     if (!prs) throw new Error('PR 服务尚未连接')
-    const report = writeback.view({ kind: 'task', id: task.id }).report
     const roots = task.repos.flatMap((repo) => [repo.path, ...(repo.worktreePath ? [repo.worktreePath] : [])]).map((root) => ({ name: path.basename(root), root }))
     const body = redact(withoutMachinePaths([report?.text ?? task.title, report?.verification, task.source ? `来源：${task.source.url}` : ''].filter(Boolean).join('\n\n'), os.homedir(), roots)).text
     return deliverSourceFix(task, {
@@ -1402,12 +1416,13 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
       verify: async () => {
         const expected = sourceFixes?.deliveryRevision(task.id)
         if (!expected || await sourceFixRevision(task) !== expected) throw new Rejection('source-fix-changed', '任务已被接手或检查后的代码发生变化')
+        // A summary saved after the user let this one go is not theirs to have sent: asked again.
+        if (writeback.view({ kind: 'task', id: task.id }).report?.updatedAt !== report.updatedAt) throw new Rejection('source-fix-changed', '确认交付后 Agent 又改了总结')
       },
       since: async (repo) => repo.worktreePath && repo.start?.commit ? gitOrNull(repo.worktreePath, ['rev-list', '--count', `${repo.start.commit}..HEAD`]) : null
     })
   },
-  finish: (task, { urls, local }) => {
-    const report = writeback.view({ kind: 'task', id: task.id }).report
+  finish: (task, { urls, local }, report) => {
     const summary = (report?.text ?? task.title).slice(0, 300)
     const lines = [summary]
     for (const url of urls) if ([...lines, url].join('\n').length <= SOURCE_REPORT_LIMIT) lines.push(url)
@@ -1424,7 +1439,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
 })
 
 service.setInvestigationTasks({
-  delivered: (task) => !!sourceFixes?.taskRun(task.id),
+  delivered: (task) => !!sourceFixes?.automated(task.id),
   ref: (task) => {
     const run = sourceFixes?.taskRun(task.id)
     return run ? `source-fix:${run}` : `source-draft-start:${task.id}`

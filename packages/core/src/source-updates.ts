@@ -22,7 +22,11 @@ const POLL_MS = 15 * 60_000
 export const QUESTION_POLL_MS = 2 * 60_000
 // What waits on an issue's replies (SourceQuestionLoop): which targets to read sooner, and word of
 // each sync, with when it started, so a question's post can be looked for among what it brought.
-export type SendOptions = { intro?: string; images?: (comment: StoredComment) => boolean }
+// approved: the only comments that may go, by commentDigest when the user let them; one said otherwise since stops the send.
+// only: the comments that may go at all; the others stay unsent.
+export type SendOptions = { intro?: string; images?: (comment: StoredComment) => boolean; approved?: Readonly<Record<string, string>>; only?: (comment: StoredComment) => boolean }
+// What a comment says, as the user saw it: edited since, it is another comment.
+export const commentDigest = ({ sequence: _sequence, ...comment }: StoredComment) => createHash('sha256').update(JSON.stringify(comment)).digest('hex').slice(0, 32)
 export type SourceUpdateQuestions = { awaiting(): readonly SourceUpdateTarget[]; synced(targets: readonly SourceUpdateTarget[], startedAt: number): void }
 
 export class SourceUpdates {
@@ -148,6 +152,15 @@ export class SourceUpdates {
     return { target, item, comments, deliveries, reserved }
   }
   summary(target: SourceUpdateTarget): SourceUpdateSummary { return this.summaryOf(this.owner(target)) }
+  // The comments a send would hand the target's agent now, by what each says, and whether the issue
+  // was read since `since` (a source that keeps no comments always was).
+  pending(target: SourceUpdateTarget, since: number): { synced: boolean; comments: Record<string, string> } {
+    const owner = this.owner(target)
+    const connection = this.sources.updateConnection(owner.source)
+    const { item, comments, reserved } = this.records(owner)
+    const synced = !connection?.supported || (item.problem === null && (item.refreshedAt ?? 0) >= since)
+    return { synced, comments: Object.fromEntries(comments.filter((comment) => !reserved.has(comment.id)).map((comment) => [comment.id, commentDigest(comment)])) }
+  }
   // Every comment synced on a target's issue, Antumi's own included, in the order they came.
   comments(target: SourceUpdateTarget): StoredComment[] {
     const record = this.store.target(target)
@@ -419,7 +432,7 @@ export class SourceUpdates {
     this.emit()
     return delivery
   }
-  private async sendNow(target: SourceUpdateTarget, requestId: string, through: number, { intro, images = () => true }: SendOptions): Promise<SourceDelivery> {
+  private async sendNow(target: SourceUpdateTarget, requestId: string, through: number, { intro, images = () => true, approved, only = () => true }: SendOptions): Promise<SourceDelivery> {
     this.reconcile()
     const owner = this.owner(target)
     if (owner.sendBlocker || !owner.conversationId) throw new Rejection('source-update-send-blocked', owner.sendBlocker ?? '任务还没有会话')
@@ -436,7 +449,10 @@ export class SourceUpdates {
       if (delivery.commentIds.some((id) => otherReservations.includes(id))) throw new Rejection('source-comments-already-sent', '这些评论已由其他批次发送或排队')
     }
     if (!delivery) {
-      const candidates = comments.filter((comment) => comment.sequence <= through && !reserved.has(comment.id)).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id, 'en'))
+      if (approved && comments.some((comment) => Object.hasOwn(approved, comment.id) && approved[comment.id] !== commentDigest(comment))) {
+        throw new Rejection('source-comments-changed', '事项评论在你确认后被改过')
+      }
+      const candidates = comments.filter((comment) => comment.sequence <= through && !reserved.has(comment.id) && only(comment) && (!approved || Object.hasOwn(approved, comment.id))).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id, 'en'))
       const selected: StoredComment[] = []
       let bytes = 0
       for (const comment of candidates) {

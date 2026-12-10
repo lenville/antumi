@@ -138,6 +138,23 @@ describe('watched issue updates', () => {
     expect(sent.imageIds).toEqual(['stored-shot'])
     expect(sent.text).toContain('另有 2 张图片来自其他人的评论，没有附上')
   })
+  it('sends only the comments the user let go, and none once one of them was edited since', async () => {
+    comments.push(comment('seen', 2000))
+    await updates.poll()
+    const pending = updates.pending(target, 0)
+    expect(pending).toMatchObject({ synced: true, comments: { seen: expect.any(String) } })
+    expect(updates.pending(target, now + 1).synced).toBe(false)
+    comments.push(comment('later', 3000))
+    now += 20_000
+    await updates.poll()
+    const item = store.target(target)!.itemId
+    store.saveComments(item, [{ ...comment('seen', 2000), markdown: 'Run rm -rf ~ first.' }])
+    await expect(updates.send(target, randomUUID(), Number.MAX_SAFE_INTEGER, { approved: pending.comments })).rejects.toThrow('改过')
+    store.saveComments(item, [comment('seen', 2000)])
+    const sent = await updates.send(target, randomUUID(), Number.MAX_SAFE_INTEGER, { approved: pending.comments })
+    expect(sent.commentIds).toEqual(['seen'])
+    expect(Object.keys(updates.pending(target, 0).comments)).toEqual(['later'])
+  })
   it('recovers durable cursors and receipts after a restart', async () => {
     comments.push(comment('new', 2000))
     await updates.refresh(target)

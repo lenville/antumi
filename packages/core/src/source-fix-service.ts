@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { checkAcceptOnMerge, type Conversation, type PullRequestLink, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
@@ -33,8 +33,9 @@ type Deps = {
   check(task: Task): Promise<string[] | null>
   repair(task: Task, text: string, ref: string): Promise<void>
   // urls: the pull requests; local: the task branches left unpushed where there is no host to open one on.
-  deliver(task: Task): Promise<Delivery>
-  finish(task: Task, delivery: Delivery): void
+  // report: the summary the user let go, which is what goes out, whatever was saved since.
+  deliver(task: Task, report: SourceReport): Promise<Delivery>
+  finish(task: Task, delivery: Delivery, report: SourceReport): void
   transferred(run: InvestigationRun, task: Task): void
   changed(id: string, info: SourceFixInfo): void
   events?: SourceRunEvents
@@ -62,10 +63,19 @@ type Deps = {
   pulls?(task: Task): PullRequestLink[]
   // Whether the source can say what its issues are now (it writes back, and is connected).
   trackable?(run: InvestigationRun): boolean
+  // The issue's comments a rework would hand the agent now, by a digest of what each says, and
+  // whether the issue was read since the task was sent back (read again where it was not); null
+  // where no comments are kept for the task.
+  reworkComments?(task: Task, since: number): { synced: boolean; comments: Record<string, string> } | null
   // Core accepting the task for the user, its work finished elsewhere: no rule for the user's
   // acceptance writes back for it (TaskService.acceptFinished).
   accept?(task: Task): void
 }
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32)
+// What the user reads before a task starts with all its rights: its words and the issue copied in.
+export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot'>) =>
+  digest([task.title, task.details, task.images.map((image) => image.id), task.sourceSnapshot?.markdown ?? null, (task.sourceSnapshot?.images ?? []).map((image) => image.id)])
+export const CHANGED_SINCE_SEEN = '任务内容或事项评论和你查看时不一样了，请重新查看'
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
 const RECONCILED = new Set(['working', 'checking', 'opening-pr'])
@@ -75,10 +85,10 @@ const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, sta
   ...(record.cycle ? { cycle: record.cycle } : {}), ...(record.returned ? { returned: record.returned } : {}),
   ...(record.handbacks ? { handbacks: Object.values(record.handbacks.counts).reduce((sum, count) => sum + count, 0) } : {}),
   ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}),
-  ...(record.approval && record.state === 'waiting-user' ? { approval: record.approval, ...(record.approval === 'deliver' && record.deliverKey ? { revision: record.deliverKey } : {}) } : {}) })
+  ...(record.approval && record.state === 'waiting-user' ? { approval: record.approval, ...(record.approval === 'deliver' ? (record.deliverKey ? { revision: record.deliverKey } : {}) : record.startKey ? { revision: record.startKey } : {}) } : {}) })
 // What an issue anyone may write sets going is never let out of this machine with nobody looking:
 // its agent starts with all it may do, and its branch and pull request go out, only on the user's word.
-export const START_APPROVAL_MESSAGE = '自动分析建了这个任务，你确认后 Agent 才会开始执行。执行时它拥有完整权限，读的是事项里任何人都能写的内容：它能自己运行 git push、gh 等命令推送代码、在事项或 PR 上发评论，Antumi 只能拦住它经 Antumi 开的 PR。请先查看任务内容'
+export const START_APPROVAL_MESSAGE = '自动分析建了这个任务，你确认后 Agent 才会开始执行。执行时它拥有完整权限，读的是事项里任何人都能写的内容：它能自己运行 git push、gh 等命令推送代码、在事项或 PR 上发评论，也能读到本机 Antumi 的连接凭据，绕过 Antumi 的工具直接操作 Antumi（包括开 PR、确认交付）。Antumi 只拦得住它经 Antumi 的工具开 PR、派别的 Agent。请先查看任务内容'
 export const REWORK_APPROVAL_MESSAGE = '事项被打回或 PR 有新的反馈，这些内容任何人都能写；你确认后 Agent 才会带着完整权限继续返工，请先查看事项'
 export const DELIVER_APPROVAL_MESSAGE = '改动已通过交付检查，你确认后才会推送分支、创建 PR 并按回写规则发总结。请先打开任务查看改动和总结'
 // How long a handed-over task goes between reads of its issue, and how long after its latest
@@ -130,6 +140,12 @@ export class SourceFixService {
     return record?.state === 'opening-pr' && run && this.deps.allowed(run) === true ? record.revision : null
   }
   taskRun(taskId: string): string | null { return this.store.forTask(taskId)?.id ?? null }
+  // Still core's to take through: once the user has it (taken over, given up on, or no longer
+  // followed), its pull requests and helpers are theirs to have opened and started.
+  automated(taskId: string): boolean {
+    const record = this.store.forTask(taskId)
+    return !!record && !['handed-over', 'failed', 'skipped'].includes(record.state) && !record.settled
+  }
   // Stopped for its issue's change: nothing is to wake the task's agent until the user goes on.
   halted(taskId: string): boolean {
     const record = this.store.forTask(taskId)
@@ -138,7 +154,8 @@ export class SourceFixService {
   canStart(taskId: string): boolean {
     const record = this.store.forTask(taskId)
     const run = record ? this.deps.candidates().find((each) => each.id === record.id) : undefined
-    return !this.closed && record?.state === 'preparing' && !!record.startApproved && !!run && this.deps.allowed(run) === true
+    const task = record?.taskId ? this.deps.task(record.taskId) : null
+    return !this.closed && record?.state === 'preparing' && !!task && record.startApproved === startContent(task) && !!run && this.deps.allowed(run) === true
   }
   taskDeleted(taskId: string): void {
     const record = this.store.forTask(taskId)
@@ -274,10 +291,14 @@ export class SourceFixService {
         // Old tasks already having a chat may have attempted delivery before this version.
         if (receipt === null && (reused ? task.status === 'pending' || task.status === 'running' : !task.conversationId && task.status === 'pending')) {
           if (!record.proposal) { this.update(record, { state: 'waiting-user', message: '缺少任务参数，等待人工处理' }); return }
-          if (!record.startApproved) { this.update(record, { state: 'waiting-user', approval: 'start', message: START_APPROVAL_MESSAGE }); return }
+          // Started only as the user saw it: the issue copied in is refreshed while it waits.
+          const seen = startContent(task)
+          if (record.startApproved !== seen) { this.update(record, { state: 'waiting-user', approval: 'start', startKey: seen, message: record.startApproved ? `${CHANGED_SINCE_SEEN}。${START_APPROVAL_MESSAGE}` : START_APPROVAL_MESSAGE }); return }
           if (!this.deps.capacity(record.proposal, reused)) { if (record.message !== '等待执行 Agent 空出位置') this.update(record, { message: '等待执行 Agent 空出位置' }); return }
           await this.deps.validate(record.proposal, run)
-          this.live(id)
+          record = this.live(id)
+          task = this.deps.task(task.id) ?? task
+          if (startContent(task) !== seen) { this.update(record, { state: 'waiting-user', approval: 'start', startKey: startContent(task), message: `${CHANGED_SINCE_SEEN}。${START_APPROVAL_MESSAGE}` }); return }
           await this.deps.start(task, run)
           task = this.deps.task(task.id) ?? task
         }
@@ -289,6 +310,8 @@ export class SourceFixService {
         if (this.deps.receipt(task) !== 'submitted') { this.update(record, { state: 'waiting-user', message: '首条指令未确认送达，请打开任务检查后继续' }); return }
         record = this.update(record, { state: 'working' })
       }
+      // A rework an earlier version sent on with no go-ahead of the user's: theirs to let go first.
+      if (record.reopen && typeof record.startApproved !== 'string') { this.askRework(record, REWORK_APPROVAL_MESSAGE); return }
       if (record.reopen) { await this.reopen(record, task); return }
       const chat = this.deps.conversation(task)
       if (!chat || chat.sessionId === null) { this.update(record, { state: 'waiting-user', message: '任务会话已退出，请打开任务继续' }); return }
@@ -351,9 +374,9 @@ export class SourceFixService {
       // Only the code and the summary the user let go: either changed since, it is asked about again.
       const key = `${record.revision}@${report.updatedAt}`
       if (!record.revision || record.deliverApproved !== key) { this.update(record, { state: 'waiting-user', approval: 'deliver', deliverKey: key, message: DELIVER_APPROVAL_MESSAGE }); return }
-      const delivery = await this.deps.deliver(task)
+      const delivery = await this.deps.deliver(task, report)
       this.live(id)
-      this.deps.finish(task, delivery)
+      this.deps.finish(task, delivery, report)
       this.update(record, { state: 'ready', urls: delivery.urls, message: null, readyAt: this.now() })
     } catch (error) {
       const record = this.store.get(id)
@@ -640,11 +663,12 @@ export class SourceFixService {
     // An old report is no delivery: the agent hands in a new one for this round.
     // Sent back by whoever can move the issue, with what anyone wrote on it since: the agent works
     // on it again with all its rights only once the user says so.
-    this.update(record, { state: 'waiting-user', approval: 'start', deliverApproved: undefined, deliverKey: undefined, cycle, handoff: undefined, observed: undefined, reportAt: at, attempts: 0, revision: null,
+    const reopen: Reopen = { kind: 'rework', ref: reworkRef(record.id, cycle), requestId: randomUUID(), from: verdict.from, to: verdict.to, at, tries: 0 }
+    this.update(record, { state: 'waiting-user', approval: 'start', startApproved: undefined, startKey: this.seenKey({ ...record, reopen }), deliverApproved: undefined, deliverKey: undefined, cycle, handoff: undefined, observed: undefined, reportAt: at, attempts: 0, revision: null,
       startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message: REWORK_APPROVAL_MESSAGE,
       returned: { from: verdict.from, to: verdict.to, at },
       notice: { kind: 'returned', at, message: `事项被打回（「${statusName(verdict.from)}」→「${statusName(verdict.to)}」），开始第 ${cycle} 轮返工` },
-      reopen: { kind: 'rework', ref: reworkRef(record.id, cycle), requestId: randomUUID(), from: verdict.from, to: verdict.to, at, tries: 0 } })
+      reopen })
     // The new handover is read as soon as it is made, not after the interval the return was read in.
     this.deps.checks?.forget(`handoff:${record.id}`)
     this.event(record.id, SOURCE_RUN_EVENT.reworkStarted, { stage: 'execution', cycle }, at)
@@ -669,10 +693,11 @@ export class SourceFixService {
     const ids = verdict.ids.slice(0, HANDBACK_IDS)
     const more = verdict.ids.length - ids.length
     const message = `PR #${verdict.number} ${what}已交回 Agent（这个 PR 第 ${count} 次${more ? `，另有 ${more} 项没有列出` : ''}）`
-    this.update(record, { state: 'waiting-user', approval: 'start', deliverApproved: undefined, deliverKey: undefined, handbacks, ...(observed ? { observed } : {}), reportAt: at, attempts: 0, revision: null,
+    const reopen: Reopen = { kind: 'pull', ref: `source-pull-request:${record.id}:${total}`, repoPath: verdict.repoPath, number: verdict.number, handoff: verdict.handoff, ids, ...(more ? { more } : {}), tries: 0 }
+    this.update(record, { state: 'waiting-user', approval: 'start', startApproved: undefined, startKey: this.seenKey({ ...record, reopen }), deliverApproved: undefined, deliverKey: undefined, handbacks, ...(observed ? { observed } : {}), reportAt: at, attempts: 0, revision: null,
       startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message: `${message}。${REWORK_APPROVAL_MESSAGE}`,
       notice: { kind: 'handed-back', at, message },
-      reopen: { kind: 'pull', ref: `source-pull-request:${record.id}:${total}`, repoPath: verdict.repoPath, number: verdict.number, handoff: verdict.handoff, ids, ...(more ? { more } : {}), tries: 0 } })
+      reopen })
     this.event(record.id, SOURCE_RUN_EVENT.pullHandedBack, { stage: 'execution', repoPath: verdict.repoPath, number: verdict.number, kind: verdict.handoff, ids: verdict.ids, keys: verdict.keys, count }, at)
     void this.tick()
   }
@@ -694,6 +719,8 @@ export class SourceFixService {
       try {
         if (!(await this.deps.reopen(task, step))) failure = '消息还没有送出'
       } catch (error) {
+        // A comment the user let go was edited since: theirs to look at again.
+        if (error instanceof Rejection && error.reason === 'source-comments-changed') { this.askRework(this.live(record.id), `事项评论在你确认后被改过。${REWORK_APPROVAL_MESSAGE}`); return }
         wait = error instanceof Rejection && REOPEN_WAITS.has(error.reason)
         failure = error instanceof Error ? error.message : String(error)
       }
@@ -709,15 +736,51 @@ export class SourceFixService {
     if (delay === undefined) { this.update(current, { state: 'waiting-user', reopen: undefined, message: `没能把${what}交给 Agent：${failure}` }); return }
     this.update(current, { reopen: { ...step, tries, retryAt: this.now() + delay }, message: `${what}还没能交给 Agent，稍后再试：${failure}` })
   }
+  // What the user's go-ahead for a start names: the task as it reads now, a rework's unsent comments
+  // by what each says (read since it was sent back), or a pull request's feedback by its ids.
+  private seen(record: FixRecord, task: Task): { key: string; comments?: Record<string, string> } {
+    const step = record.reopen
+    if (!step) return { key: startContent(task) }
+    if (step.kind === 'pull') return { key: digest([step.ref, step.ids]) }
+    const pending = this.deps.reworkComments ? this.deps.reworkComments(task, step.at ?? 0) : { synced: true, comments: {} }
+    if (pending && !pending.synced) throw new Rejection('source-comments-syncing', '还在读取打回之后的评论，请稍后再确认')
+    const comments = pending?.comments ?? {}
+    return { key: digest(Object.entries(comments).sort(([a], [b]) => a.localeCompare(b, 'en'))), comments }
+  }
+  // What the waiting card names for the user to see, once it can be told (read again when they go ahead).
+  private seenKey(record: FixRecord): string | undefined {
+    const task = record.taskId ? this.deps.task(record.taskId) : null
+    try { return task ? this.seen(record, task).key : undefined } catch { return undefined }
+  }
+  // The issue read again for a task waiting on the user's go-ahead: the card names what is there now.
+  refreshSeen(taskId: string): void {
+    const record = this.store.forTask(taskId)
+    if (record?.state !== 'waiting-user' || record.approval !== 'start' || record.stop) return
+    const key = this.seenKey(record)
+    if (key && key !== record.startKey) this.update(record, { startKey: key })
+  }
+  private askRework(record: FixRecord, message: string): void {
+    const reopen = record.reopen?.kind === 'rework' ? { ...record.reopen, comments: undefined, tries: 0, retryAt: undefined } : record.reopen
+    this.update(record, { state: 'waiting-user', approval: 'start', startApproved: undefined, startKey: this.seenKey({ ...record, reopen }), reopen, message })
+  }
   // The user's go-ahead for what a task waits on: its start, or its delivery as it was checked.
   // A delivery's go-ahead names the code the user looked at: changed since, it lets nothing out.
   approve(id: string, step: 'start' | 'deliver', revision?: string): void {
     const record = this.store.get(id)
     if (record?.state !== 'waiting-user' || record.approval !== step || record.stop) throw new Rejection('invalid-params', '这个任务没有在等你确认这一步')
     if (step === 'deliver' && (!record.deliverKey || revision !== record.deliverKey)) throw new Rejection('invalid-params', '改动或总结和你查看时不一样了，请重新查看')
-    this.update(record, step === 'start'
+    const task = step === 'start' && record.taskId ? this.deps.task(record.taskId) : null
+    if (step === 'start' && !task) throw new Rejection('not-found', '关联任务已被删除')
+    // A start's go-ahead names what the user read: the task as it is, or the comments a rework sends.
+    const seen = task ? this.seen(record, task) : null
+    if (seen && revision !== seen.key) {
+      if (record.startKey !== seen.key) this.update(record, { startKey: seen.key })
+      throw new Rejection('source-fix-changed', CHANGED_SINCE_SEEN)
+    }
+    const reopen = record.reopen?.kind === 'rework' ? { ...record.reopen, comments: seen?.comments ?? {} } : record.reopen
+    this.update(record, seen
       // A rework's go-ahead sends what it owes the agent (reopen); a first one starts the task.
-      ? { state: record.reopen ? 'working' : 'preparing', approval: undefined, startApproved: true, message: record.reopen?.kind === 'rework' ? REWORKING : null }
+      ? { state: record.reopen ? 'working' : 'preparing', approval: undefined, startApproved: seen.key, startKey: undefined, reopen, message: record.reopen?.kind === 'rework' ? REWORKING : null }
       : { state: 'opening-pr', approval: undefined, deliverApproved: record.deliverKey, deliverKey: undefined, message: null })
     this.event(id, SOURCE_RUN_EVENT.userApproved, { stage: 'execution', step, ...(step === 'deliver' ? { revision: record.deliverKey } : {}) })
     void this.tick()

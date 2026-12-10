@@ -68,6 +68,8 @@ describe('wrappedShellScript', () => {
     expect(wrappedShellScript(['powershell.exe', '-NoProfile', '-Command', 'Get-Content a.txt'])).toBe('Get-Content a.txt')
     expect(wrappedShellScript(['pwsh', '-NoLogo', '-NonInteractive', '-c', 'Get-ChildItem'])).toBe('Get-ChildItem')
     expect(wrappedShellScript(['cmd.exe', '/d', '/c', 'type a.txt'])).toBe('type a.txt')
+    // Options a shell reads otherwise in another case: -C is noclobber, which runs ./pwd as a script.
+    for (const flags of [['-C'], ['-LC'], ['-Lc'], ['-L', '-c']]) expect(wrappedShellScript(['bash', ...flags, 'pwd'])).toBeNull()
     expect(wrappedShellScript(['cmd', '/c', 'dir'])).toBe('dir')
   })
 
@@ -206,8 +208,13 @@ describe('readOnlyCommand, round six', () => {
     for (const command of ['cat /DEV/zero', 'cat /Dev/stdin', 'rg x /DEV/stdin', 'grep -r hi', 'head --lines 1', 'file --files-from=-', 'cmp -n 5 f',
       'cut --fields 1', 'diff --from-file=- a', 'du --files0-from=-', 'gh search code secret']) expect(readOnlyCommand(command), command).toBe(false)
     for (const command of ['grep -r hi .', 'head --lines 1 a.txt', 'cmp -n 5 a b', 'cut --fields 1 a.csv', 'git log | grep -r x']) expect(readOnlyCommand(command), command).toBe(true)
+    // Cut short, an option names another and leaves only the input to read; -X- reads its patterns from it.
+    for (const command of ['head --line 1', 'head --b 3', 'cut --d x -f 1', 'cmp --byte 1 f', 'diff -r -X- d1 d2', 'du -X- .', 'wc --files0-from=f',
+      'gh pr list --search secret', 'gh issue list -S secret']) expect(readOnlyCommand(command), command).toBe(false)
+    for (const command of ['head -n 5 a.txt', 'head -5 a.txt', 'head -n -5 a.txt', 'cut -d- -f2- a.txt', 'cut -d, -f1,3 a.csv', 'cat -n a.txt', 'wc -l a.txt',
+      'cmp -i 10:20 a b', 'diff -r -X ignore d1 d2', 'du -sh .']) expect(readOnlyCommand(command), command).toBe(true)
     const windows = new Function('process', `${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)({ platform: 'win32' }) as (command: string) => boolean
-    for (const command of ['cat CON', 'cat nul.txt', 'rg x COM1', 'cat sub\\aux', 'cat env:GH_TOKEN', 'cat HKLM:x']) expect(windows(command), command).toBe(false)
+    for (const command of ['cat CON', 'cat nul.txt', 'rg x COM1', 'cat sub\\aux', 'cat env:GH_TOKEN', 'cat HKLM:x', 'cat C:CON', 'grep x c:aux', 'cat "CON .txt"']) expect(windows(command), command).toBe(false)
     for (const command of ['cat C:a.txt', 'cat console.log', 'cat src/a.ts']) expect(windows(command), command).toBe(true)
   })
 
