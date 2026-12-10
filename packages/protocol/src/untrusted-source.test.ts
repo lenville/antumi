@@ -58,3 +58,13 @@ describe('joiners and controls a reader would not see', () => {
     expect(invisibleShown('x‍‌y')).toBe('x⟦U+200D⟧⟦U+200C⟧y')
   })
 })
+
+describe('a long issue for a task Antumi carries out on its own', () => {
+  it('points at no original for the rest', () => {
+    const snapshot = { markdown: 'x'.repeat(30), fetchedAt: 0, images: [] }
+    expect(untrustedSource(source, snapshot, [], 10)).toContain(`完整内容见 ${source.url}`)
+    const sealed = untrustedSource(source, snapshot, [], 10, true)
+    expect(sealed).toContain('后面还有 20 字没有附上，不要去原文读取')
+    expect(sealed).not.toContain('完整内容见')
+  })
+})

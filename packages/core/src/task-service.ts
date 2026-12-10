@@ -165,7 +165,7 @@ export class TaskService {
   private sourcePrompt: ((task: Task, conversationId: string, text: string, ref?: string) => Promise<{ text: string; ref?: string }>) | null = null
   setSourcePrompt(enrich: (task: Task, conversationId: string, text: string, ref?: string) => Promise<{ text: string; ref?: string }>): void { this.sourcePrompt = enrich }
   private async sendInitial(task: Task, conversationId: string, text: string, imageIds: readonly string[], handoff?: { note: string; ref: string }, unattended = false, canSend?: () => boolean, deliveryRef?: string): Promise<boolean> {
-    const prompt = handoff ? `${handoff.note}\n\n${text}` : text
+    const prompt = handoff?.note ? `${handoff.note}\n\n${text}` : text
     const ref = handoff?.ref ?? deliveryRef
     const initial = await this.sourcePrompt?.(this.get(task.id), conversationId, prompt, ref) ?? { text: prompt }
     if (canSend?.() === false) return false
@@ -239,6 +239,8 @@ export class TaskService {
     if (!initial) return { conversation: await chats.startForTask(target, launch), handoff: undefined }
     if (!chats.prepareInvestigationHandoff) throw new Rejection('chat-unavailable')
     this.checkSourceInitial(this.get(task.id), initial, unattended)
+    // An automatic fix starts from what the user let go, not from the analysis as it went.
+    const transcript = !this.investigationTasks?.delivered?.(task)
     const handoff = await chats.prepareInvestigationHandoff(initial.id, agent, () => {
       const current = this.get(task.id)
       this.checkSourceInitial(current, initial, unattended)
@@ -246,7 +248,7 @@ export class TaskService {
         this.store.adoptInvestigation(task.id, initial.id, this.investigationTasks?.transfer(current, true) ?? null)
         this.changed(this.get(task.id))
       } else if (current.conversationId !== initial.id) throw new Rejection('source-chat-taken')
-    })
+    }, transcript)
     this.investigationTasks?.transferred?.(this.get(task.id))
     if (beforeLaunch) await beforeLaunch(initial.id)
     if (canLaunch?.() === false) throw openingCancelled
@@ -256,7 +258,7 @@ export class TaskService {
     const { modelProvider, ...options } = launch
     const conversation = await chats.startForTask(target, {
       ...options, opening: undefined, session: 'new', handoffProvider: modelProvider ?? null,
-      readable: [...(launch.readable ?? []), handoff.path]
+      readable: [...(launch.readable ?? []), ...(handoff.path ? [handoff.path] : [])]
     })
     return { conversation, handoff: { note: handoff.note, ref: initial.ref } }
   }
@@ -1166,7 +1168,7 @@ export class TaskService {
     const cwd = entries[0]?.dir
     if (!cwd) throw new Rejection('missing-repo')
     const images = await this.images(task)
-    return { readable: images.readable, text: `${agentPrompt(task, { cwd, extraDirs: entries.slice(1).flatMap((entry) => entry.reference ? [] : [entry.dir]), referenceDirs: entries.slice(1).flatMap((entry) => entry.reference ? [entry.dir] : []), multi: entries.length > 1, entries, repos: task.repos }, this.dependenciesOf(task), this.previousAttempt(task), images.prompt)}${task.plan ? `\n\n已确认规划：\n${task.plan.markdown}` : ''}` }
+    return { readable: images.readable, text: `${agentPrompt(task, { cwd, extraDirs: entries.slice(1).flatMap((entry) => entry.reference ? [] : [entry.dir]), referenceDirs: entries.slice(1).flatMap((entry) => entry.reference ? [entry.dir] : []), multi: entries.length > 1, entries, repos: task.repos }, this.dependenciesOf(task), this.previousAttempt(task), images.prompt, !!this.investigationTasks?.delivered?.(task))}${task.plan ? `\n\n已确认规划：\n${task.plan.markdown}` : ''}` }
   }
 
   // launch: the mode the squad will develop in, kept while its leader plans.

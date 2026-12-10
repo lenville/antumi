@@ -7,9 +7,10 @@ import { PRIMARY_KEY_LABEL, hasPrimaryModifier } from '../shortcut-keys'
 
 // An opening or closing fence with at most a language name after it, short as language names are.
 export const BARE_FENCE = /^\s{0,3}(?:`{3,}|~{3,})[\w+#.-]{0,20}\s*$/
-// A link target hidden behind its text only where it is a plain web address: one in angle
-// brackets may hold any words (CommonMark lets it), shown then as written.
-export const PLAIN_URL = /^https?:\/\/\S{1,200}$/
+// A link target hidden behind its text only where it is a short plain web address: one in angle
+// brackets may hold any words (CommonMark lets it), and a long or escaped one (%20) a sentence;
+// those show as written.
+export const PLAIN_URL = /^https?:\/\/[^\s%<>"]{1,80}$/
 
 // Live preview: Markdown renders in place and its markup is hidden. A mark shows again only while
 // the cursor touches it (the `-` of a list item, the `**` of bold), so the line being written keeps

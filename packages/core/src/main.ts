@@ -2,7 +2,7 @@ import { QuotaAlerts } from './quota-alerts'
 import { WechatRemoteService } from './wechat-remote'
 import { WechatRemoteStore } from './wechat-remote-store'
 import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
-import { SourceFixService, revisionHeads } from './source-fix-service'
+import { SourceFixService, revisionHeads, sourceTaskDetails, sourceTaskTitle } from './source-fix-service'
 import { deliverSourceFix } from './source-fix-delivery'
 import { sourceFixReopener } from './source-fix-reopen'
 import { SourceFixStore } from './source-fix-store'
@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { agentCallOpen, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, withoutInvisible, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { agentCallOpen, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -1404,8 +1404,8 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   }),
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
-      title: withoutInvisible(proposal.title).trim() || '（标题只有看不见的字符）', agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
-      details: withoutInvisible(proposal.details),
+      title: sourceTaskTitle(proposal.title), agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
+      details: sourceTaskDetails(proposal.details),
       dependsOn: proposal.dependsOn,
       // Given to a saved agent, it takes the agent's own at each start.
       launch: proposal.profileId ? {} : { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { checkAcceptOnMerge, type Conversation, type PullRequestLink, type RepoChanges, type SourceComment, type SourceFixApproval, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
+import { checkAcceptOnMerge, withoutInvisible, type Conversation, type PullRequestLink, type RepoChanges, type SourceComment, type SourceFixApproval, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import { handoffDigest } from './pull-request-service'
 import type { InvestigationRun } from './source-investigation-store'
@@ -81,6 +81,19 @@ type Deps = {
   accept?(task: Task): void
 }
 // The commit a delivery's revision names for each repo, by its path (sourceFixRevision's form).
+// A title an analysis wrote, as the task's one line shows it whole: no hidden characters, no run of
+// white space to push the rest past the field's end, and short enough to read at a glance.
+export function sourceTaskTitle(title: string): string {
+  const line = withoutInvisible(title).replace(/\s+/g, ' ').trim()
+  return (line.length > 80 ? `${line.slice(0, 79)}…` : line) || '（标题只有看不见的字符）'
+}
+
+// Details an analysis wrote, with no hidden characters and no run of blank lines to push what
+// follows out of the reader's sight.
+export function sourceTaskDetails(details: string): string {
+  return withoutInvisible(details).replace(/\n(?:[^\S\n]*\n){2,}/g, '\n\n')
+}
+
 export function revisionHeads(revision: string): Record<string, string> | null {
   try {
     const repos = JSON.parse(revision) as unknown

@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, invisibleShown, type AutoInvestigationRun, type SourceFixApproval, type SourceFixInfo } from '@antumi/protocol'
+import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, type AutoInvestigationRun, type SourceFixApproval, type SourceFixInfo } from '@antumi/protocol'
 import { dayAndTime } from '../labels'
 import { perform, selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
+import { shownText } from './shown-text'
 import { SourceRunStopNotice } from './SourceRunStop'
 import { AnalysisQuestion, SourceQuestionNotice, SourceQuestionReview } from './SourceQuestion'
 import { autoInvestigationReason, autoInvestigationStatus } from './AutoInvestigationSettings'
@@ -75,12 +76,6 @@ function FixApproval({ runId, step, revision, revisionAt, message, taskId, appro
   </div>
 }
 
-// Text anyone may have written, with what a reader would not see in it shown by its code point:
-// direction marks (Trojan Source), zero-width and tag characters a model reads all the same.
-// Runs of blank lines and of white space too: either could push what follows out of the reader's sight.
-const shownText = (text: string) => invisibleShown(text)
-  .replace(/\n(?:[^\S\n]*\n){2,}/g, (run) => `\n⟦${t('SourceFix.blankLines', { count: run.split('\n').length - 2 })}⟧\n`)
-  .replace(/[^\S\n]{20,}/g, (run) => `⟦${t('SourceFix.blankRun', { count: run.length })}⟧`)
 
 // The commit a delivery's revision names in each repo, for a core that shows no more of it.
 function revisionCommits(revision: string): string {

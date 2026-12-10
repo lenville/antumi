@@ -2888,6 +2888,18 @@ describe('ConversationService', () => {
     expect(service.get(created.id).sessionId).toBeNull()
   })
 
+  it('hands an analysis to a task with no transcript where the task starts from the user\'s go-ahead alone', async () => {
+    const created = await service.create('claude', [])
+    await service.stop(created.id)
+    let bound = 0
+    const handoff = await service.prepareInvestigationHandoff(created.id, 'claude', () => { bound++ }, false)
+    expect(handoff).toEqual({ path: null, note: '' })
+    expect(bound).toBe(1)
+    const kept = await service.prepareInvestigationHandoff(created.id, 'claude', () => { bound++ })
+    expect(kept.path).toMatch(/handoffs/)
+    expect(kept.note).toContain('移交文件')
+  })
+
   it('hands off with the handoff prompt and the user\'s note as the first message, keeping only the note as said', async () => {
     const created = await codexOpens(service.create('codex', []))
     await service.stop(created.id)

@@ -1232,7 +1232,9 @@ export class ConversationService {
     return opening
   }
 
-  async prepareInvestigationHandoff(id: string, agent: AgentKind, bind: () => void): Promise<{ path: string; note: string }> {
+  // transcript: false for a task Antumi carries out on the user's go-ahead (an automatic fix): what
+  // the analysis read and wrote is no part of what they let go, so it starts from the task alone.
+  async prepareInvestigationHandoff(id: string, agent: AgentKind, bind: () => void, transcript = true): Promise<{ path: string | null; note: string }> {
     const current = this.writable(id)
     if (this.configurationChanges.has(id) || this.launching.has(id) || this.gitSending.has(id) || this.serialActions.has(id)
       || this.preparingOf(current) || (current.sessionId && (!this.agentIdle(id) || this.awaitingMessage(id) || !this.turnSettled(id)))) {
@@ -1248,6 +1250,11 @@ export class ConversationService {
     this.configurationChanges.add(id)
     try {
       if (current.sessionId) await this.stop(id)
+      if (!transcript) {
+        bind()
+        this.publishTaskConversation(id)
+        return { path: null, note: '' }
+      }
       const directory = path.join(this.sessionsRoot, id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
       const file = path.join(directory, `${randomUUID()}.md`)

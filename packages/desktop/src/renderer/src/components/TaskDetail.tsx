@@ -166,7 +166,8 @@ function TaskDetailBody({ task }: { task: Task }) {
         </aside>
 
         <div className="task-detail-main">
-          <SourceSnapshotCard task={task} />
+          {/* Not yet started from an analysis: what its agent would read is up for the user's go-ahead. */}
+          <SourceSnapshotCard task={task} reviewing={!!task.sourceInvestigationConversationId && task.status === 'pending'} />
           <TaskChannelSourceCard taskId={task.id} status={task.status} source={task.channelSource} />
           {task.source && <SourceUpdatesPanel target={{ kind: 'task', id: task.id }} />}
           {task.source && <SourceWritebackPanel target={{ kind: 'task', id: task.id }} />}

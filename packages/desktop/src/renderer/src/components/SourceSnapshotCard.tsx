@@ -7,15 +7,19 @@ import { ChevronDownIcon, RefreshIcon } from './icons'
 import { ImageStrip } from './ImageStrip'
 import { ImageViewer } from './ImageViewer'
 import { MarkdownEditor } from './MarkdownEditor'
+import { shownText } from './shown-text'
 
 const ignore = () => {}
 
 // The issue as the tracker had it, read-only: the plan belongs in the details below, and agents
 // get this text only as untrusted reference data.
-export function SourceSnapshotCard({ task }: { task: Task }) {
+// reviewing: the user is to decide whether an agent with all its rights starts from it: open, and
+// shown as written, nothing of it hidden behind Markdown or pushed out of sight.
+export function SourceSnapshotCard({ task, reviewing = false }: { task: Task; reviewing?: boolean }) {
   const { source, sourceSnapshot: snapshot } = task
   // Open while there is no plan yet: then the issue is all there is to read.
-  const [open, setOpen] = useState(task.details.trim() === '')
+  const [shown, setOpen] = useState(task.details.trim() === '')
+  const open = shown || reviewing
   const [busy, setBusy] = useState(false)
   const [viewing, setViewing] = useState<number | null>(null)
   if (!source || !snapshot) {
@@ -45,7 +49,8 @@ export function SourceSnapshotCard({ task }: { task: Task }) {
           <RefreshIcon />
         </button>
       </header>
-      {open && (
+      {open && reviewing && <p className="snapshot-comment-body source-fix-approval-text">{shownText(snapshot.markdown) || t('SourceSnapshotCard.originalContentIsEmpty')}</p>}
+      {open && !reviewing && (
         <MarkdownEditor
           key={snapshot.fetchedAt}
           value={snapshot.markdown || t('SourceSnapshotCard.originalContentIsEmpty')}
@@ -66,9 +71,9 @@ export function SourceSnapshotCard({ task }: { task: Task }) {
           <span className="muted">{t('SourceSnapshotCard.comments', { count: comments.length })}</span>
           {comments.map((comment) => (
             <article key={comment.id} className="snapshot-comment">
-              <span className="muted">{comment.author} · {dayAndTime(comment.updatedAt ?? comment.createdAt)}
+              <span className="muted">{reviewing ? shownText(comment.author) : comment.author} · {dayAndTime(comment.updatedAt ?? comment.createdAt)}
                 {(comment.images?.length ?? 0) > 0 && ` · ${t('SourceSnapshotCard.commentImages', { count: comment.images!.length })}`}</span>
-              <p className="snapshot-comment-body">{comment.markdown}</p>
+              <p className={`snapshot-comment-body${reviewing ? ' source-fix-approval-text' : ''}`}>{reviewing ? shownText(comment.markdown) : comment.markdown}</p>
             </article>
           ))}
         </div>

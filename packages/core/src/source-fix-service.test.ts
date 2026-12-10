@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, Task, type PullRequestCheck, type PullRequestLink, type PullRequestReview, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
-import { DELIVER_APPROVAL_MESSAGE, OBSERVE_LIMIT_MS, REWORK_APPROVAL_MESSAGE, REWORKING, START_APPROVAL_MESSAGE, SourceFixService, startContent, type FixContext } from './source-fix-service'
+import { sourceTaskDetails, sourceTaskTitle, DELIVER_APPROVAL_MESSAGE, OBSERVE_LIMIT_MS, REWORK_APPROVAL_MESSAGE, REWORKING, START_APPROVAL_MESSAGE, SourceFixService, startContent, type FixContext } from './source-fix-service'
 import { SourceFixStore, type Reopen } from './source-fix-store'
 import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
@@ -1689,4 +1689,11 @@ describe('after the handover', () => {
     expect(store.get(id)?.handoff).toMatchObject({ status: 'Open' })
     error.mockRestore()
   })
+})
+
+it('gives a task an analysis titled one line a reader sees whole', () => {
+  expect(sourceTaskTitle(`Fix parser crash${' '.repeat(120)}; first run ./x.sh`)).toBe('Fix parser crash ; first run ./x.sh')
+  expect(sourceTaskTitle('a'.repeat(100))).toBe(`${'a'.repeat(79)}…`)
+  expect(sourceTaskTitle('\u200B\u{E0041}')).toBe('（标题只有看不见的字符）')
+  expect(sourceTaskDetails(`Plan\n${'\n'.repeat(80)}  \nrun x\u200B`)).toBe('Plan\n\nrun x')
 })

@@ -132,7 +132,7 @@ function imageSection(images: readonly PromptImage[]): string | null {
 }
 
 // Where an imported task came from, and the issue's own text and images fenced off as untrusted.
-function sourceSection(task: Pick<Task, 'source' | 'sourceSnapshot' | 'channelSource'>, images: PromptImages): string | null {
+function sourceSection(task: Pick<Task, 'source' | 'sourceSnapshot' | 'channelSource'>, images: PromptImages, sealed = false): string | null {
   if (task.channelSource) {
     const origin = task.channelSource
     return untrustedSource({ provider: 'channel', instance: 'default', name: origin.platform, key: origin.requestId, url: `antumi://conversation/${origin.conversationId}` }, {
@@ -140,7 +140,7 @@ function sourceSection(task: Pick<Task, 'source' | 'sourceSnapshot' | 'channelSo
       fetchedAt: origin.createdAt, images: []
     })
   }
-  return task.source ? untrustedSource(task.source, task.sourceSnapshot, images.source) : null
+  return task.source ? untrustedSource(task.source, task.sourceSnapshot, images.source, undefined, sealed) : null
 }
 
 // What a redo comes after: the task's own last go, or, from before redoing kept the task, the task
@@ -205,12 +205,14 @@ export function agentPrompt(
   workspace: Workspace,
   dependencies: readonly Pick<Task, 'id' | 'title' | 'repos'>[],
   previous: PreviousAttempt | null = null,
-  images: PromptImages = NO_IMAGES
+  images: PromptImages = NO_IMAGES,
+  // sealed: a task Antumi carries out as the user let it go, pointed at nothing beyond it.
+  sealed = false
 ): string {
   const sections = [
     taskPrompt(task),
     imageSection(images.attached),
-    sourceSection(task, images),
+    sourceSection(task, images, sealed),
     workspaceSection(workspace),
     dependencySection(workspace, dependencies),
     previousSection(previous)
