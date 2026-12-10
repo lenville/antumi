@@ -1,6 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { RESERVED_MCP_SERVER_NAME } from '@antumi/protocol'
+import { antumiReadTools } from '../../agent-command'
 import { PROVIDER_KEY_ENV, providerChatModels, type ProviderLaunch } from '../../provider-launch'
 import { anthropicBaseUrl } from '../../provider-request'
 import type { AgentLaunch } from '../agent-adapter'
@@ -117,10 +118,12 @@ export function opencodeConfig(launch: Pick<AgentLaunch, 'skills' | 'allowBypass
         mode: 'primary',
         // Everything asks but what only reads (OpenCode lets any tool it does not name, and the
         // servers of the user's own config, run unasked): Antumi answers for a run nobody watches,
-        // refusing what is not a read. No subagent at all: one runs with its own rules, which let
+        // refusing what is not a read. Antumi's own tools by name, its reads that stay on this
+        // machine: not antumi_*, which a server of the user's named antumi_x would match too. No subagent at all: one runs with its own rules, which let
         // it run commands and fetch pages. The last rule that matches decides.
         permissions: [
-          rule('*', 'ask'), ...OPENCODE_READ_TOOLS.map((tool) => rule(tool, 'allow')), rule(`${RESERVED_MCP_SERVER_NAME}_*`, 'allow'),
+          rule('*', 'ask'), ...OPENCODE_READ_TOOLS.map((tool) => rule(tool, 'allow')),
+          ...antumiReadTools(true, true).map((tool) => rule(`${RESERVED_MCP_SERVER_NAME}_${tool}`, 'allow')),
           rule('task', 'deny'), rule('edit', 'deny'), rule('shell', 'ask'), rule('external_directory', 'ask'),
           rule('webfetch', 'ask'), rule('websearch', 'ask'), rule('codesearch', 'ask'), ...readable
         ]

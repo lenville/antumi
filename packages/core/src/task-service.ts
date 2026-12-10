@@ -109,6 +109,10 @@ type InvestigationTaskHooks = {
   beforeDelete(task: Task): void | Promise<void>
   // Whether core delivers the task itself (an automatic fix): its agent opens no pull request of its own.
   delivered?(task: Task): boolean
+  // Whether a start with nobody watching may go: an automatic fix starts only as the user approved it.
+  launchable?(task: Task): boolean
+  // Whether the issue copied into the task is held as approved (while the fix is being started).
+  frozen?(task: Task): boolean
 }
 
 type TaskDraftSource = {
@@ -506,6 +510,7 @@ export class TaskService {
 
   setSnapshot(id: string, snapshot: SourceSnapshot, sourceOnly = false): Task {
     const task = this.get(id)
+    if (this.investigationTasks?.frozen?.(task)) return task
     const updated = this.store.update(task.id, { sourceSnapshot: snapshot })
     this.emit({ type: 'changed', task: updated, ...(sourceOnly ? { sourceOnly: true } : {}) })
     return updated
@@ -778,6 +783,7 @@ export class TaskService {
     if (given && !checkTaskProfile(given) && given.agent !== this.get(id).agent && this.get(id).status === 'pending') this.changed(this.store.update(id, { agent: given.agent, launch: {} }))
     const task = this.get(id)
     if (task.sourceInvestigationOnly) throw new Rejection('missing-repo', '请在原分析会话确认要改的项目后启动')
+    if (unattended && this.investigationTasks?.launchable?.(task) === false) throw new Rejection('source-fix-automatic', '自动执行的任务只在你确认后由 Antumi 启动')
     const initial = this.sourceInitial(task)
     const firstStart = initial && task.status === 'running' ? { ...task, status: 'pending' as const } : task
     const startable = initial ? { ...firstStart, conversationId: null } : firstStart

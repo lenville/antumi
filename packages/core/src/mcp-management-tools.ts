@@ -6,12 +6,14 @@ import {
 import { mcpInputSchema } from './mcp-schema'
 
 type WithCore = <T>(action: (rpc: RpcConnection) => Promise<T>) => Promise<T>
-type Access = 'none' | 'readOnly' | 'write'
+// fenced: a run nobody watches, kept to reads that stay on this machine.
+type Access = 'none' | 'fenced' | 'readOnly' | 'write'
 
 function managementAccess(conversation: Conversation, squad: boolean): Access {
   if (squad || conversation.parentConversationId || conversation.discussionId || conversation.squadRunId
     || conversation.routineId || conversation.helperOf || conversation.archivedAt != null) return 'none'
-  return conversation.workspaceReadOnly || conversation.planOnly
+  if (conversation.workspaceReadOnly) return 'fenced'
+  return conversation.planOnly
     || ['plan', 'readOnly'].includes(conversation.chatOptions?.permissionMode ?? '') ? 'readOnly' : 'write'
 }
 
@@ -24,7 +26,10 @@ async function scope(rpc: RpcConnection, id: string) {
     if (task.squadId) return 'none'
   }
   const squad = rpc.features.includes('squads') && await rpc.call('squads.roster', { id })
-  return managementAccess(conversation, Boolean(squad))
+  const access = managementAccess(conversation, Boolean(squad))
+  // A task Antumi carries on by itself (an automatic fix) starts nothing more: no schedule, no routine.
+  if (access === 'write' && conversation.taskId && rpc.features.includes('task-held') && await rpc.call('tasks.held', { id: conversation.taskId })) return 'readOnly'
+  return access
 }
 
 function invalid(error: z.ZodError): Error {
@@ -177,11 +182,15 @@ const tools = [
     'chatCommands.save', rpcMethods['chatCommands.save'].params)
 ]
 
+function allowed(hints: { readOnlyHint: boolean; openWorldHint: boolean }, access: Access, planOnly: boolean): boolean {
+  if (access === 'fenced') return hints.readOnlyHint && !hints.openWorldHint
+  return !(planOnly || access === 'readOnly') || hints.readOnlyHint
+}
+
 export async function managementToolsOverCore(withCore: WithCore, id: string, planOnly = false) {
   const initial = await withCore(async (rpc) => ({ access: await scope(rpc, id), features: rpc.features }))
   if (initial.access === 'none') return []
-  return tools.filter((entry) => initial.features.includes(entry.feature)
-    && (!(planOnly || initial.access === 'readOnly') || entry.spec.annotations.readOnlyHint))
+  return tools.filter((entry) => initial.features.includes(entry.feature) && allowed(entry.spec.annotations, initial.access, planOnly))
     .map((entry) => ({
       spec: entry.spec,
       run: async (raw: Record<string, unknown>) => {
@@ -190,7 +199,7 @@ export async function managementToolsOverCore(withCore: WithCore, id: string, pl
             if (!rpc.features.includes(entry.feature)) throw new Error('当前 Antumi core 不支持这项操作')
             const access = await scope(rpc, id)
             if (access === 'none') throw new Error('当前会话不能使用 Antumi 管理工具')
-            if ((planOnly || access === 'readOnly') && !entry.spec.annotations.readOnlyHint) throw new Error('规划或只读模式只能查询 Antumi 配置，不能创建、安装或启用')
+            if (!allowed(entry.spec.annotations, access, planOnly)) throw new Error('规划或只读模式只能查询 Antumi 配置，不能创建、安装或启用')
             return action(rpc)
           }), raw)
           return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: false }

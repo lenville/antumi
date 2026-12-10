@@ -159,8 +159,10 @@ const READ_ONLY_GIT_VALUES = /^--(format|pretty|author|committer|grep|since|unti
 const READ_ONLY_GIT_NUMBERS = /^-(\d+|[nUm]\d+|[ABC]\d+|[MCB]\d*%?)$/
 const READ_ONLY_GIT_DIFF = readOnlyOptions('', READ_ONLY_GIT_WORDS, [READ_ONLY_GIT_VALUES, READ_ONLY_GIT_NUMBERS, /^-[SGL]./])
 const READ_ONLY_GIT_OTHER = readOnlyOptions('', READ_ONLY_GIT_WORDS, [READ_ONLY_GIT_VALUES, READ_ONLY_GIT_NUMBERS])
+// blame's -S names a file of revisions it reads (CON, a device, on Windows): no -S, a range by -L only.
+const READ_ONLY_GIT_BLAME = readOnlyOptions('', READ_ONLY_GIT_WORDS.filter((word) => word !== '-S'), [READ_ONLY_GIT_VALUES, READ_ONLY_GIT_NUMBERS, /^-L./])
 const READ_ONLY_GIT = {
-  log: READ_ONLY_GIT_DIFF, show: READ_ONLY_GIT_DIFF, diff: READ_ONLY_GIT_DIFF, blame: READ_ONLY_GIT_DIFF,
+  log: READ_ONLY_GIT_DIFF, show: READ_ONLY_GIT_DIFF, diff: READ_ONLY_GIT_DIFF, blame: READ_ONLY_GIT_BLAME,
   status: READ_ONLY_GIT_OTHER, 'rev-parse': READ_ONLY_GIT_OTHER, 'ls-files': READ_ONLY_GIT_OTHER, 'ls-tree': READ_ONLY_GIT_OTHER,
   grep: READ_ONLY_GIT_OTHER, describe: READ_ONLY_GIT_OTHER, 'merge-base': READ_ONLY_GIT_OTHER, 'cat-file': READ_ONLY_GIT_OTHER,
   stash: READ_ONLY_GIT_DIFF,
@@ -271,6 +273,18 @@ const READ_ONLY_GREP_VALUED = ['-e', '-f', '-A', '-B', '-C', '-m', '-d', '-D', '
 // Not -r alone either: BSD grep given no path reads its input, where GNU grep reads the folder.
 const READ_ONLY_GREP_INPUT = (args) =>
   readOnlyOperands(args, READ_ONLY_GREP_VALUED) >= (args.some((word) => /^(-e|-f|--regexp|--file)/.test(word)) ? 1 : 2)
+// grep reads a device it meets as a file (BSD's by default, and -D read for any): only -D skip, and
+// a search through folders kept to the project's own, never from / or up out of it, where /dev is.
+const READ_ONLY_GREP_RECURSIVE = (word, index, args) => (/^-[A-Za-z]*[rR]/.test(word) && !word.startsWith('--')) ||
+  ['--recursive', '--dereference-recursive', '--directories=recurse'].includes(word) || (word === '-d' && args[index + 1] === 'recurse')
+function readOnlyGrep(args) {
+  if (args.some((word, index) => (word === '-D' && args[index + 1] !== 'skip') || (word.startsWith('--devices=') && word !== '--devices=skip'))) return false
+  if (!args.some(READ_ONLY_GREP_RECURSIVE)) return true
+  const operands = args.filter((word, index) => !word.startsWith('-') && !READ_ONLY_GREP_VALUED.includes(args[index - 1]))
+  // The pattern is the first of them unless -e or -f gives it.
+  const paths = args.some((word) => /^(-e|-f|--regexp|--file)/.test(word)) ? operands : operands.slice(1)
+  return paths.every((word) => !(/^[\\/~]/.test(word) || /^[A-Za-z]:/.test(word) || word.split(/[\\/]/).includes('..')))
+}
 const readOnlyInput = (count, valued = []) => (args) => readOnlyOperands(args, valued) >= count
 // rg given no path searches its input, not the folder, where that is no terminal.
 const READ_ONLY_RG_VALUED = ['-e', '-f', '-g', '-t', '-T', '-m', '-A', '-B', '-C', '-d', '-M', '-r', '-j', '--glob', '--iglob', '--type',
@@ -317,7 +331,7 @@ const READ_ONLY_TOOLS = {
     input: readOnlyInput(1, ['-n', '-c', '--lines', '--bytes'])
   },
   wc: { options: readOnlyOptions('clmwL', ['--', '--bytes', '--chars', '--lines', '--words', '--max-line-length'], []), input: readOnlyInput(1) },
-  stat: { options: READ_ONLY_ANY }, du: { options: (word) => !/^-[^-]*X-$/.test(word) }, df: { options: READ_ONLY_ANY }, which: { options: READ_ONLY_ANY },
+  stat: { options: READ_ONLY_ANY }, du: { options: (word) => !/^-[^-]*X-$/.test(word) }, df: { options: READ_ONLY_ANY }, which: { options: (word) => word === '-a' || word === '-s' },
   basename: { options: READ_ONLY_ANY }, dirname: { options: READ_ONLY_ANY }, realpath: { options: READ_ONLY_ANY },
   readlink: { options: READ_ONLY_ANY }, pwd: { options: READ_ONLY_ANY }, uname: { options: READ_ONLY_ANY },
   whoami: { options: READ_ONLY_ANY },
@@ -349,8 +363,8 @@ const READ_ONLY_TOOLS = {
     ], [/^-[ABCmMdj]\d+$/, /^--(glob|iglob|type|type-not|max-count|max-depth|context|after-context|before-context|regexp|sort|sortr|color|replace|max-columns|max-filesize|threads|encoding)=/]),
     input: READ_ONLY_RG_INPUT
   },
-  grep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT }, egrep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT },
-  fgrep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT },
+  grep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT, words: readOnlyGrep }, egrep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT, words: readOnlyGrep },
+  fgrep: { options: READ_ONLY_GREP, input: READ_ONLY_GREP_INPUT, words: readOnlyGrep },
   find: {
     options: readOnlyOptions('', [
       '--', '-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex', '-iregex', '-regextype', '-type', '-xtype',
@@ -426,7 +440,9 @@ function readOnlyCommand(command) {
     if (args.some((word) => readOnlySystemFile(word) || /\\[1-9]/.test(word))) return false
     // Input given as an option's value is input too: --files-from=-, --from-file=-.
     if (!part.piped && (args.some((word) => word === '-' || word.endsWith('=-')) || (spec.input && !spec.input(args)))) return false
+    // A short option's value given with it (git blame -SCON) names a file as well.
     if (READ_ONLY_WINDOWS && args.some((word) => word.startsWith('/') || word.includes('//') || readOnlyWindowsDevice(word) ||
+      (/^-[A-Za-z]./.test(word) && readOnlyWindowsDevice(word.slice(2))) ||
       (READ_ONLY_POWERSHELL_ALIASES.has(tool) && word.startsWith('-')))) return false
     if (!args.every((word) => !word.startsWith('-') || word === '-' || spec.options(word))) return false
     return !spec.words || spec.words(args)

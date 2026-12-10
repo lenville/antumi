@@ -443,6 +443,16 @@ export class SourceUpdates {
     if (delivery?.state === 'held' && this.hooks.release) return this.release(delivery, this.hooks.release)
     // Dropped from the queue, it goes again under the same ref.
     if (delivery && !['prepared', 'failed', 'cancelled'].includes(delivery.state)) return delivery
+    // A batch readied before the user's go-ahead goes again only if it is all of what they approved:
+    // otherwise it is dropped (its comments free again), for them to look at once more.
+    if (delivery && approved && delivery.commentIds.some((id) => {
+      const comment = comments.find((each) => each.id === id)
+      return !comment || !Object.hasOwn(approved, id) || approved[id] !== commentDigest(comment)
+    })) {
+      this.store.saveDelivery({ ...delivery, state: 'cancelled', error: '事项评论在你确认后被改过' })
+      this.emit()
+      throw new Rejection('source-comments-changed', '事项评论在你确认后被改过')
+    }
     if (delivery) {
       const retryId = delivery.id
       const otherReservations = this.store.deliveries().filter((batch) => batch.id !== retryId && key(batch.target) === key(target) && !['failed', 'cancelled'].includes(batch.state)).flatMap((batch) => batch.commentIds)

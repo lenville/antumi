@@ -155,6 +155,15 @@ describe('watched issue updates', () => {
     expect(sent.commentIds).toEqual(['seen'])
     expect(Object.keys(updates.pending(target, 0).comments)).toEqual(['later'])
   })
+  it('drops a batch readied before the go-ahead when it holds a comment the user did not let go', async () => {
+    comments.push(comment('early', 2000))
+    await updates.poll()
+    const ready = updates.prepareInitial(target, 'conversation-1', 'text', ['early'])!
+    expect(updates.pending(target, 0).comments).toEqual({})
+    await expect(updates.send(target, ready.requestId, Number.MAX_SAFE_INTEGER, { approved: {} })).rejects.toThrow('改过')
+    expect(store.deliveries().find((delivery) => delivery.id === ready.id)?.state).toBe('cancelled')
+    expect(Object.keys(updates.pending(target, 0).comments)).toEqual(['early'])
+  })
   it('recovers durable cursors and receipts after a restart', async () => {
     comments.push(comment('new', 2000))
     await updates.refresh(target)

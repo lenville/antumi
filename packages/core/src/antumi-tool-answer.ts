@@ -2,8 +2,12 @@ import { MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, antumiToolName, isAntumiRequest, 
 import type { ChatAnswer } from './chat-driver'
 
 // Antumi's tools that reach past it, left to the agent's mode as its own shell and network tools
-// are: a shell command, a pull request on the code host, a skill fetched from outside.
-const PAST_ANTUMI = new Set<string>([terminalToolName('run'), PULL_REQUEST_TOOLS.create, MANAGEMENT_TOOLS.skillInstall])
+// are: a shell command, a pull request on the code host, a skill fetched from or searched for
+// outside (the query leaves the machine), and a run started later with nobody watching it.
+const PAST_ANTUMI = new Set<string>([
+  terminalToolName('run'), PULL_REQUEST_TOOLS.create, MANAGEMENT_TOOLS.skillInstall, MANAGEMENT_TOOLS.skillSearch,
+  MANAGEMENT_TOOLS.scheduleCreate, MANAGEMENT_TOOLS.scheduleUpdate, MANAGEMENT_TOOLS.routineCreate, MANAGEMENT_TOOLS.routineUpdate
+])
 
 // An agent asking to call one of Antumi's own tools is allowed for the user: the tool acts inside
 // Antumi, which asks the user itself where that is theirs to settle (the site a page opens, through

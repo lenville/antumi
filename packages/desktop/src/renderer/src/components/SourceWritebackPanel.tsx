@@ -83,7 +83,7 @@ export function SourceWritebackPanel({ target }: { target: SourceUpdateTarget })
   const investigationId = target.kind === 'conversation' ? target.id : taskInvestigationId
 
   return <section className="source-writeback" aria-label={t('SourceWriteback.title', { source: source.name })}>
-    {investigationId && <ConversationSourceFix id={investigationId} showTaskLink={target.kind === 'conversation'} />}
+    {investigationId && <ConversationSourceFix id={investigationId} showTaskLink={target.kind === 'conversation'} approvable={target.kind === 'task'} />}
     <header className="source-writeback-header">
       <span className="settings-field-label">{t('SourceWriteback.title', { source: source.name })}</span>
       {transitions && <span className="source-writeback-status">{t('SourceWriteback.current', { status: transitions.status })}</span>}

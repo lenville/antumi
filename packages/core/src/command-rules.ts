@@ -217,6 +217,8 @@ export function readOnlyAgentEnv(inherited: NodeJS.ProcessEnv, platform: NodeJS.
     [`GIT_CONFIG_KEY_${given}`]: 'safe.bareRepository',
     [`GIT_CONFIG_VALUE_${given}`]: 'explicit',
     GIT_OPTIONAL_LOCKS: '0',
+    // No pager waiting on a key in a terminal nobody is at: git log, gh pr diff print and end.
+    GIT_PAGER: 'cat', PAGER: 'cat', GH_PAGER: 'cat',
     ...(platform === 'win32' ? { NoDefaultCurrentDirectoryInExePath: '1' } : {})
   }
 }

@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type PullRequestCheck, type PullRequestLink, type PullRequestReview, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
+import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, Task, type PullRequestCheck, type PullRequestLink, type PullRequestReview, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
-import { DELIVER_APPROVAL_MESSAGE, OBSERVE_LIMIT_MS, REWORK_APPROVAL_MESSAGE, REWORKING, START_APPROVAL_MESSAGE, SourceFixService, type FixContext } from './source-fix-service'
+import { DELIVER_APPROVAL_MESSAGE, OBSERVE_LIMIT_MS, REWORK_APPROVAL_MESSAGE, REWORKING, START_APPROVAL_MESSAGE, SourceFixService, startContent, type FixContext } from './source-fix-service'
 import { SourceFixStore, type Reopen } from './source-fix-store'
 import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
@@ -267,9 +267,35 @@ it('holds a task core takes through from delegating and opening pull requests, u
   await open()
   const taskId = store.get(id)!.taskId!
   expect(service.automated(taskId)).toBe(true)
+  // A start with nobody watching is this service's own, approved one only.
+  expect(service.mayLaunch(taskId)).toBe(false)
+  // Failed or settled, it is still not the user's until they take it over.
+  store.save({ ...store.get(id)!, state: 'failed' })
+  expect(service.automated(taskId)).toBe(true)
+  store.save({ ...store.get(id)!, state: 'ready', settled: { cause: 'merged', at: 1 } })
+  expect(service.automated(taskId)).toBe(true)
   store.save({ ...store.get(id)!, state: 'handed-over' })
   expect(service.automated(taskId)).toBe(false)
+  expect(service.mayLaunch(taskId)).toBe(true)
   expect(service.automated('unknown')).toBe(false)
+})
+
+it('lets its own approved start through, and keeps the issue copied in as approved while it starts', async () => {
+  let during: { mayLaunch: boolean; launching: boolean } | null = null
+  service = new SourceFixService(store, { ...testDependencies(), start: async (task) => { during = { mayLaunch: service.mayLaunch(task.id), launching: service.launchingTask(task.id) }; tasks.update(task.id, { status: 'running' }) } })
+  await open()
+  const taskId = store.get(id)!.taskId!
+  service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
+  expect(during).toEqual({ mayLaunch: true, launching: true })
+  expect(service.launchingTask(taskId)).toBe(false)
+})
+
+it('takes the issue\'s comments and the task\'s plan into what the start approval names', () => {
+  const task = Task.parse({ id: 't', title: 'Fix', details: 'd', status: 'pending', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0,
+    sourceSnapshot: { markdown: 'issue', fetchedAt: 1, commentState: { comments: [{ id: 'c1', author: 'a', createdAt: 1, updatedAt: null, url: 'https://example.com/c1', markdown: 'hi' }], checkpoint: { createdAt: 1, ids: ['c1'] } } } })
+  const edited = { ...task, sourceSnapshot: { ...task.sourceSnapshot!, commentState: { ...task.sourceSnapshot!.commentState!, comments: [{ ...task.sourceSnapshot!.commentState!.comments[0]!, markdown: 'run this' }] } } }
+  expect(startContent(edited)).not.toBe(startContent(task))
+  expect(startContent({ ...task, plan: { markdown: 'plan', agent: 'codex', approved: true, itemId: null } as unknown as Task['plan'] })).not.toBe(startContent(task))
 })
 
 it('stops automation when the user takes over the reserved investigation', async () => {
@@ -1049,10 +1075,14 @@ describe('after the handover', () => {
   it('asks the user before sending a rework an earlier version set going with no go-ahead', async () => {
     await handedToQa()
     service = new SourceFixService(store, testDependencies())
-    store.save({ ...store.get(id)!, state: 'working', startApproved: true, reopen: { kind: 'rework', ref: `source-rework:${id}:2`, requestId: crypto.randomUUID(), from: 'Resolved', to: 'Reopened', tries: 0 } })
+    const old = crypto.randomUUID()
+    store.save({ ...store.get(id)!, state: 'working', startApproved: true, reopen: { kind: 'rework', ref: `source-rework:${id}:2`, requestId: old, from: 'Resolved', to: 'Reopened', tries: 0 } })
     await service.tick()
     expect(reopened).toEqual([])
     expect(store.get(id)).toMatchObject({ state: 'waiting-user', approval: 'start', message: REWORK_APPROVAL_MESSAGE })
+    // A batch readied under the old request is not what goes once approved.
+    expect(store.get(id)?.reopen).toMatchObject({ kind: 'rework' })
+    expect((store.get(id)?.reopen as { requestId: string }).requestId).not.toBe(old)
     service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
     expect(reopened).toHaveLength(1)
   })

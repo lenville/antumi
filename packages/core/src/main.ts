@@ -572,6 +572,9 @@ service.setSourcePrompt(async (task, conversationId, original, ref) => {
     : task.channelSource && channelReports.reporting(task) ? `${original}\n\n${channelReportInstruction(channelPlatform(task.channelSource.platform).label)}`
     : original
   const repairId = task.sourceInvestigationConversationId ? null : sourceFixes?.taskRun(task.id)
+  // An automatic fix starts as the user approved it: comments come after the analysis are left for
+  // the user to send, not added to its first message unseen.
+  if (ref && task.source && sourceUpdates && sourceFixes?.launchingTask(task.id)) return { text: prompt, ref }
   if (ref && task.source && sourceUpdates) {
     const target = { kind: 'task', id: task.id } as const
     const comments = sourceUpdates.pendingComments(target, ref)
@@ -685,6 +688,7 @@ const schedules = new ScheduleService(paths.database, {
     autoRuns: () => store.list('pending').filter((task) => task.autoRun),
     disableAutoRun: (id) => { service.update({ id, autoRun: false }) },
     scheduleBlocker: (id) => service.scheduleBlocker(id),
+    held: (id) => service.deliveredByCore(id),
     start: (id, allowBypass, unattended) => service.start(id, allowBypass, unattended),
     resumeChat: (id, allowBypass) => service.resumeChat(id, allowBypass)
   },
@@ -1440,6 +1444,8 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
 
 service.setInvestigationTasks({
   delivered: (task) => !!sourceFixes?.automated(task.id),
+  launchable: (task) => !sourceFixes || sourceFixes.mayLaunch(task.id),
+  frozen: (task) => !!sourceFixes?.launchingTask(task.id),
   ref: (task) => {
     const run = sourceFixes?.taskRun(task.id)
     return run ? `source-fix:${run}` : `source-draft-start:${task.id}`

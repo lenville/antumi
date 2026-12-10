@@ -40,6 +40,8 @@ describe('ScheduleService', () => {
   // The task the fake task service knows, how its start goes, and the starts asked of it.
   let task: Task | null
   let blocker: ScheduleTaskBlocker | null
+  // Whether the task is an automatic fix Antumi carries on by itself.
+  let held = false
   let startFails: Error | null
   let starts: Array<{ id: string; unattended: UnattendedMode }>
   let dependencies: Map<string, Task>
@@ -75,6 +77,7 @@ describe('ScheduleService', () => {
         autoRuns: autoRun ? () => task?.autoRun ? [task] : [] : undefined,
         disableAutoRun: (id) => { if (task?.id === id) task = { ...task, autoRun: false } },
         scheduleBlocker: () => blocker,
+        held: () => held,
         start: async (id, _allowBypass, unattended) => {
           starts.push({ id, unattended })
           if (startFails) throw startFails
@@ -443,6 +446,20 @@ describe('ScheduleService', () => {
     const third = schedules.create({ kind: 'task', taskId: 'task-1' }, clock + HOUR)
     schedules.taskDeleted('task-1')
     expect(run(third.id)).toMatchObject({ status: 'cancelled', error: 'task-not-found' })
+  })
+
+  it('neither schedules nor starts a task Antumi carries on by itself', async () => {
+    task = pendingTask()
+    held = true
+    try {
+      expect(() => schedules.create({ kind: 'task', taskId: 'task-1' }, null)).toThrow(expect.objectContaining({ reason: 'source-fix-automatic' }))
+      held = false
+      const scheduled = schedules.create({ kind: 'task', taskId: 'task-1' }, clock + HOUR)
+      held = true
+      await expect(schedules.runNow(scheduled.id)).rejects.toMatchObject({ reason: 'source-fix-automatic' })
+      expect(run(scheduled.id)).toMatchObject({ status: 'failed', error: 'source-fix-automatic' })
+      expect(starts).toEqual([])
+    } finally { held = false }
   })
 
   it('tries again after a start that failed, and gives up on one its rules refuse', async () => {

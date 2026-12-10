@@ -2,6 +2,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { opencodeCatalogConfigFiles, opencodeConfig, OPENCODE_AUTO_AGENT, OPENCODE_BYPASS_AGENT, OPENCODE_READ_ONLY_AGENT } from './opencode-config'
 import { adapterOf } from '../index'
+import { antumiReadTools } from '../../agent-command'
 
 const agents = (launch: Parameters<typeof opencodeConfig>[0]) => JSON.parse(opencodeConfig(launch)).agents
 
@@ -9,7 +10,9 @@ describe('OpenCode config Antumi adds', () => {
   it('adds a read-only agent that edits nothing and asks before running anything', () => {
     expect(agents({})[OPENCODE_READ_ONLY_AGENT]).toEqual(expect.objectContaining({ mode: 'primary', permissions: [
       { action: '*', resource: '*', effect: 'ask' },
-      ...['read', 'grep', 'glob', 'list', 'todoread', 'todowrite', 'question', 'antumi_*'].map((action) => ({ action, resource: '*', effect: 'allow' })),
+      ...['read', 'grep', 'glob', 'list', 'todoread', 'todowrite', 'question'].map((action) => ({ action, resource: '*', effect: 'allow' })),
+      // Antumi's own reads by name: none that reaches outside, and no server of the user's that begins antumi_.
+      ...antumiReadTools(true, true).map((tool) => ({ action: `antumi_${tool}`, resource: '*', effect: 'allow' })),
       { action: 'task', resource: '*', effect: 'deny' },
       { action: 'edit', resource: '*', effect: 'deny' },
       { action: 'shell', resource: '*', effect: 'ask' },
@@ -18,6 +21,9 @@ describe('OpenCode config Antumi adds', () => {
       { action: 'websearch', resource: '*', effect: 'ask' },
       { action: 'codesearch', resource: '*', effect: 'ask' }
     ] }))
+    const allowed = agents({})[OPENCODE_READ_ONLY_AGENT].permissions.filter((each: { effect: string }) => each.effect === 'allow').map((each: { action: string }) => each.action)
+    expect(allowed).not.toContain('antumi_antumi_skill_search')
+    expect(allowed).not.toContain('antumi_*')
   })
 
   it('lets every agent of its own read a reference project and none edit it, last so nothing overrides that', () => {

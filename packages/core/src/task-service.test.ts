@@ -125,6 +125,18 @@ describe('TaskService', () => {
     expect(events.at(-1)).toMatchObject({ type: 'changed', sourceOnly: true })
   })
 
+  it('starts an automatic fix with nobody watching only as Antumi was let to, and keeps its issue as approved while it starts', async () => {
+    const task = service.create({ title: 'Automatic fix' })
+    const launchable = false
+    let frozen = true
+    service.setInvestigationTasks({ ref: () => 'source-fix:first', check() {}, transfer: () => null, beforeDelete() {}, launchable: () => launchable, frozen: () => frozen })
+    await expect(service.start(task.id, true, 'bypass')).rejects.toMatchObject({ reason: 'source-fix-automatic' })
+    const kept = service.setSnapshot(task.id, { markdown: 'edited after the go-ahead', images: [], fetchedAt: 1000 }, true)
+    expect(kept.sourceSnapshot).toBeFalsy()
+    frozen = false
+    expect(service.setSnapshot(task.id, { markdown: 'later', images: [], fetchedAt: 1000 }, true).sourceSnapshot?.markdown).toBe('later')
+  })
+
   it('keeps the first channel task and its edited state on retries, without starting work', () => {
     const source = {
       channelId: randomUUID(), requestId: randomUUID(), conversationId: randomUUID(), platform: 'slack' as const,

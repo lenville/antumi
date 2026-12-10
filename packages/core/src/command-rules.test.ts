@@ -184,7 +184,7 @@ describe('readOnlyCommand', () => {
 
 describe('readOnlyAgentEnv', () => {
   it('has git take no bare repository it is not pointed at and write no index, beside the config it is given', () => {
-    expect(readOnlyAgentEnv({}, 'darwin')).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit', GIT_OPTIONAL_LOCKS: '0' })
+    expect(readOnlyAgentEnv({}, 'darwin')).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.bareRepository', GIT_CONFIG_VALUE_0: 'explicit', GIT_OPTIONAL_LOCKS: '0', GIT_PAGER: 'cat', PAGER: 'cat', GH_PAGER: 'cat' })
     expect(readOnlyAgentEnv({ GIT_CONFIG_COUNT: '2' }, 'linux')).toMatchObject({ GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_2: 'safe.bareRepository', GIT_CONFIG_VALUE_2: 'explicit' })
     // On Windows cmd looks a program up on the PATH alone, not first in the project.
     expect(readOnlyAgentEnv({}, 'win32')).toMatchObject({ NoDefaultCurrentDirectoryInExePath: '1' })
@@ -221,5 +221,32 @@ describe('readOnlyCommand, round six', () => {
   it('takes a gh jq filter only as a path', () => {
     for (const command of ['gh pr view 1 --json title -q .title', 'gh pr view 1 --json title --jq=.title']) expect(readOnlyCommand(command), command).toBe(true)
     for (const command of ['gh pr view 1 --json title -q "[.[] | .x] | until(false; .)"', 'gh pr view 1 --json t --jq="def f: f; f"']) expect(readOnlyCommand(command), command).toBe(false)
+  })
+})
+
+describe('readOnlyCommand, round nine', () => {
+  it('takes grep through folders only within the project, and reads no device', () => {
+    for (const command of ['grep -r x /', 'grep -rn x ../../../..', 'grep -R x ~', 'grep -r -D read x src', 'grep --devices=read -r x src',
+      'grep -d recurse x /', 'grep --recursive -e x /usr', 'grep -D read x a.ts', 'grep -rn x src/../..']) {
+      expect(readOnlyCommand(command), command).toBe(false)
+    }
+    // The pattern may look like a path; -D skip is fine.
+    for (const command of ['grep -rn x src', 'grep -rn /api/v1 src', 'grep -r -D skip x .', 'grep -rn --devices=skip x lib', 'grep x /etc/hosts']) {
+      expect(readOnlyCommand(command), command).toBe(true)
+    }
+  })
+
+  it('takes which with no option that reads its input', () => {
+    expect(readOnlyCommand('which -a git')).toBe(true)
+    for (const command of ['which -i ls', 'which --read-alias ls', 'which --read-functions ls']) expect(readOnlyCommand(command), command).toBe(false)
+  })
+
+  it('gives git blame no file of revisions, and on Windows no device in an attached value', () => {
+    expect(readOnlyCommand('git blame -S revs f')).toBe(false)
+    expect(readOnlyCommand('git blame -L 1,20 f')).toBe(true)
+    expect(readOnlyCommand('git blame -L1,20 f')).toBe(true)
+    const windows = new Function('process', `${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)({ platform: 'win32' }) as (command: string) => boolean
+    for (const command of ['git blame -SCON f', 'git --no-pager blame -SNUL.txt f', 'git log -SCON']) expect(windows(command), command).toBe(false)
+    expect(windows('git log -Sneedle')).toBe(true)
   })
 })

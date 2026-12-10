@@ -53,6 +53,7 @@ describe('Antumi management MCP', () => {
   let conversationId: string
   let patch: Partial<Conversation>
   let squadRun: SquadRun | null
+  let held: boolean
   let task: Task
   let tools: Awaited<ReturnType<typeof managementToolsOverCore>>
   let calls: Array<{ method: string; params: unknown }>
@@ -83,6 +84,7 @@ describe('Antumi management MCP', () => {
     skills = new SkillsLibrary(path.join(root, 'skills'), (repos) => { skillChanges.push(repos) }, { allowFileUrls: true })
     patch = {}
     squadRun = null
+    held = false
     task = Task.parse({ id: 'task', title: 'Work', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', createdAt: 0, updatedAt: 0 })
     calls = []
     const answer = async (method: string, raw: unknown): Promise<unknown> => {
@@ -90,6 +92,7 @@ describe('Antumi management MCP', () => {
       switch (method) {
         case 'conversations.get': return { ...conversations.get(rpcSchemas['conversations.get'].params.parse(raw).id), ...patch }
         case 'tasks.get': return task
+        case 'tasks.held': return held
         case 'squads.roster': return squadRun
         case 'agentProfiles.list': return profiles.list()
         case 'agentProfiles.save': {
@@ -378,7 +381,9 @@ describe('Antumi management MCP', () => {
   ])('offers queries only for restricted mode %j and rechecks a running server', async (restriction) => {
     patch = restriction
     const readOnly = await managementToolsOverCore(withCore, conversationId)
-    expect(readOnly.map((entry) => entry.spec.name)).toEqual(MANAGEMENT_READ_TOOLS)
+    // A run nobody watches searches no skills: the query would leave the machine.
+    expect(readOnly.map((entry) => entry.spec.name)).toEqual(restriction.workspaceReadOnly ? MANAGEMENT_READ_TOOLS.filter((name) => name !== MANAGEMENT_TOOLS.skillSearch) : MANAGEMENT_READ_TOOLS)
+    if (restriction.workspaceReadOnly) expect((await use(MANAGEMENT_TOOLS.skillList)).isError).toBe(false)
     expect((await use(MANAGEMENT_TOOLS.profileCreate, { name: 'Forbidden', agent: 'claude' })).isError).toBe(true)
     expect(profiles.list()).toEqual([])
     expect((await use(MANAGEMENT_TOOLS.profileList)).isError).toBe(false)
@@ -403,6 +408,17 @@ describe('Antumi management MCP', () => {
     expect((await use(MANAGEMENT_TOOLS.profileList)).isError).toBe(true)
     expect((await use(MANAGEMENT_TOOLS.commandCreate, command)).isError).toBe(true)
     expect(commands.list()).toEqual([])
+  })
+
+  it('keeps the agent of a task Antumi carries on by itself to queries: no schedule, no routine', async () => {
+    patch = { taskId: task.id }
+    held = true
+    const names = (await managementToolsOverCore(withCore, conversationId)).map((entry) => entry.spec.name)
+    expect(names).toEqual(MANAGEMENT_READ_TOOLS)
+    expect((await use(MANAGEMENT_TOOLS.routineCreate, routine)).isError).toBe(true)
+    expect(calls.some((call) => call.method === 'routines.create')).toBe(false)
+    held = false
+    expect((await managementToolsOverCore(withCore, conversationId)).map((entry) => entry.spec.name)).toContain(MANAGEMENT_TOOLS.routineCreate)
   })
 
   it('excludes task leaders both during team planning and after a team run exists', async () => {

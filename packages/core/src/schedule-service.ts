@@ -98,6 +98,8 @@ export type ScheduleDeps = {
     scheduleBlocker(id: string): ScheduleTaskBlocker | null
     start(id: string, allowBypass: boolean | undefined, unattended: UnattendedMode): Promise<Task>
     resumeChat(id: string, allowBypass?: boolean): Promise<Task>
+    // A task Antumi carries on by itself (an automatic fix): nothing else starts or messages it.
+    held?(id: string): boolean
     autoRuns?(): Task[]
     disableAutoRun?(id: string): void
   }
@@ -189,6 +191,7 @@ export class ScheduleService {
     if (requested.kind === 'conversation' && hasReadOnlyFence(this.deps.conversations.get(requested.conversationId))) {
       throw new Rejection('chat-option-invalid', '只读会话不能无人值守执行')
     }
+    this.checkHeld(requested)
     const target = this.withPlan(requested)
     const { title, agent } = this.describe(target)
     checkUnattended(agent)
@@ -674,10 +677,17 @@ export class ScheduleService {
   }
 
   // Starts the run; resolves to the conversation it went on in.
+  private checkHeld(target: RequestedTarget | Row['target']): void {
+    const taskId = target.kind === 'task' ? target.taskId
+      : target.kind === 'conversation' ? this.deps.conversations.get(target.conversationId).taskId : undefined
+    if (taskId && this.deps.tasks.held?.(taskId)) throw new Rejection('source-fix-automatic', '自动执行的任务由 Antumi 推进，不能另外定时')
+  }
+
   private async fire(run: Row): Promise<string | null> {
     const mode = this.deps.mode()
     const bypass = mode === 'bypass' ? true : undefined
     const { target } = run
+    this.checkHeld(target)
     if (target.kind === 'task') {
       if (target.afterDependencies) {
         const current = this.deps.tasks.get(target.taskId)

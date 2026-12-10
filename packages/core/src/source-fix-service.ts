@@ -72,9 +72,11 @@ type Deps = {
   accept?(task: Task): void
 }
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32)
-// What the user reads before a task starts with all its rights: its words and the issue copied in.
-export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot'>) =>
-  digest([task.title, task.details, task.images.map((image) => image.id), task.sourceSnapshot?.markdown ?? null, (task.sourceSnapshot?.images ?? []).map((image) => image.id)])
+// What the user reads before a task starts with all its rights: all its first message carries, its
+// own words and plan and the issue copied in with its comments.
+export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot' | 'plan'>) =>
+  digest([task.title, task.details, task.images.map((image) => image.id), task.plan ?? null, task.sourceSnapshot?.markdown ?? null, (task.sourceSnapshot?.images ?? []).map((image) => image.id),
+    (task.sourceSnapshot?.commentState?.comments ?? []).map((comment) => [comment.id, comment.updatedAt, comment.markdown, (comment.images ?? []).map((image) => image.id)])])
 export const CHANGED_SINCE_SEEN = '任务内容或事项评论和你查看时不一样了，请重新查看'
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -117,6 +119,8 @@ export class SourceFixService {
   private timer: ReturnType<typeof setInterval> | undefined
   private closed = false
   private readonly creating = new Set<string>()
+  // Tasks this service is starting now, as the user approved them: no other start is let through.
+  private readonly launching = new Set<string>()
   // Core's stops still under way, by record: going on waits for them, and a pass does not stop twice.
   private readonly stopping = new Map<string, Promise<void>>()
   // Agents started again to go on from a stop: a pass must not take that start for one behind its back.
@@ -142,9 +146,18 @@ export class SourceFixService {
   taskRun(taskId: string): string | null { return this.store.forTask(taskId)?.id ?? null }
   // Still core's to take through: once the user has it (taken over, given up on, or no longer
   // followed), its pull requests and helpers are theirs to have opened and started.
+  // Until the user takes it over: a fix that failed or was settled is still not theirs to run on.
   automated(taskId: string): boolean {
     const record = this.store.forTask(taskId)
-    return !!record && !['handed-over', 'failed', 'skipped'].includes(record.state) && !record.settled
+    return !!record && !['handed-over', 'skipped'].includes(record.state)
+  }
+  // Whether a start of the task with nobody watching is this service's own, approved one.
+  mayLaunch(taskId: string): boolean {
+    return !this.automated(taskId) || this.launching.has(taskId)
+  }
+  // The issue copied into the task stays as approved while the task is being started.
+  launchingTask(taskId: string): boolean {
+    return this.launching.has(taskId)
   }
   // Stopped for its issue's change: nothing is to wake the task's agent until the user goes on.
   halted(taskId: string): boolean {
@@ -299,7 +312,8 @@ export class SourceFixService {
           record = this.live(id)
           task = this.deps.task(task.id) ?? task
           if (startContent(task) !== seen) { this.update(record, { state: 'waiting-user', approval: 'start', startKey: startContent(task), message: `${CHANGED_SINCE_SEEN}。${START_APPROVAL_MESSAGE}` }); return }
-          await this.deps.start(task, run)
+          this.launching.add(task.id)
+          try { await this.deps.start(task, run) } finally { this.launching.delete(task.id) }
           task = this.deps.task(task.id) ?? task
         }
         record = this.live(id)
@@ -760,7 +774,8 @@ export class SourceFixService {
     if (key && key !== record.startKey) this.update(record, { startKey: key })
   }
   private askRework(record: FixRecord, message: string): void {
-    const reopen = record.reopen?.kind === 'rework' ? { ...record.reopen, comments: undefined, tries: 0, retryAt: undefined } : record.reopen
+    // A new request: a batch readied under the old one is not sent in place of what is approved now.
+    const reopen = record.reopen?.kind === 'rework' ? { ...record.reopen, requestId: randomUUID(), comments: undefined, tries: 0, retryAt: undefined } : record.reopen
     this.update(record, { state: 'waiting-user', approval: 'start', startApproved: undefined, startKey: this.seenKey({ ...record, reopen }), reopen, message })
   }
   // The user's go-ahead for what a task waits on: its start, or its delivery as it was checked.
