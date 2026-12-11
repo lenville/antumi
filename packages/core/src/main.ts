@@ -1336,7 +1336,7 @@ async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: Inv
     if (picked.has(canonical)) throw new Rejection('invalid-params', '任务项目重复')
     picked.add(canonical)
     if (index === 0 && repo.reference) throw new Rejection('invalid-params', '任务的第一个项目必须可写')
-    if (repo.startRef && !isStartRef(repo.startRef)) throw new Rejection('invalid-params', `无效的任务分支起点 ${repo.startRef}：只能是 HEAD、refs/heads/<分支> 或 refs/remotes/origin/<分支>，不填用远端默认分支`)
+    if (repo.startRef && !isStartRef(repo.startRef)) throw new Rejection('invalid-params', `无效的任务分支起点 ${repo.startRef}：只能是 HEAD、refs/heads/<分支> 或 refs/remotes/<远端>/<分支>，不填用远端默认分支`)
     if (!(await stat(canonical)).isDirectory()) throw new Rejection('missing-repo')
   }
   for (const id of proposal.dependsOn ?? []) service.get(id)
@@ -1441,6 +1441,9 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
         if (!expected || await sourceFixRevision(task) !== expected) throw new Rejection('source-fix-changed', '任务已被接手或检查后的代码发生变化')
         // A summary saved after the user let this one go is not theirs to have sent: asked again.
         if (writeback.view({ kind: 'task', id: task.id }).report?.updatedAt !== report.updatedAt) throw new Rejection('source-fix-changed', '确认交付后 Agent 又改了总结')
+        // Nothing from under where the task started goes out with it (SourceFixService.deliverView).
+        const heads = revisionHeads(expected) ?? {}
+        if ((await service.changesAt(task.id, heads)).some((repo) => repo.unshared > 0)) throw new Rejection('source-fix-changed', '任务分支起点上有远端没有的提交，不能自动推送')
       },
       since: async (repo) => repo.worktreePath && repo.start?.commit ? gitOrNull(repo.worktreePath, ['rev-list', '--count', `${repo.start.commit}..HEAD`]) : null
     })

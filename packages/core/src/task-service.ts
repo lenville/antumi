@@ -384,7 +384,7 @@ export class TaskService {
   }
 
   // As of the commit named for each repo by its path; repos not named are left out.
-  changesAt(id: string, heads: Readonly<Record<string, string>>): Promise<Array<RepoChanges & { more: number }>> {
+  changesAt(id: string, heads: Readonly<Record<string, string>>): Promise<Array<RepoChanges & { more: number; unshared: number }>> {
     return Promise.all(this.get(id).repos.filter((repo) => Object.hasOwn(heads, repo.path)).map((repo) => repoChangesAt(repo, heads[repo.path]!)))
   }
 

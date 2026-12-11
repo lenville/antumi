@@ -30,12 +30,21 @@ export async function repoChanges(repo: TaskRepo): Promise<RepoChanges> {
 
 // The task's changes as of one commit (a delivery's go-ahead names it): its commits since the
 // branch started, how many more there are, and the files it changed; the working tree aside.
-export async function repoChangesAt(repo: TaskRepo, head: string): Promise<RepoChanges & { more: number }> {
+// unshared: commits under where the branch started that no remote has. Pushing the commit sends
+// them along, though they are not the task's and no list of its changes shows them.
+export async function repoChangesAt(repo: TaskRepo, head: string): Promise<RepoChanges & { more: number; unshared: number }> {
   if (!repo.worktreePath || !/^[0-9a-f]{7,64}$/.test(head)) throw new Rejection('file-not-changed', `${repo.path} has no commit ${head}`)
   const base = await branchBase({ ...repo, worktreePath: repo.worktreePath }, head)
   if (!base) throw new Rejection('file-not-changed', `${repo.path} has no base for ${head}`)
-  const [commits, files, more] = await Promise.all([commitsSince(repo.worktreePath, base, head, true), committedFiles(repo.worktreePath, base, head), commitsPast(repo.worktreePath, base, head)])
-  return { path: repo.path, branch: repo.branch, base: base.slice(0, 7), commits, files, more }
+  const [commits, files, more, unshared] = await Promise.all([commitsSince(repo.worktreePath, base, head, true), committedFiles(repo.worktreePath, base, head), commitsPast(repo.worktreePath, base, head), unsharedUnder(repo.worktreePath, base)])
+  return { path: repo.path, branch: repo.branch, base: base.slice(0, 7), commits, files, more, unshared }
+}
+
+// How many commits reachable from base no remote-tracking branch has; none in a repo with no
+// remote, which nothing is pushed from.
+export async function unsharedUnder(dir: string, base: string): Promise<number> {
+  if (!(await gitOrNull(dir, ['remote']))?.trim()) return 0
+  return Number((await gitOrNull(dir, ['rev-list', '--count', base, '--not', '--remotes']))?.trim() ?? 0)
 }
 
 // Only a file the change list names can be read, so the path cannot reach outside the worktree.

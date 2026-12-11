@@ -16,7 +16,8 @@ import { ensureManagedNode, MANAGED_NODE, type FetchNode } from './managed-node'
 export type LinuxBackendArchive = { file: string; sha256: string }
 
 // Where the backend runs there: what a later call needs to ask it something or start more.
-export type LinuxBackendPlace = { node: string; dir: string; home: string; path: string }
+// relative: the login PATH looks programs up from where a command runs (LoginEnvironment).
+export type LinuxBackendPlace = { node: string; dir: string; home: string; path: string; relative?: true }
 
 // The Node the backend is built for and tested on: the major Electron runs it with on every other
 // platform. An older one lacks what core imports (node:sqlite unflagged, zstd in node:zlib).
@@ -117,7 +118,7 @@ export async function findLinuxBackendPlace(target: LinuxTarget, folder: string,
   const node = await findLinuxExecutable(target, 'node', options.searchPath ? options.searchPath(login.path) : login.path)
   if (node.status === 'unknown') return problem({ kind: 'start', detail: 'could not look for node' })
   const version = node.status === 'found' ? (await target.run([node.path, '--version'])).stdout.trim() : null
-  const place = (found: string) => ({ ok: true as const, place: { node: found, dir: `${login.home}/.antumi/backend/${folder}`, home: login.home, path: login.path } })
+  const place = (found: string) => ({ ok: true as const, place: { node: found, dir: `${login.home}/.antumi/backend/${folder}`, home: login.home, path: login.path, ...(login.relative ? { relative: true as const } : {}) } })
   if (node.status === 'found' && version !== null && nodeIsNewEnough(version)) return place(node.path)
   if (options.arch) {
     const managed = await ensureManagedNode(target, login.home, options.arch, options.fetchNode ?? null, options.report)
@@ -146,7 +147,8 @@ async function install(target: LinuxTarget, place: LinuxBackendPlace, folder: st
 
 // Starts one of them the way launch() in backend.ts does: so that quitting the app never touches it.
 export async function launchLinuxBackend(target: LinuxTarget, place: LinuxBackendPlace, name: 'daemon' | 'core'): Promise<void> {
-  await target.launch(name, [place.node, `${place.dir}/${name}.mjs`], { PATH: place.path, ANTUMI_MCP_JS: `${place.dir}/mcp.mjs` })
+  // As backend.ts tells a core here: one whose PATH looks up from where it runs lets nothing run unasked.
+  await target.launch(name, [place.node, `${place.dir}/${name}.mjs`], { PATH: place.path, ANTUMI_MCP_JS: `${place.dir}/mcp.mjs`, ...(place.relative ? { ANTUMI_SHELL_PATH_RELATIVE: '1' } : {}) })
 }
 
 // The core serving that machine's home, if one answers there. Null when none does or it could not

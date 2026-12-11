@@ -381,6 +381,17 @@ it('shows a delivery\'s go-ahead the commits, files and summary of the code it n
   expect(await service.approvalView(id)).toMatchObject({ kind: 'deliver', revision: null })
 })
 
+it('lets no delivery go where pushing would send commits from under where the task started', async () => {
+  const repos = [{ path: '/code/repo', branch: 'fix', base: 'abc', commits: [{ sha: 'def', subject: 'Fix' }], files: [], more: 0, unshared: 2 }]
+  service = new SourceFixService(store, { ...testDependencies(), changes: async () => repos })
+  await open()
+  report = { text: 'Fixed', updatedAt: 7 }
+  revision = JSON.stringify([{ path: '/code/repo', branch: 'fix', head: 'aaaaaaa' }])
+  store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'deliver', revision, deliverKey: `${revision}@7` })
+  const view = await service.approvalView(id)
+  expect(view).toMatchObject({ kind: 'deliver', revision: null, pending: expect.stringContaining('repo 的任务分支起点上有 2 个远端没有的提交') })
+})
+
 it('tells the client which task version a start\'s go-ahead was read from', async () => {
   const changes: Array<{ revision?: string; revisionAt?: number }> = []
   service = new SourceFixService(store, { ...testDependencies(), changed: (_id, info) => changes.push(info) })
@@ -398,6 +409,11 @@ it('takes the issue\'s comments and the task\'s plan into what the start approva
   expect(startContent(edited)).not.toBe(startContent(task))
   // The projects and branches it starts in, and the tasks whose work it starts from, too.
   expect(startContent({ ...task, dependsOn: ['other'] })).not.toBe(startContent(task))
+  // Who runs it is part of what the user lets go.
+  expect(startContent({ ...task, agent: 'gemini' })).not.toBe(startContent(task))
+  expect(startContent({ ...task, profileId: '00000000-0000-4000-8000-000000000001' })).not.toBe(startContent(task))
+  expect(startContent({ ...task, launch: { model: 'other' } })).not.toBe(startContent(task))
+  expect(startContent({ ...task, launch: { modelProvider: 'elsewhere' } })).not.toBe(startContent(task))
   expect(startContent({ ...task, repos: [{ path: '/repo', worktreePath: null, branch: null, startRef: 'refs/heads/x', start: null }] })).not.toBe(startContent(task))
   expect(startContent({ ...task, plan: { markdown: 'plan', agent: 'codex', approved: true, itemId: null } as unknown as Task['plan'] })).not.toBe(startContent(task))
 })

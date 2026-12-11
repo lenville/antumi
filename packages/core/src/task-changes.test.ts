@@ -47,6 +47,29 @@ describe('task changes', () => {
     await expect(repoChangesAt(repoRecord, 'HEAD; rm -rf /')).rejects.toThrow()
   })
 
+  it('counts the commits under a branch\'s start that no remote has, which pushing it would send', async () => {
+    const remote = path.join(root, 'remote.git')
+    execFileSync('git', ['init', '-q', '--bare', remote])
+    git(repo, 'remote', 'add', 'origin', remote)
+    git(repo, 'push', '-q', 'origin', 'main')
+    git(repo, 'fetch', '-q', 'origin')
+    writeFileSync(path.join(repo, 'secret.txt'), 'private\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-q', '-m', 'private, never pushed')
+    const dir = worktree('antumi/private', 'HEAD')
+    writeFileSync(path.join(dir, 'a.txt'), 'fix\n')
+    git(dir, 'commit', '-q', '-am', 'fix')
+    const record = { path: repo, worktreePath: dir, branch: 'antumi/private', startRef: 'HEAD', start: null, reference: false }
+    const at = await repoChangesAt(record, git(dir, 'rev-parse', 'HEAD'))
+    expect(at.commits.map((commit) => commit.subject)).toEqual(['fix'])
+    expect(at.unshared).toBe(1)
+    // Started from what the remote has: nothing more goes out.
+    const clean = worktree('antumi/clean', 'origin/main')
+    writeFileSync(path.join(clean, 'a.txt'), 'fix\n')
+    git(clean, 'commit', '-q', '-am', 'fix')
+    expect((await repoChangesAt({ ...record, worktreePath: clean, branch: 'antumi/clean' }, git(clean, 'rev-parse', 'HEAD'))).unshared).toBe(0)
+  })
+
   it('lists committed and uncommitted work since the branch started, and nothing main did after', async () => {
     const dir = worktree('antumi/x', 'HEAD')
     writeFileSync(path.join(repo, 'main.txt'), 'later on main\n')

@@ -509,6 +509,17 @@ export class ConversationStore {
       WHERE m.conversation_id = ? AND s.provider_session_id = ? LIMIT 1`).get(conversationId, providerSessionId) !== undefined
   }
 
+  // Seals the conversation's stages so far: none of them is handed to its agent again, nor resumed.
+  sealStages(id: string): void {
+    this.db.prepare('UPDATE conversations SET sealed_stages = (SELECT COUNT(*) FROM conversation_stages WHERE conversation_id = ?) WHERE id = ?').run(id, id)
+  }
+
+  // The ids of the stages sealStages sealed, in start order.
+  sealedStages(id: string): Set<string> {
+    const count = Number(this.db.prepare('SELECT sealed_stages AS count FROM conversations WHERE id = ?').get(id)?.count ?? 0)
+    return new Set(count > 0 ? this.stages(id).slice(0, count).map((stage) => stage.id) : [])
+  }
+
   maxSequence(id: string): number {
     return Number(this.db.prepare('SELECT MAX(sequence) AS sequence FROM conversation_messages WHERE conversation_id = ?').get(id)?.sequence ?? 0)
   }

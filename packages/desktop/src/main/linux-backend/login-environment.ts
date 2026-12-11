@@ -1,11 +1,13 @@
 import { randomBytes } from 'node:crypto'
+import { lookupsHere } from '../login-shell-path'
 import type { LinuxTarget } from './linux-target'
 
 // What a login shell on the backend's machine sees, which a program run there directly does not:
 // a WSL distro's `--exec` and an SSH host's non-interactive shell both skip ~/.profile and
 // ~/.bashrc, where nvm and the like add themselves.
 
-export type LoginEnvironment = { path: string; home: string; shell: string }
+// relative: the PATH looks programs up from where a command runs (lookupsHere), which core is told.
+export type LoginEnvironment = { path: string; home: string; shell: string; relative?: true }
 
 export type AskOptions = { timeoutMs?: number }
 
@@ -14,15 +16,21 @@ const LOGIN_TIMEOUT_MS = 20_000
 
 // Finds the user's shell and runs it as a login shell; bash and zsh read ~/.bashrc or ~/.zshrc,
 // where nvm and the like add themselves, only when interactive too. $1 marks the shell's line,
-// $2 is what the shell runs.
+// $2 is what the shell runs. In an empty folder of its own that git takes for a repository, named
+// on its own line, so an entry made from the folder or the repository's top shows as one; as
+// loginShell() asks on this machine.
 const LOGIN_SCRIPT = [
   'shell=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f7)',
   '[ -x "$shell" ] || shell=/bin/sh',
   'printf \'%s%s\\n\' "$1" "$shell"',
+  'dir=$(mktemp -d 2>/dev/null) && mkdir -p "$dir/.git/objects" "$dir/.git/refs" && printf \'ref: refs/heads/main\\n\' > "$dir/.git/HEAD" && cd "$dir" || dir=',
+  // As the shell names it ($PWD) and as it is (a temp folder may sit behind a link).
+  '[ -n "$dir" ] && printf \'%sdir%s\\n%sdir%s\\n\' "$1" "$PWD" "$1" "$(pwd -P)"',
   'case "${shell##*/}" in',
-  '  bash|zsh) exec "$shell" -ilc "$2" ;;',
-  '  *) exec "$shell" -lc "$2" ;;',
-  'esac'
+  '  bash|zsh) "$shell" -ilc "$2" ;;',
+  '  *) "$shell" -lc "$2" ;;',
+  'esac',
+  'cd / && [ -n "$dir" ] && rm -rf "$dir"'
 ].join('\n')
 
 // Unique per ask: a banner or rc file printing to stdout cannot fake one.
@@ -46,7 +54,8 @@ export function parseLoginEnvironment(stdout: string, mark: string): LoginEnviro
   const shell = lines.find((line) => line.startsWith(`${mark}/`))?.slice(mark.length)
   const path = between(lines, `${mark}path`, `${mark}home`)
   const home = between(lines, `${mark}home`, `${mark}end`)
-  return shell && path && home ? { path, home, shell } : null
+  const asked = lines.filter((line) => line.startsWith(`${mark}dir/`)).map((line) => line.slice(mark.length + 3))
+  return shell && path && home ? { path, home, shell, ...(lookupsHere(path, 'linux', asked) ? { relative: true as const } : {}) } : null
 }
 
 // The login PATH and HOME there, asked afresh on each call. Null when it could not be asked.

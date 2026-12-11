@@ -6930,6 +6930,23 @@ div.inspector-empty > p { margin: 0 0 8px; }
   overflow-wrap: anywhere;
 }
 
+.source-fix-review {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.source-fix-review h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.source-fix-review pre {
+  margin: 0;
+  font: inherit;
+}
+
 .image-viewer {
   width: min(1100px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);

@@ -4,7 +4,8 @@ import { localized, t, tr } from '../i18n'
 import { useState } from 'react'
 import { checkChangePrimary, checkEditProjects, shortTaskId, type Task } from '@antumi/protocol'
 import { selectConversation, selectTask, updateTask, useCore, useTaskCancelSupported } from '../core-store'
-import { dayAndTime } from '../labels'
+import { agentLabel, dayAndTime } from '../labels'
+import { shownText } from './shown-text'
 import { saveTaskText, unsavedTaskText, useTaskSaveState, type SaveState } from '../unsaved-edits'
 import { MarkdownEditor } from './MarkdownEditor'
 import { SourceLink } from './SourceLink'
@@ -87,9 +88,35 @@ export function TaskDetail({ taskId }: { taskId: string }) {
   return <TaskDetailBody task={task} />
 }
 
+// The task as its agent will read it, and who that agent is: the details as written, no link
+// hidden behind its text, and the saved agent, model and provider the analysis picked.
+function TaskReview({ task }: { task: Task }) {
+  const profile = useCore((s) => (task.profileId ? s.agentProfiles[task.profileId]?.name ?? null : null))
+  const runner = [
+    profile ?? (task.profileId ? task.profileId : null),
+    task.agent ? agentLabel(task.agent) : null,
+    task.launch.model ? tr('SourceFix.reviewModel', { model: task.launch.model }) : null,
+    task.launch.modelProvider ? tr('SourceFix.reviewProvider', { provider: task.launch.modelProvider }) : null
+  ].filter(Boolean).join(' · ')
+  return (
+    <section className="source-fix-review" aria-label={t('SourceFix.reviewHeading')}>
+      <h3>{t('SourceFix.reviewHeading')}</h3>
+      <dl className="props">
+        <dt>{t('SourceFix.reviewRunner')}</dt>
+        <dd>{runner || t('SourceFix.reviewEmpty')}</dd>
+        <dt>{t('SourceFix.reviewDetails')}</dt>
+        <dd><pre className="source-fix-approval-text">{shownText(task.details) || t('SourceFix.reviewEmpty')}</pre></dd>
+      </dl>
+    </section>
+  )
+}
+
 function TaskDetailBody({ task }: { task: Task }) {
   const tasks = useCore((s) => s.tasks)
   const awaitingStart = useAwaitingStart(task.sourceInvestigationConversationId ?? null)
+  // Written by an analysis and up for the user's go-ahead to start: shown read only, as the store
+  // has it now, since the editors keep what they opened with.
+  const reviewing = awaitingStart || (!!task.sourceInvestigationConversationId && task.status === 'pending')
   // Text core has not confirmed yet wins over core's copy, so a failed save stays on screen.
   const title = useDraft(unsavedTaskText(task.id, 'title') ?? task.title, (next) => {
     if (next.trim()) {
@@ -112,7 +139,9 @@ function TaskDetailBody({ task }: { task: Task }) {
 
       <div className="task-detail-layout">
         <div className="task-detail-heading">
-          <input className="input title-input" {...title} maxLength={200} aria-label={t('ConversationList.title')} />
+          {reviewing
+            ? <h2 className="title-input source-fix-approval-text">{shownText(task.title)}</h2>
+            : <input className="input title-input" {...title} maxLength={200} aria-label={t('ConversationList.title')} />}
           <Lineage task={task} tasks={tasks} />
           <div className="task-detail-actions">
             <TaskSteps task={task} labelled />
@@ -168,21 +197,22 @@ function TaskDetailBody({ task }: { task: Task }) {
 
         <div className="task-detail-main">
           {/* Not yet started from an analysis, or waiting on the go-ahead to start: what its agent would read is up for the user's go-ahead. */}
-          <SourceSnapshotCard task={task} reviewing={awaitingStart || (!!task.sourceInvestigationConversationId && task.status === 'pending')} />
+          {reviewing && <TaskReview task={task} />}
+          <SourceSnapshotCard task={task} reviewing={reviewing} />
           <TaskChannelSourceCard taskId={task.id} status={task.status} source={task.channelSource} />
           {task.source && <SourceUpdatesPanel target={{ kind: 'task', id: task.id }} />}
           {task.source && <SourceWritebackPanel target={{ kind: 'task', id: task.id }} />}
           <TaskPlanCard task={task} />
 
-          <MarkdownEditor
-            className="task-detail-details"
-            value={unsavedTaskText(task.id, 'details') ?? task.details}
-            onSave={(next) => saveTaskText(task.id, 'details', next)}
-            label={t('NewTaskDialog.taskDetails')}
-            hint={t('TaskDetail.goalContextAcceptanceCriteriaImportantFilesMarkdownSupported')}
-            // Written by an analysis and up for the go-ahead to start: shown as written, links and all.
-            preview={!(awaitingStart || (!!task.sourceInvestigationConversationId && task.status === 'pending'))}
-          />
+          {!reviewing && (
+            <MarkdownEditor
+              className="task-detail-details"
+              value={unsavedTaskText(task.id, 'details') ?? task.details}
+              onSave={(next) => saveTaskText(task.id, 'details', next)}
+              label={t('NewTaskDialog.taskDetails')}
+              hint={t('TaskDetail.goalContextAcceptanceCriteriaImportantFilesMarkdownSupported')}
+            />
+          )}
         </div>
       </div>
     </section>

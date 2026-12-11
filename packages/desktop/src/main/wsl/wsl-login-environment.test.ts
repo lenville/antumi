@@ -85,6 +85,15 @@ describe('loginEnvironment', () => {
 })
 
 describe('parseLoginEnvironment', () => {
+  it('marks a PATH that looks programs up from the folder it was asked in', () => {
+    const mark = '__ANTUMI_0123456789abcdef_'
+    const said = (path: string) => `${mark}/bin/bash\n${mark}dir/tmp/tmp.x\n${mark}dir/private/tmp/tmp.x\n${mark}path\n${path}\n${mark}home\n/home/me\n${mark}end\n`
+    expect(parseLoginEnvironment(said('/tmp/tmp.x/bin:/usr/bin'), mark)).toMatchObject({ relative: true })
+    expect(parseLoginEnvironment(said('/private/tmp/tmp.x/node_modules/.bin:/usr/bin'), mark)).toMatchObject({ relative: true })
+    expect(parseLoginEnvironment(said('.:/usr/bin'), mark)).toMatchObject({ relative: true })
+    expect(parseLoginEnvironment(said('/home/me/bin:/usr/bin'), mark)).not.toHaveProperty('relative')
+  })
+
   const mark = '__ANTUMI_abc_'
 
   it('reads CRLF output', () => {

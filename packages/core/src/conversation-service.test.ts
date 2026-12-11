@@ -2900,6 +2900,28 @@ describe('ConversationService', () => {
     expect(kept.note).toContain('移交文件')
   })
 
+  it('never hands an automatic fix the analysis it started from, however it resumes later', async () => {
+    const analysis = await service.create('claude', [root])
+    await service.send(analysis.id, 'ANALYSIS-ONLY: what the issue said')
+    await settle()
+    const bind = () => { const raw = new DatabaseSync(path.join(root, 'antumi.db')); raw.prepare('UPDATE conversations SET task_id=? WHERE id=?').run('task-sealed', analysis.id); raw.close() }
+    await service.prepareInvestigationHandoff(analysis.id, 'claude', bind, false)
+    const task = { id: 'task-sealed', title: 'Fix', agent: 'claude' as const }
+    const started = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
+    expect(JSON.stringify(daemon.written(started.sessionId!))).not.toContain('ANALYSIS-ONLY')
+    await service.send(started.id, 'the approved task')
+    await settle()
+    await service.stop(started.id)
+    // A resume that cannot go on natively (a moved folder here; Gemini every time) hands over the task's chat alone.
+    const moved = mkdtempSync(path.join(root, 'moved-'))
+    const resumed = await service.startForTask(task, { cwd: moved, extraDirs: [], planOnly: false, session: 'resume' })
+    const file = /移交文件 (\S+?)，/.exec(JSON.stringify(daemon.written(resumed.sessionId!)))?.[1]
+    expect(file).toBeTruthy()
+    const handed = readFileSync(file!, 'utf8')
+    expect(handed).toContain('the approved task')
+    expect(handed).not.toContain('ANALYSIS-ONLY')
+  })
+
   it('hands off with the handoff prompt and the user\'s note as the first message, keeping only the note as said', async () => {
     const created = await codexOpens(service.create('codex', []))
     await service.stop(created.id)

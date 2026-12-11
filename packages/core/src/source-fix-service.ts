@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { checkAcceptOnMerge, withoutInvisible, type Conversation, type PullRequestLink, type RepoChanges, type SourceComment, type SourceFixApproval, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
@@ -75,7 +76,7 @@ type Deps = {
   // delivery's go-ahead.
   // What handing a pull request's feedback back would tell the agent, read now (PullRequestService.handoffText).
   pullText?(task: Task, step: Extract<Reopen, { kind: 'pull' }>): Promise<string>
-  changes?(task: Task, heads: Readonly<Record<string, string>>): Promise<Array<RepoChanges & { more?: number }>>
+  changes?(task: Task, heads: Readonly<Record<string, string>>): Promise<Array<RepoChanges & { more?: number; unshared?: number }>>
   // Core accepting the task for the user, its work finished elsewhere: no rule for the user's
   // acceptance writes back for it (TaskService.acceptFinished).
   accept?(task: Task): void
@@ -111,11 +112,12 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 // What the user reads before a task starts with all its rights: all its first message carries, its
 // own words and plan and the issue copied in with its comments.
 // What a start's go-ahead names: the task as the user reads it, the projects and branches it starts
-// in, and the tasks whose work it starts from.
-export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot' | 'plan' | 'repos' | 'dependsOn'>) =>
+// in, the tasks whose work it starts from, and who runs it: agent, saved agent, model and provider.
+export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot' | 'plan' | 'repos' | 'dependsOn' | 'agent' | 'profileId' | 'launch'>) =>
   digest([task.title, task.details, task.images.map((image) => image.id), task.plan ?? null, task.sourceSnapshot?.markdown ?? null, (task.sourceSnapshot?.images ?? []).map((image) => image.id),
     (task.sourceSnapshot?.commentState?.comments ?? []).map((comment) => [comment.id, comment.updatedAt, comment.markdown, (comment.images ?? []).map((image) => image.id)]),
-    task.repos.map((repo) => [repo.path, repo.startRef ?? null, repo.reference ?? false]), task.dependsOn])
+    task.repos.map((repo) => [repo.path, repo.startRef ?? null, repo.reference ?? false]), task.dependsOn,
+    [task.agent, task.profileId ?? null, task.launch?.model ?? null, task.launch?.effort ?? null, task.launch?.modelProvider ?? null, task.launch?.permissionMode ?? null]])
 export const CHANGED_SINCE_SEEN = '任务内容或事项评论和你查看时不一样了，请重新查看'
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -877,6 +879,9 @@ export class SourceFixService {
     if (!record.deliverKey || !this.deps.changes || !heads || now !== record.deliverKey) return waiting
     const repos = await this.deps.changes(task, heads).catch(() => null)
     if (!repos) return waiting
+    // Pushing would send commits from under where the task started, which the card cannot list as its.
+    const unshared = repos.find((repo) => repo.unshared)
+    if (unshared) return { step: 'deliver', kind: 'deliver', revision: null, pending: `${path.basename(unshared.path)} 的任务分支起点上有 ${unshared.unshared} 个远端没有的提交，推送会把它们一起带上，Antumi 不会自动推送。请接手任务后自己推送` }
     return this.issue(record.id, record.deliverKey, { step: 'deliver', kind: 'deliver', repos: repos.map((repo) => ({ path: repo.path, commits: repo.commits, ...(repo.more ? { more: repo.more } : {}), files: repo.files })), summary: report ? [report.text, report.verification].filter(Boolean).join('\n\n') : null })
   }
   // A card's view with the revision its go-ahead gives back: one of its own, which names the key

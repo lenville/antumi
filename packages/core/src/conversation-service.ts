@@ -1251,6 +1251,8 @@ export class ConversationService {
     try {
       if (current.sessionId) await this.stop(id)
       if (!transcript) {
+        // The analysis stays the user's to read: nothing of it reaches this agent later either.
+        this.store.sealStages(id)
         bind()
         this.publishTaskConversation(id)
         return { path: null, note: '' }
@@ -2033,13 +2035,14 @@ export class ConversationService {
     const sameAccount = !previous || (!(isolatedHistory && agentDescriptor(agent).capabilities.isolatedHistory === 'account') && !adapter.accountScopedSessions?.(nextBackend)) || (previous.account ?? null) === (account?.id ?? null)
     const movedWorkspace = previous?.workspacePath != null && previous.workspacePath !== current.workspacePath
     const renewed = this.renewedHomes.has(id)
-    const resumable = session.nativeResume !== false && !renewed && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
+    const sealed = this.store.sealedStages(id)
+    const resumable = session.nativeResume !== false && !(previous && sealed.has(previous.id)) && !renewed && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
     const saved = resumable && previous?.providerSessionId && (!session.preassignedId || this.store.hasProviderMessages(id, previous.providerSessionId))
       ? previous.providerSessionId : null
     const providerSessionId = saved ?? (session.preassignedId ? randomUUID() : null)
     const missingNativeSession = previous !== null && saved === null
-    const messages = withoutUnanswered(missingNativeSession ? this.store.messages(id) :
-      handoff ? this.store.messages(id, previous?.receivedSequence ?? 0) : [], this.store.stages(id), lost)
+    const messages = withoutUnanswered((missingNativeSession ? this.store.messages(id) :
+      handoff ? this.store.messages(id, previous?.receivedSequence ?? 0) : []).filter((message) => !sealed.has(message.stageId)), this.store.stages(id), lost)
     if (previous !== null && !sameBackend && !handoff && messages.length > 0) {
       const backendNote = '对话已切换运行后端，将通过摘要交接继续。'
       note = note ? `${backendNote}\n\n${note}` : backendNote
