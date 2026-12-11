@@ -67,7 +67,7 @@ describe('loginEnvironment', () => {
       const mark = markOf(args)
       return { code: 1, stdout: `${mark}/bin/bash\n${BANNER}${mark}path\n/home/me/.nvm/versions/node/v22/bin:/usr/bin:/mnt/c/Windows\n${mark}home\n/home/me\n${mark}end\nbye\n` }
     })
-    expect(await loginEnvironment(null, { host })).toEqual({ path: '/home/me/.nvm/versions/node/v22/bin:/usr/bin:/mnt/c/Windows', home: '/home/me', shell: '/bin/bash' })
+    expect(await loginEnvironment(null, { host })).toEqual({ path: '/home/me/.nvm/versions/node/v22/bin:/usr/bin:/mnt/c/Windows', home: '/home/me', shell: '/bin/bash', relative: true })
   })
 
   it('does not take a marker of another ask, or a banner that looks like one', async () => {
@@ -92,12 +92,14 @@ describe('parseLoginEnvironment', () => {
     expect(parseLoginEnvironment(said('/private/tmp/tmp.x/node_modules/.bin:/usr/bin'), mark)).toMatchObject({ relative: true })
     expect(parseLoginEnvironment(said('.:/usr/bin'), mark)).toMatchObject({ relative: true })
     expect(parseLoginEnvironment(said('/home/me/bin:/usr/bin'), mark)).not.toHaveProperty('relative')
+    // The folder is gone once asked: its entries are not kept for core to run programs from.
+    expect(parseLoginEnvironment(said('/tmp/tmp.x/bin:/private/tmp/tmp.x/b:/usr/bin'), mark)?.path).toBe('/usr/bin')
   })
 
   const mark = '__ANTUMI_abc_'
 
   it('reads CRLF output', () => {
-    expect(parseLoginEnvironment(`${mark}/usr/bin/zsh\r\n${mark}path\r\n/usr/bin\r\n${mark}home\r\n/root\r\n${mark}end\r\n`, mark)).toEqual({ path: '/usr/bin', home: '/root', shell: '/usr/bin/zsh' })
+    expect(parseLoginEnvironment(`${mark}/usr/bin/zsh\r\n${mark}path\r\n/usr/bin\r\n${mark}home\r\n/root\r\n${mark}end\r\n`, mark)).toEqual({ path: '/usr/bin', home: '/root', shell: '/usr/bin/zsh', relative: true })
   })
 
   it('is null when PATH or HOME came out empty', () => {

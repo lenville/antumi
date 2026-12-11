@@ -76,7 +76,7 @@ type Deps = {
   // delivery's go-ahead.
   // What handing a pull request's feedback back would tell the agent, read now (PullRequestService.handoffText).
   pullText?(task: Task, step: Extract<Reopen, { kind: 'pull' }>): Promise<string>
-  changes?(task: Task, heads: Readonly<Record<string, string>>): Promise<Array<RepoChanges & { more?: number; unshared?: number }>>
+  changes?(task: Task, heads: Readonly<Record<string, string>>): Promise<Array<RepoChanges & { more?: number; unshared?: number | null }>>
   // Core accepting the task for the user, its work finished elsewhere: no rule for the user's
   // acceptance writes back for it (TaskService.acceptFinished).
   accept?(task: Task): void
@@ -880,8 +880,10 @@ export class SourceFixService {
     const repos = await this.deps.changes(task, heads).catch(() => null)
     if (!repos) return waiting
     // Pushing would send commits from under where the task started, which the card cannot list as its.
-    const unshared = repos.find((repo) => repo.unshared)
-    if (unshared) return { step: 'deliver', kind: 'deliver', revision: null, pending: `${path.basename(unshared.path)} 的任务分支起点上有 ${unshared.unshared} 个远端没有的提交，推送会把它们一起带上，Antumi 不会自动推送。请接手任务后自己推送` }
+    const unshared = repos.find((repo) => repo.unshared !== undefined && repo.unshared !== 0)
+    if (unshared) return { step: 'deliver', kind: 'deliver', revision: null, pending: unshared.unshared === null
+      ? `读不出 ${path.basename(unshared.path)} 的任务分支起点是否都已在要推送的远端上，Antumi 不会自动推送。请接手任务后自己推送`
+      : `${path.basename(unshared.path)} 的任务分支起点上有 ${unshared.unshared} 个要推送的远端没有的提交，推送会把它们一起带上，Antumi 不会自动推送。请接手任务后自己推送` }
     return this.issue(record.id, record.deliverKey, { step: 'deliver', kind: 'deliver', repos: repos.map((repo) => ({ path: repo.path, commits: repo.commits, ...(repo.more ? { more: repo.more } : {}), files: repo.files })), summary: report ? [report.text, report.verification].filter(Boolean).join('\n\n') : null })
   }
   // A card's view with the revision its go-ahead gives back: one of its own, which names the key

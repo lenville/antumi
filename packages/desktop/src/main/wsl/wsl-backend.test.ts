@@ -77,7 +77,7 @@ function distro(over: (call: Call) => Reply | undefined = () => undefined) {
     // The login environment's script is handed its marker and prints between the lines it names.
     if (program === '/bin/sh' && args[1]?.includes('getent passwd')) {
       const mark = args[3] ?? ''
-      return { stdout: `${mark}/bin/bash\nbanner\n${mark}path\n${LOGIN_PATH}\n${mark}home\n/home/me\n${mark}end\n` }
+      return { stdout: `${mark}/bin/bash\nbanner\n${mark}dir/tmp/tmp.t\n${mark}path\n${LOGIN_PATH}\n${mark}home\n/home/me\n${mark}end\n` }
     }
     if (program === '/bin/sh' && args[1] === 'command -v "$1"') return { stdout: `${NODE}\n` }
     if (program === NODE && args[0] === '--version') return { stdout: 'v24.21.0\n' }

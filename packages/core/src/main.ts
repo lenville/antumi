@@ -183,6 +183,11 @@ let taskCalls: TaskCallService | undefined
 let workNotes: WorkNotes | undefined
 let delegationDelivery: DelegationDeliveryService | undefined
 let sourceFixes: SourceFixService | undefined
+// Whether a chat is an automatic fix's that Antumi still runs for the user.
+const automaticFixChat = (id: string): boolean => {
+  const taskId = conversationsStore.get(id)?.taskId
+  return !!taskId && !!sourceFixes?.automated(taskId)
+}
 let sourceInvestigations: SourceInvestigationService | undefined
 // A source run core stopped for its issue's change, in either stage: nothing core does on its own
 // (a usage limit's resume, a delegation's result) wakes its agent until the user goes on.
@@ -342,7 +347,9 @@ const conversations = new ConversationService(
   projects,
   attachments,
   // Read at each agent start, so turning history or to-dos off holds from the next start.
-  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, todos: chatSettings.current().userTodos }),
+  // An automatic fix reads no other chat: its own holds the analysis the user never let it have
+  // (ConversationStore.sealStages), and others hold what other issues' writers said.
+  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory && !automaticFixChat(id), todos: chatSettings.current().userTodos }),
   worktreeRoots,
   wire
 )
@@ -1443,7 +1450,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
         if (writeback.view({ kind: 'task', id: task.id }).report?.updatedAt !== report.updatedAt) throw new Rejection('source-fix-changed', '确认交付后 Agent 又改了总结')
         // Nothing from under where the task started goes out with it (SourceFixService.deliverView).
         const heads = revisionHeads(expected) ?? {}
-        if ((await service.changesAt(task.id, heads)).some((repo) => repo.unshared > 0)) throw new Rejection('source-fix-changed', '任务分支起点上有远端没有的提交，不能自动推送')
+        if ((await service.changesAt(task.id, heads)).some((repo) => repo.unshared !== 0)) throw new Rejection('source-fix-changed', '任务分支起点上有要推送的远端没有的提交（或读不出），不能自动推送')
       },
       since: async (repo) => repo.worktreePath && repo.start?.commit ? gitOrNull(repo.worktreePath, ['rev-list', '--count', `${repo.start.commit}..HEAD`]) : null
     })

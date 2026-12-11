@@ -68,6 +68,16 @@ describe('task changes', () => {
     writeFileSync(path.join(clean, 'a.txt'), 'fix\n')
     git(clean, 'commit', '-q', '-am', 'fix')
     expect((await repoChangesAt({ ...record, worktreePath: clean, branch: 'antumi/clean' }, git(clean, 'rev-parse', 'HEAD'))).unshared).toBe(0)
+    // Another remote having them counts for nothing: the push goes to origin.
+    const mirror = path.join(root, 'mirror.git')
+    execFileSync('git', ['init', '-q', '--bare', mirror])
+    git(repo, 'remote', 'add', 'internal', mirror)
+    git(repo, 'push', '-q', 'internal', 'main')
+    git(repo, 'fetch', '-q', 'internal')
+    expect((await repoChangesAt(record, git(dir, 'rev-parse', 'HEAD'))).unshared).toBe(1)
+    // Where git cannot tell, nothing goes.
+    writeFileSync(path.join(repo, '.git', 'refs', 'remotes', 'origin', 'broken'), 'not a sha\n')
+    expect((await repoChangesAt(record, git(dir, 'rev-parse', 'HEAD'))).unshared).toBeNull()
   })
 
   it('lists committed and uncommitted work since the branch started, and nothing main did after', async () => {

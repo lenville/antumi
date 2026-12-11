@@ -1,5 +1,5 @@
 import type { FileDiff, RepoChanges, TaskRepo } from '@antumi/protocol'
-import { changedFileAt, changedFiles, commitsPast, commitsSince, committedFiles, diffOf, gitOrNull } from './git-changes'
+import { changedFileAt, changedFiles, commitsPast, commitsSince, committedFiles, diffOf, git, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 
 // Where the task's branch started: the commit Antumi recorded when it made the branch, or for a
@@ -30,21 +30,30 @@ export async function repoChanges(repo: TaskRepo): Promise<RepoChanges> {
 
 // The task's changes as of one commit (a delivery's go-ahead names it): its commits since the
 // branch started, how many more there are, and the files it changed; the working tree aside.
-// unshared: commits under where the branch started that no remote has. Pushing the commit sends
-// them along, though they are not the task's and no list of its changes shows them.
-export async function repoChangesAt(repo: TaskRepo, head: string): Promise<RepoChanges & { more: number; unshared: number }> {
+// unshared: commits under where the branch started that the remote it would be pushed to lacks.
+// Pushing the commit sends them along, though they are not the task's and no list of its changes
+// shows them. null where that could not be told, which lets nothing out either.
+export async function repoChangesAt(repo: TaskRepo, head: string): Promise<RepoChanges & { more: number; unshared: number | null }> {
   if (!repo.worktreePath || !/^[0-9a-f]{7,64}$/.test(head)) throw new Rejection('file-not-changed', `${repo.path} has no commit ${head}`)
   const base = await branchBase({ ...repo, worktreePath: repo.worktreePath }, head)
   if (!base) throw new Rejection('file-not-changed', `${repo.path} has no base for ${head}`)
-  const [commits, files, more, unshared] = await Promise.all([commitsSince(repo.worktreePath, base, head, true), committedFiles(repo.worktreePath, base, head), commitsPast(repo.worktreePath, base, head), unsharedUnder(repo.worktreePath, base)])
+  const [commits, files, more, unshared] = await Promise.all([commitsSince(repo.worktreePath, base, head, true), committedFiles(repo.worktreePath, base, head), commitsPast(repo.worktreePath, base, head), unsharedUnder(repo.worktreePath, base, repo.branch)])
   return { path: repo.path, branch: repo.branch, base: base.slice(0, 7), commits, files, more, unshared }
 }
 
-// How many commits reachable from base no remote-tracking branch has; none in a repo with no
-// remote, which nothing is pushed from.
-export async function unsharedUnder(dir: string, base: string): Promise<number> {
-  if (!(await gitOrNull(dir, ['remote']))?.trim()) return 0
-  return Number((await gitOrNull(dir, ['rev-list', '--count', base, '--not', '--remotes']))?.trim() ?? 0)
+// How many commits reachable from base the push remote's tracking branches lack: the remote
+// pushBranch picks for the branch (its upstream's, else origin, else the first). None in a repo
+// with no remote, which nothing is pushed from; null where git could not tell.
+export async function unsharedUnder(dir: string, base: string, branch: string | null): Promise<number | null> {
+  const listed = await git(dir, ['remote']).then((out) => out.split('\n').map((name) => name.trim()).filter(Boolean), () => null)
+  if (listed === null) return null
+  if (!listed.length) return 0
+  const upstream = branch ? (await gitOrNull(dir, ['config', '--get', `branch.${branch}.remote`]))?.trim() : undefined
+  const remote = upstream || (listed.includes('origin') ? 'origin' : listed[0]!)
+  // A URL, or a name git would read as a pattern, has no tracking branches to count against.
+  if (!listed.includes(remote) || /[*?[\\]/.test(remote)) return null
+  const count = await git(dir, ['rev-list', '--count', base, '--not', `--remotes=${remote}`]).then((out) => Number(out.trim()), () => null)
+  return count !== null && Number.isInteger(count) ? count : null
 }
 
 // Only a file the change list names can be read, so the path cannot reach outside the worktree.

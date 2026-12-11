@@ -2920,6 +2920,21 @@ describe('ConversationService', () => {
     const handed = readFileSync(file!, 'utf8')
     expect(handed).toContain('the approved task')
     expect(handed).not.toContain('ANALYSIS-ONLY')
+    // A clock set back reorders the stages by start time, not what was sealed.
+    const raw = new DatabaseSync(path.join(root, 'antumi.db'))
+    raw.prepare('UPDATE conversation_stages SET started_at = 0 WHERE conversation_id = ? AND id = ?').run(analysis.id, store.stages(analysis.id).at(-1)!.id)
+    raw.close()
+    const sealed = store.sealedStages(analysis.id)
+    expect(store.stages(analysis.id).filter((stage) => sealed.has(stage.id)).every((stage) => store.messages(analysis.id).filter((message) => message.stageId === stage.id).every((message) => !message.text.includes('approved task')))).toBe(true)
+    expect(store.messages(analysis.id).filter((message) => message.text.includes('ANALYSIS-ONLY')).every((message) => sealed.has(message.stageId))).toBe(true)
+    // Nor does a fork carry the analysis away, once the task is gone and its chat is free.
+    const unbind = new DatabaseSync(path.join(root, 'antumi.db'))
+    unbind.prepare('UPDATE conversations SET task_id = NULL WHERE id = ?').run(analysis.id)
+    unbind.close()
+    const fixStage = service.stages(analysis.id).find((stage) => stage.id === store.messages(analysis.id).find((message) => message.text === 'the approved task')?.stageId)!
+    const reply = service.chatPage(analysis.id).items.find((item) => item.stageId === fixStage.id && item.kind === 'assistant')!
+    const forked = await service.fork(analysis.id, fixStage.id, reply.id)
+    expect(store.messages(forked.id).some((message) => message.text.includes('ANALYSIS-ONLY'))).toBe(false)
   })
 
   it('hands off with the handoff prompt and the user\'s note as the first message, keeping only the note as said', async () => {

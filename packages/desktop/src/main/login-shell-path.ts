@@ -29,6 +29,13 @@ export function lookupsHere(path: string, platform: NodeJS.Platform, asked: read
   return path.split(':').some((entry) => !entry.startsWith('/') || asked.some((dir) => entry === dir || entry.startsWith(`${dir}/`)))
 }
 
+// The entries of a PATH outside the folders it was asked in: those are gone once it was asked, and
+// a folder of that name made again later (another user's, in a shared /tmp) is no place to run
+// programs from.
+export function outsideAsked(path: string, asked: readonly string[], separator = ':'): string {
+  return path.split(separator).filter((entry) => !asked.some((dir) => entry === dir || entry.startsWith(`${dir}/`))).join(separator)
+}
+
 // relative: 'unknown' where the shell gave no PATH in time, which core takes as one that may.
 export type LoginShell = { path: string; relative: boolean | 'unknown' }
 
@@ -60,12 +67,13 @@ export async function loginShell(platform: NodeJS.Platform = process.platform, e
     const asked = folder ? [...new Set([folder, await realpath(folder).catch(() => folder)])] : []
     const found = markedPath(await run(shell, ['-i', '-l', '-c', PRINT_PATH], folder)) ?? markedPath(await run(shell, ['-l', '-c', PRINT_PATH], folder))
     const raw = found ?? env.PATH ?? ''
-    const parts = raw.split(':').filter(Boolean)
+    const parts = outsideAsked(raw, asked).split(':').filter(Boolean)
     // Where CLIs land that a Finder-launched app's minimal PATH misses.
     for (const dir of ['/opt/homebrew/bin', '/usr/local/bin', posix.join(home, '.local/bin')]) {
       if (!parts.includes(dir)) parts.push(dir)
     }
-    return { path: parts.join(':'), relative: found === null ? 'unknown' : lookupsHere(raw, platform, asked) }
+    // Asked nowhere of its own, an entry made from the folder could not be told apart.
+    return { path: parts.join(':'), relative: found === null || !folder ? 'unknown' : lookupsHere(raw, platform, asked) }
   } finally {
     if (folder) await rm(folder, { recursive: true, force: true }).catch(() => {})
   }

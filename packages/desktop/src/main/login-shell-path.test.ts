@@ -60,7 +60,9 @@ describe('lookupsHere', () => {
     const shell = await loginShell('darwin', { SHELL: '/bin/zsh' }, run, '/Users/me')
     expect(asked).toMatch(/antumi-shell-/)
     expect(shell.relative).toBe(true)
-    expect(shell.path.split(':')[0]).toBe(`${asked}/bin`)
+    // Gone once asked: not a place to run programs from.
+    expect(shell.path.split(':')).not.toContain(`${asked}/bin`)
+    expect(shell.path.split(':')[0]).toBe('/usr/bin')
     expect((await loginShell('darwin', { SHELL: '/bin/zsh' }, async () => marked('/usr/bin'), '/Users/me')).relative).toBe(false)
   })
 

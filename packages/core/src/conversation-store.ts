@@ -510,14 +510,17 @@ export class ConversationStore {
   }
 
   // Seals the conversation's stages so far: none of them is handed to its agent again, nor resumed.
+  // By rowid, which only grows (a deleted last row's may come back, sealing more, never less), not
+  // by start time, which a clock set back would reorder.
   sealStages(id: string): void {
-    this.db.prepare('UPDATE conversations SET sealed_stages = (SELECT COUNT(*) FROM conversation_stages WHERE conversation_id = ?) WHERE id = ?').run(id, id)
+    this.db.prepare('UPDATE conversations SET sealed_stages = COALESCE((SELECT MAX(rowid) FROM conversation_stages WHERE conversation_id = ?), 0) WHERE id = ?').run(id, id)
   }
 
-  // The ids of the stages sealStages sealed, in start order.
+  // The ids of the stages sealStages sealed.
   sealedStages(id: string): Set<string> {
-    const count = Number(this.db.prepare('SELECT sealed_stages AS count FROM conversations WHERE id = ?').get(id)?.count ?? 0)
-    return new Set(count > 0 ? this.stages(id).slice(0, count).map((stage) => stage.id) : [])
+    const rows = this.db.prepare(`SELECT stage.id AS id FROM conversation_stages stage JOIN conversations owner ON owner.id = stage.conversation_id
+      WHERE stage.conversation_id = ? AND stage.rowid <= owner.sealed_stages`).all(id)
+    return new Set(rows.map((row) => String(row.id)))
   }
 
   maxSequence(id: string): number {

@@ -668,7 +668,7 @@ export const MIGRATIONS = [
    CREATE INDEX idx_task_calls_unsettled ON task_calls(settled);`,
   `ALTER TABLE discussion_posts ADD COLUMN model_settings TEXT;`,
   // The stages an automatic fix's agent never reads (ConversationStore.sealStages): the analysis
-  // it was started from, which the user never approved.
+  // it was started from, which the user never approved. The last of them by rowid, 0 for none.
   `ALTER TABLE conversations ADD COLUMN sealed_stages INTEGER NOT NULL DEFAULT 0;`
 ]
 

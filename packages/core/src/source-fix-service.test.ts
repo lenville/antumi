@@ -389,7 +389,7 @@ it('lets no delivery go where pushing would send commits from under where the ta
   revision = JSON.stringify([{ path: '/code/repo', branch: 'fix', head: 'aaaaaaa' }])
   store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'deliver', revision, deliverKey: `${revision}@7` })
   const view = await service.approvalView(id)
-  expect(view).toMatchObject({ kind: 'deliver', revision: null, pending: expect.stringContaining('repo 的任务分支起点上有 2 个远端没有的提交') })
+  expect(view).toMatchObject({ kind: 'deliver', revision: null, pending: expect.stringContaining('repo 的任务分支起点上有 2 个要推送的远端没有的提交') })
 })
 
 it('tells the client which task version a start\'s go-ahead was read from', async () => {

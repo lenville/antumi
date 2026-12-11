@@ -1636,7 +1636,10 @@ export class ConversationService {
     const { stages, index, cutStage, kept } = point
     const refs = new Map(stages.slice(0, index + 1).map((stage) => [stage.id, new Set((stage.id === cutStage.id ? kept : this.chats.items(this.chatStage(source, stage)))
       .flatMap((item) => (item.kind === 'user' && item.id.startsWith('u:') ? [item.id.slice(2)] : [])))]))
+    // An automatic fix's sealed analysis stays out of a fork too (ConversationStore.sealStages).
+    const sealed = this.store.sealedStages(source.id)
     return this.store.messages(source.id).filter((message) => {
+      if (sealed.has(message.stageId)) return false
       const ref = /^chat:(.+):(user|assistant)$/.exec(message.eventKey)?.[1]
       return ref !== undefined && Boolean(refs.get(message.stageId)?.has(ref))
     })
@@ -2108,7 +2111,8 @@ export class ConversationService {
     const providerSessionId = native ? fork.providerSessionId : session.preassignedId ? randomUUID() : null
     // Without a session to fork, the copied chat reaches the agent the way a handoff does.
     let handoffPath: string | null = null
-    const messages = native ? [] : this.store.messages(current.id)
+    const sealed = this.store.sealedStages(current.id)
+    const messages = native ? [] : this.store.messages(current.id).filter((message) => !sealed.has(message.stageId))
     if (messages.length > 0) {
       const directory = path.join(this.sessionsRoot, current.id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })

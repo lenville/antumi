@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { lookupsHere } from '../login-shell-path'
+import { lookupsHere, outsideAsked } from '../login-shell-path'
 import type { LinuxTarget } from './linux-target'
 
 // What a login shell on the backend's machine sees, which a program run there directly does not:
@@ -55,7 +55,10 @@ export function parseLoginEnvironment(stdout: string, mark: string): LoginEnviro
   const path = between(lines, `${mark}path`, `${mark}home`)
   const home = between(lines, `${mark}home`, `${mark}end`)
   const asked = lines.filter((line) => line.startsWith(`${mark}dir/`)).map((line) => line.slice(mark.length + 3))
-  return shell && path && home ? { path, home, shell, ...(lookupsHere(path, 'linux', asked) ? { relative: true as const } : {}) } : null
+  if (!shell || !path || !home) return null
+  // Asked nowhere of its own (mktemp failed), an entry made from the folder could not be told apart.
+  const relative = !asked.length || lookupsHere(path, 'linux', asked)
+  return { path: outsideAsked(path, asked), home, shell, ...(relative ? { relative: true as const } : {}) }
 }
 
 // The login PATH and HOME there, asked afresh on each call. Null when it could not be asked.

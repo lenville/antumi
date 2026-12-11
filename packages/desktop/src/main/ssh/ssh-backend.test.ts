@@ -59,7 +59,7 @@ function ready(overrides: (script: string) => Reply | undefined = () => undefine
     if (script.includes('uname -s')) return { code: 0, stdout: PROBE_OK }
     if (script.includes('getent passwd')) {
       const mark = /'(__ANTUMI_[0-9a-f]{16}_)'/.exec(script)?.[1] ?? ''
-      return { code: 0, stdout: `${mark}/bin/bash\n${mark}path\n/usr/local/bin:/usr/bin\n${mark}home\n/home/dev\n${mark}end\n` }
+      return { code: 0, stdout: `${mark}/bin/bash\n${mark}dir/tmp/tmp.t\n${mark}path\n/usr/local/bin:/usr/bin\n${mark}home\n/home/dev\n${mark}end\n` }
     }
     if (script.includes('command -v "$1"')) return { code: 0, stdout: '/usr/local/bin/node\n' }
     if (script.includes('--version')) return { code: 0, stdout: 'v24.3.0\n' }
