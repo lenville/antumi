@@ -15,23 +15,26 @@ const CreateInput = z.object({
 
 const text = (value: string, isError = false): Result => ({ content: [{ type: 'text', text: value }], isError })
 
-// A pull request as the model reads it.
-export function describeLink(link: PullRequestLink): string {
+// A pull request as the model reads it. sealed: without its reviews and comments, which anyone
+// may write and the user let none of go to this agent but what its rework brought.
+export function describeLink(link: PullRequestLink, sealed = false): string {
   const status = link.status
   const lines = [`${link.repo.host === 'gitlab' ? `MR !${link.number}` : `PR #${link.number}`}：${link.url}`, `项目：${link.repoPath}`, `分支：${link.headBranch} → ${link.base}`]
   if (!status) return [...lines, '状态：还没读到'].join('\n')
   lines.push(`状态：${status.state === 'merged' ? '已合并' : status.state === 'closed' ? '已关闭' : status.draft ? '草稿' : '开放'}${status.mergeable === 'conflicting' ? '，与目标分支有冲突' : ''}`)
   if (status.checks.length > 0) lines.push(`检查：${status.checks.map((check) => `${check.name} ${check.state}${check.url ? `（${check.url}）` : ''}`).join('；')}`)
   const asking = status.reviews.filter((review) => review.state === 'changes_requested')
-  if (asking.length > 0) lines.push(`要求修改：${asking.map((review) => `${review.author}：${review.body.split('\n')[0] ?? ''}`).join('；')}`)
-  if (status.comments.length > 0) lines.push(`评论 ${status.comments.length} 条：${status.comments.slice(-5).map((comment) => `${comment.author}${comment.path ? ` 在 ${comment.path}${comment.line ? `:${comment.line}` : ''}` : ''}：${comment.body.split('\n')[0] ?? ''}`).join('；')}`)
+  if (sealed) {
+    if (asking.length > 0 || status.comments.length > 0) lines.push(`评审意见和评论：${asking.length + status.comments.length} 条，不在这里显示；需要处理的反馈会经用户确认后交给你`)
+  } else if (asking.length > 0) lines.push(`要求修改：${asking.map((review) => `${review.author}：${review.body.split('\n')[0] ?? ''}`).join('；')}`)
+  if (!sealed && status.comments.length > 0) lines.push(`评论 ${status.comments.length} 条：${status.comments.slice(-5).map((comment) => `${comment.author}${comment.path ? ` 在 ${comment.path}${comment.line ? `:${comment.line}` : ''}` : ''}：${comment.body.split('\n')[0] ?? ''}`).join('；')}`)
   if (link.problem) lines.push(`上次读取失败：${link.problem.message}`)
   return lines.join('\n')
 }
 
 // The pull request tools for the agent of a task's chat, each a call to core. Reading is free;
 // opening goes through the user where the agent asks nothing for MCP tools itself.
-export function pullRequestToolsOverCore(withCore: WithCore, conversationId: string) {
+export function pullRequestToolsOverCore(withCore: WithCore, conversationId: string, sealed = false) {
   const taskOf = async (rpc: RpcConnection): Promise<string | null> => (await rpc.call('conversations.get', { id: conversationId })).taskId ?? null
   const attempt = async (work: () => Promise<Result>): Promise<Result> => {
     try {
@@ -52,7 +55,7 @@ export function pullRequestToolsOverCore(withCore: WithCore, conversationId: str
         const taskId = await taskOf(rpc)
         if (!taskId) return text('这条会话不是任务，没有 PR。')
         const links = await rpc.call('pullRequests.refresh', { taskId }).catch(() => rpc.call('pullRequests.list', { taskId }))
-        return text(links.length === 0 ? '这个任务还没有 PR。' : links.map(describeLink).join('\n\n'))
+        return text(links.length === 0 ? '这个任务还没有 PR。' : links.map((link) => describeLink(link, sealed)).join('\n\n'))
       }))
     },
     {

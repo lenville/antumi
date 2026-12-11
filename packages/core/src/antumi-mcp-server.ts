@@ -4,8 +4,10 @@ import { mcpCommand } from './mcp-command'
 
 // The tools every conversation has (showing a file the agent wrote, the browser), acting for this
 // one conversation, whose tabs are the only ones it reaches; and the user's history, where allowed.
-export function antumiChatMcpServer(home: string, conversationId: string, { history = false, todos = true }: { history?: boolean; todos?: boolean } = {}): McpServer {
-  return mcpCommand('--home', home, '--conversation', conversationId, ...(history ? ['--history'] : []), ...(todos ? [] : ['--no-todos']))
+// sealed: an automatic fix's chat, whose agent reads nothing the user did not let it have: no
+// history, no to-dos (the analysis may have written them), no one's pull request comments.
+export function antumiChatMcpServer(home: string, conversationId: string, { history = false, todos = true, sealed = false }: { history?: boolean; todos?: boolean; sealed?: boolean } = {}): McpServer {
+  return mcpCommand('--home', home, '--conversation', conversationId, ...(history && !sealed ? ['--history'] : []), ...(todos && !sealed ? [] : ['--no-todos']), ...(sealed ? ['--sealed'] : []))
 }
 
 // For a conversation opened for a chat platform's asker: the tools it may read projects with, and

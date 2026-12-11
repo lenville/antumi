@@ -375,7 +375,7 @@ export function needsStepChecklist(scope: { agent: string; discussion?: boolean 
   return agent.success && Boolean(agentDescriptor(agent.data).mcpStepChecklist)
 }
 
-export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>): Promise<void> {
+export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>, sealed = false): Promise<void> {
   const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
     const endpoint = await readCoreEndpoint(home)
     if (!endpoint) {
@@ -427,12 +427,12 @@ export async function serveMcp(home: string | undefined, conversationId?: string
       ...(filmsWithWorkbuddy(scope) ? { videos: videoToolsOverCore(withCore, conversationId) } : {}),
       terminal: terminalToolsOverCore(withCore, conversationId),
       ...(needsStepChecklist(scope) ? { stepProgress: stepProgressTools() } : {}),
-      ...(todos && scope?.todos !== false ? { todo: todoToolsOverCore(withCore, conversationId) } : {}),
+      ...(todos && !sealed && scope?.todos !== false ? { todo: todoToolsOverCore(withCore, conversationId) } : {}),
       ...(scope?.memory ? { memory: memoryToolsOverCore(withCore, conversationId) } : {}),
-      ...(scope?.features.includes('pull-requests') ? { pullRequests: pullRequestToolsOverCore(withCore, conversationId) } : {}),
+      ...(scope?.features.includes('pull-requests') ? { pullRequests: pullRequestToolsOverCore(withCore, conversationId, sealed) } : {}),
       ...(scope?.writeback ? { source: sourceToolsOverCore(withCore, conversationId, { tasks: scope.hubTasks, audience: scope.audience }) } : {})
     } : {}),
-    ...(history ? { history: historyToolsOverCore(withCore, conversationId ?? null) } : {})
+    ...(history && !sealed ? { history: historyToolsOverCore(withCore, conversationId ?? null) } : {})
   })
   const lines = readline.createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })
   for await (const line of lines) {

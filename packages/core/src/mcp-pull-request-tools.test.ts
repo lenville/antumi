@@ -65,4 +65,12 @@ describe('pull request MCP tools', () => {
     expect(text).toContain('要求修改：ann：Needs tests')
     expect(text).toContain('评论 1 条：bob 在 src/a.ts:3：Rename')
   })
+
+  it('shows an automatic fix no review or comment, which anyone may write, only that there are some', () => {
+    const text = describeLink(link, true)
+    expect(text).toContain('检查：test failure（https://ci/1）')
+    expect(text).not.toContain('Needs tests')
+    expect(text).not.toContain('Rename')
+    expect(text).toContain('评审意见和评论：2 条，不在这里显示')
+  })
 })

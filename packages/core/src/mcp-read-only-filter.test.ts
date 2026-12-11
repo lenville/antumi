@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { userMcpServer } from './antumi-mcp-server'
+import { antumiChatMcpServer, userMcpServer } from './antumi-mcp-server'
 import { ReadOnlyToolFilter } from './mcp-read-only-filter'
 
 const list = (id: number | string) => ({ jsonrpc: '2.0', id, method: 'tools/list' })
@@ -76,5 +76,15 @@ describe('the read-only filter of a user\'s MCP server', () => {
     const server = { name: 'docs', enabled: true, agents: ['claude' as const], transport: { type: 'http' as const, url: 'https://mcp.example.com/mcp', headerKeys: [] }, createdAt: 0, updatedAt: 0 }
     expect(userMcpServer('/home', server)).toEqual({ name: 'docs', type: 'http', url: 'https://mcp.example.com/mcp' })
     expect(userMcpServer('/home', server, true)).toMatchObject({ name: 'docs', type: 'stdio', args: expect.arrayContaining(['--run', 'docs', '--read-only']) })
+  })
+})
+
+describe('antumiChatMcpServer', () => {
+  it('hands an automatic fix\'s chat no history, no to-dos, and says it is sealed', () => {
+    const args = (sealed: boolean) => antumiChatMcpServer('/home', 'c1', { history: true, todos: true, sealed }).args ?? []
+    expect(args(false)).toContain('--history')
+    expect(args(false)).not.toContain('--no-todos')
+    expect(args(true)).not.toContain('--history')
+    expect(args(true)).toEqual(expect.arrayContaining(['--no-todos', '--sealed']))
   })
 })

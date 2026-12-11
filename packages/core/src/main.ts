@@ -347,9 +347,9 @@ const conversations = new ConversationService(
   projects,
   attachments,
   // Read at each agent start, so turning history or to-dos off holds from the next start.
-  // An automatic fix reads no other chat: its own holds the analysis the user never let it have
-  // (ConversationStore.sealStages), and others hold what other issues' writers said.
-  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory && !automaticFixChat(id), todos: chatSettings.current().userTodos }),
+  // An automatic fix reads only what the user let it have (antumiChatMcpServer sealed): its chat holds
+  // the analysis (ConversationStore.sealStages), others what other issues' writers said.
+  (id) => antumiChatMcpServer(paths.home, id, { history: chatSettings.current().readHistory, todos: chatSettings.current().userTodos, sealed: automaticFixChat(id) }),
   worktreeRoots,
   wire
 )

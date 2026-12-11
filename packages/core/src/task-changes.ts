@@ -1,4 +1,4 @@
-import type { FileDiff, RepoChanges, TaskRepo } from '@antumi/protocol'
+import { trackedBranch, type FileDiff, type RepoChanges, type TaskRepo } from '@antumi/protocol'
 import { changedFileAt, changedFiles, commitsPast, commitsSince, committedFiles, diffOf, git, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 
@@ -48,8 +48,9 @@ export async function unsharedUnder(dir: string, base: string, branch: string | 
   const listed = await git(dir, ['remote']).then((out) => out.split('\n').map((name) => name.trim()).filter(Boolean), () => null)
   if (listed === null) return null
   if (!listed.length) return 0
-  const upstream = branch ? (await gitOrNull(dir, ['config', '--get', `branch.${branch}.remote`]))?.trim() : undefined
-  const remote = upstream || (listed.includes('origin') ? 'origin' : listed[0]!)
+  // The upstream as pushBranch reads it: the branch's %(upstream), which needs its merge set too.
+  const upstream = branch ? (await gitOrNull(dir, ['for-each-ref', '--format=%(upstream)', `refs/heads/${branch}`]))?.trim() : undefined
+  const remote = trackedBranch({ upstream: upstream || null })?.remote ?? (listed.includes('origin') ? 'origin' : listed[0]!)
   // A URL, or a name git would read as a pattern, has no tracking branches to count against.
   if (!listed.includes(remote) || /[*?[\\]/.test(remote)) return null
   const count = await git(dir, ['rev-list', '--count', base, '--not', `--remotes=${remote}`]).then((out) => Number(out.trim()), () => null)

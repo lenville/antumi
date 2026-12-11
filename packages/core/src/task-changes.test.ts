@@ -75,6 +75,9 @@ describe('task changes', () => {
     git(repo, 'push', '-q', 'internal', 'main')
     git(repo, 'fetch', '-q', 'internal')
     expect((await repoChangesAt(record, git(dir, 'rev-parse', 'HEAD'))).unshared).toBe(1)
+    // A remote set with no merge is no upstream to push: the push still goes to origin.
+    git(dir, 'config', 'branch.antumi/private.remote', 'internal')
+    expect((await repoChangesAt(record, git(dir, 'rev-parse', 'HEAD'))).unshared).toBe(1)
     // Where git cannot tell, nothing goes.
     writeFileSync(path.join(repo, '.git', 'refs', 'remotes', 'origin', 'broken'), 'not a sha\n')
     expect((await repoChangesAt(record, git(dir, 'rev-parse', 'HEAD'))).unshared).toBeNull()

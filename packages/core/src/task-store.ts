@@ -667,9 +667,17 @@ export const MIGRATIONS = [
   `ALTER TABLE task_calls ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
    CREATE INDEX idx_task_calls_unsettled ON task_calls(settled);`,
   `ALTER TABLE discussion_posts ADD COLUMN model_settings TEXT;`,
-  // The stages an automatic fix's agent never reads (ConversationStore.sealStages): the analysis
-  // it was started from, which the user never approved. The last of them by rowid, 0 for none.
-  `ALTER TABLE conversations ADD COLUMN sealed_stages INTEGER NOT NULL DEFAULT 0;`
+  // The stages an automatic fix's agent never reads: the analysis it was started from, which the
+  // user never approved. Superseded by sealed_through below.
+  `ALTER TABLE conversations ADD COLUMN sealed_stages INTEGER NOT NULL DEFAULT 0;`,
+  // The last of those stages by rowid, 0 for none (ConversationStore.sealStages). From a
+  // sealed_stages written as a count (the first so many stages by start) or as a rowid, whichever
+  // seals more: sealing too much only hands the agent less.
+  `ALTER TABLE conversations ADD COLUMN sealed_through INTEGER NOT NULL DEFAULT 0;
+   UPDATE conversations SET sealed_through = MAX(sealed_stages, COALESCE((SELECT s.rowid FROM conversation_stages s
+     WHERE s.conversation_id = conversations.id AND (SELECT COUNT(*) FROM conversation_stages t WHERE t.conversation_id = s.conversation_id
+       AND (t.started_at < s.started_at OR (t.started_at = s.started_at AND t.rowid <= s.rowid))) = conversations.sealed_stages), 0))
+   WHERE sealed_stages > 0;`
 ]
 
 

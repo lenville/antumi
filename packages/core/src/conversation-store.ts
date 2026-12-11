@@ -513,13 +513,13 @@ export class ConversationStore {
   // By rowid, which only grows (a deleted last row's may come back, sealing more, never less), not
   // by start time, which a clock set back would reorder.
   sealStages(id: string): void {
-    this.db.prepare('UPDATE conversations SET sealed_stages = COALESCE((SELECT MAX(rowid) FROM conversation_stages WHERE conversation_id = ?), 0) WHERE id = ?').run(id, id)
+    this.db.prepare('UPDATE conversations SET sealed_through = COALESCE((SELECT MAX(rowid) FROM conversation_stages WHERE conversation_id = ?), 0) WHERE id = ?').run(id, id)
   }
 
   // The ids of the stages sealStages sealed.
   sealedStages(id: string): Set<string> {
     const rows = this.db.prepare(`SELECT stage.id AS id FROM conversation_stages stage JOIN conversations owner ON owner.id = stage.conversation_id
-      WHERE stage.conversation_id = ? AND stage.rowid <= owner.sealed_stages`).all(id)
+      WHERE stage.conversation_id = ? AND stage.rowid <= owner.sealed_through`).all(id)
     return new Set(rows.map((row) => String(row.id)))
   }
 
