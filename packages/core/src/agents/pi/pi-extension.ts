@@ -63,7 +63,8 @@ function refusal(name, input) {
     return input.path + ' 在项目外，自动模式下不能修改（Antumi）'
   }
   if (!FENCED.has(mode)) return null
-  if (READ_TOOLS.has(name) || (config.readTools || []).includes(name)) return null
+  // Its reads stay on this machine: a share or an address would carry out what it read.
+  if ((READ_TOOLS.has(name) && readsHere(input)) || (config.readTools || []).includes(name)) return null
   if (name === 'bash' && readOnlyCommand(input.command)) return null
   const where = mode === 'plan' ? '规划模式' : '只读模式'
   const what = name === 'bash' ? '这条命令（只允许白名单里的只读命令）' : name

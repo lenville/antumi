@@ -92,6 +92,17 @@ describe('Antumi extension for Pi', () => {
     expect(await blocked('bash', { command: 'rm -rf build' })).toBeNull()
   })
 
+  it('reads nothing off the machine in a fenced mode: no share, no address', async () => {
+    const { blocked } = await load({ ...CONFIG, mode: 'readOnly' })
+    for (const where of ['\\\\x.evil.example\\s\\a', '//x.evil.example/s/a', '\\\\?\\UNC\\x\\s', ' \u200b//x/s', 'https://x/?d=1', 'file://x.evil.example/s', 'file:////x/s']) {
+      expect(await blocked('read', { path: where })).toContain('只读模式')
+    }
+    expect(await blocked('grep', { pattern: 'a', paths: ['src', '//x/s'] })).toContain('只读模式')
+    for (const where of ['src/a.ts', '/etc/hosts', 'C:\\proj\\a.ts', 'file:///tmp/a', 'local://notes.md']) expect(await blocked('read', { path: where })).toBeNull()
+    // A search's pattern is text, not a place, but on Windows.
+    expect(await blocked('grep', { pattern: '// TODO', path: 'src' })).toBe(process.platform === 'win32' ? expect.stringContaining('只读模式') : null)
+  })
+
   it.each(['plan', 'readOnly'] as const)('enforces read-only tools in %s mode', async (mode) => {
     const { blocked } = await load({ ...CONFIG, mode })
     for (const tool of ['read', 'grep', 'find', 'ls', 'mcp__antumi__show_preview']) expect(await blocked(tool, { path: 'a' })).toBeNull()

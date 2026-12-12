@@ -452,4 +452,41 @@ function readOnlyCommand(command) {
     return !spec.words || spec.words(args)
   })
 }
+
+// Values of a read's arguments that name a place: a path, file, folder, address. A search's
+// pattern is one only on Windows, where //host/** finds files on a share; elsewhere it is text,
+// and // TODO is no place.
+const READ_PLACE_KEY = /path|file|dir|folder|root|cwd|uri|url|location|target|glob/i
+
+// Whether a place a read names lies off this machine: a network share (\\host\share, //host/share,
+// \\?\UNC\, \\.\), an address with a scheme (https:, data:), or a file: URL with a host.
+function readOffMachine(value) {
+  const text = String(value).replace(/^[\s\u200b-\u200f\u2028-\u202f\u2060\ufeff]+/, '')
+  if (/^[\\/]{2}/.test(text)) return true
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]+):/.exec(text)
+  if (!scheme) return false
+  const name = scheme[1].toLowerCase()
+  if (name === 'local') return false
+  if (name !== 'file') return true
+  const rest = text.slice(5)
+  const slashes = /^[\\/]*/.exec(rest)[0].length
+  return slashes >= 4 || (slashes === 2 && !/^[\\/]{2}localhost[\\/]/i.test(rest))
+}
+
+// Whether a read nobody watches stays on this machine: none of the places its arguments name lies
+// off it. One that does would carry out what the run read: in the name it resolves (DNS), and on
+// Windows in the connection made to a share (SMB, or WebDAV), the user's NTLM hash with it.
+function readsHere(input) {
+  const away = (value, key, depth) => {
+    if (depth > 16) return true
+    if (typeof value === 'string') {
+      if (READ_PLACE_KEY.test(key)) return readOffMachine(value)
+      return READ_ONLY_WINDOWS && /^pattern$/i.test(key) && /^[\s\u200b-\u200f\u2028-\u202f\u2060\ufeff]*[\\/]{2}/.test(value)
+    }
+    if (Array.isArray(value)) return value.some((each) => away(each, key, depth + 1))
+    if (value && typeof value === 'object') return Object.entries(value).some(([name, each]) => away(each, name, depth + 1))
+    return false
+  }
+  return !away(input, '', 0)
+}
 `

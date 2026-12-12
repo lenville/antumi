@@ -1,7 +1,7 @@
 import { RESERVED_MCP_SERVER_NAME, isCommandTool, isPlanApproval, mcpToolParts, type ChatItem, type UnattendedMode } from '@antumi/protocol'
 import type { ChatAnswer } from './chat-driver'
 import { antumiReadTools } from './agent-command'
-import { readOnlyCommandHere } from './command-rules'
+import { readOnlyCommandHere, readsHere } from './command-rules'
 
 export const UNATTENDED_DENIAL = '这是无人值守运行，当前模式不允许这一步，已自动拒绝。换一种在项目内完成的做法；做不到就跳过，并在最后的总结里写清楚需要我做什么。'
 export const READ_ONLY_PLAN_DENIAL = '这是只读的自动分析，不会执行计划，已自动拒绝。把结论和方案写进最后的报告，后续执行由 Antumi 另行安排。'
@@ -18,13 +18,21 @@ const READ_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'read', 'search', 'thi
 // says nothing of what it does: mcp__slack__send_message), and Antumi's own that ask the user
 // nothing anywhere (a planning Claude still asks for them). Antumi's that act on a browser page or a
 // terminal are not among them.
-function onlyReads(item: Extract<ChatItem, { kind: 'approval' }>, command: string | null, mcpReadOnly: ReadonlySet<string>): boolean {
+function onlyReads(item: Extract<ChatItem, { kind: 'approval' }>, command: string | null, mcpReadOnly: ReadonlySet<string>, input: unknown): boolean {
   if (isCommandTool(item.tool)) return command !== null && item.cwd == null && readOnlyCommandHere(command)
-  if (READ_TOOLS.has(item.tool)) return true
+  // A read of a share or an address would carry out what the run read (readsHere): judged by what
+  // the call was given, or where the agent gives nothing, by what its approval names.
+  if (READ_TOOLS.has(item.tool)) return input !== null ? readsHere(input) : namedPlaces(item).every((place) => readsHere({ path: place }))
   const mcp = mcpToolParts(item.tool, null)
   if (!mcp) return false
   if (mcp.server === RESERVED_MCP_SERVER_NAME) return antumiReadTools(true, true).includes(mcp.name)
   return [...mcpReadOnly].some((server) => item.tool.startsWith(`mcp__${mcpServerKey(server)}__`))
+}
+
+// What an approval's own words name that may be a place off the machine: words that start as a
+// share does (//, \\) or carry an address's scheme.
+function namedPlaces(item: Extract<ChatItem, { kind: 'approval' }>): string[] {
+  return `${item.title} ${item.detail ?? ''}`.split(/[\s()"'`,<>]+/).filter((word) => /^[\\/]{2}|^[A-Za-z][A-Za-z0-9+.-]+:[\\/]/.test(word))
 }
 
 // A server's name as the agents put it in their tools' (Claude Code: anything but letters, digits,
@@ -46,13 +54,14 @@ export const UNATTENDED_QUESTION = '这是无人值守运行，等了 10 分钟�
 // reads: 'allow' lets what only reads through whatever the mode; 'only' also refuses a plan, as
 // carrying it out would leave a run that only reads. command: an approved command's full text.
 // mcpReadOnly: the user's MCP servers that were started showing the agent only their read-only tools.
-export function unattendedAnswer(item: ChatItem, mode: UnattendedMode | undefined, reads?: 'allow' | 'only', command: string | null = null, mcpReadOnly: ReadonlySet<string> = new Set()): ChatAnswer | null {
+// input: the asked call's arguments, as the agent gave them.
+export function unattendedAnswer(item: ChatItem, mode: UnattendedMode | undefined, reads?: 'allow' | 'only', command: string | null = null, mcpReadOnly: ReadonlySet<string> = new Set(), input: unknown = null): ChatAnswer | null {
   if (item.kind === 'question') return item.resolution === null && !item.async ? { decision: 'deny', message: UNATTENDED_QUESTION } : null
   if (item.kind !== 'approval' || item.resolution !== null || mode === undefined) return null
   if (isPlanApproval(item)) return reads === 'only' ? refusal(item, READ_ONLY_PLAN_DENIAL) : { decision: 'allowForSession' }
   // Yes this once: a yes for the session can outlast the run (OpenCode keeps "always" for the
   // project), and every later ask is answered here anyway.
-  if (mode === 'bypass' || (reads && onlyReads(item, command, mcpReadOnly))) {
+  if (mode === 'bypass' || (reads && onlyReads(item, command, mcpReadOnly, input))) {
     const choice = item.choices?.find((each) => each.decision === 'allow')
     return { decision: 'allow', ...(choice ? { choice: choice.id } : {}) }
   }

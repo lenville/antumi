@@ -679,11 +679,14 @@ export const MIGRATIONS = [
        AND (t.started_at < s.started_at OR (t.started_at = s.started_at AND t.rowid <= s.rowid))) = conversations.sealed_stages), 0))
    WHERE sealed_stages > 0;`,
   // That took the count's last stage by start, not the latest by rowid of the first so many, which
-  // a clock set back would leave unsealed: the latest of them too.
+  // a clock set back would leave unsealed: the latest of them too. Not where sealed_stages names one
+  // of the conversation's stages: written as a rowid, it was no count, and read as one would seal
+  // the stages the fix ran in since.
   `UPDATE conversations SET sealed_through = MAX(sealed_through, COALESCE((SELECT MAX(s.rowid) FROM conversation_stages s
      WHERE s.conversation_id = conversations.id AND (SELECT COUNT(*) FROM conversation_stages t WHERE t.conversation_id = s.conversation_id
        AND (t.started_at < s.started_at OR (t.started_at = s.started_at AND t.rowid <= s.rowid))) <= conversations.sealed_stages), 0))
-   WHERE sealed_stages > 0;`
+   WHERE sealed_stages > 0
+     AND NOT EXISTS (SELECT 1 FROM conversation_stages r WHERE r.conversation_id = conversations.id AND r.rowid = conversations.sealed_stages);`
 ]
 
 

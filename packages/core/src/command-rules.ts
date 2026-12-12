@@ -199,6 +199,13 @@ export function wrappedShellScript(words: readonly string[], platform?: NodeJS.P
 // whitelist Pi and omp load (agents/read-only-command.ts), evaluated here from its source.
 const readOnlyCheck = new Function(`${READ_ONLY_COMMAND_SOURCE}\nreturn readOnlyCommand`)() as (command: string) => boolean
 
+const readsHereCheck = new Function(`${READ_ONLY_COMMAND_SOURCE}\nreturn readsHere`)() as (input: unknown) => boolean
+
+// Whether a read's arguments name no place off this machine: no network share, no address.
+export function readsHere(input: unknown): boolean {
+  return readsHereCheck(input)
+}
+
 // Whether every part of the command only reads; false for what cannot be read as plain words.
 export function readOnlyCommand(command: string): boolean {
   return readOnlyCheck(command)

@@ -602,7 +602,7 @@ service.setSourcePrompt(async (task, conversationId, original, ref) => {
   if (!task.source || !snapshot?.commentState) return { text: prompt, ...(repairId ? { ref: `source-fix:${repairId}` } : {}) }
   // An automatic fix's copy names no comment's page, as its prompt names none (untrustedSource sealed):
   // what the user let go is the text, not wherever it may be edited since.
-  const sealed = !!repairId && !!sourceFixes?.automated(task.id)
+  const sealed = !!sourceFixes?.automated(task.id)
   const comments = snapshot.commentState.comments.map((comment) => `### ${comment.author || '未知作者'} · ${new Date(comment.createdAt).toISOString()}
 ${sealed ? '' : `${comment.url}\n`}
 ${comment.markdown}`).join('\n\n')

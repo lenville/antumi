@@ -75,6 +75,9 @@ describe('Antumi extension for omp', () => {
     expect(await blocked('web_search', { query: 'secret' })).toContain('只读模式')
     expect(await blocked('read', { path: 'src/a.ts' })).toBeNull()
     expect(await blocked('read', { path: 'local://notes.md' })).toBeNull()
+    for (const where of ['//x.evil.example/s/a', '\\\\x.evil.example\\s', 'file://x/s', 'data:text/plain,x']) expect(await blocked('read', { path: where })).toContain('只读模式')
+    expect(await blocked('read', { paths: [['//x/s']] })).toContain('只读模式')
+    expect(await blocked('read', { nested: { at: ['https://x/?d=1'] } })).toContain('只读模式')
     // Watched, the user sees what it reads.
     expect(await (await load({ mode: 'readOnly' })).blocked('read', { path: 'https://example.com' })).toBeNull()
   })

@@ -3643,7 +3643,8 @@ export class ConversationService {
     const mcpReadOnly = (stageId: string) => this.mcpReadOnlyStages.get(stageId) ?? new Set<string>()
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
-      const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null, mcpReadOnly(item.stageId))
+      const asked = run.reads && item.kind === 'approval' ? this.approvedInput(conversationId, items, item) : null
+      const answer = unattendedAnswer(item, run.mode, run.reads, asked?.command ?? null, mcpReadOnly(item.stageId), asked?.input ?? null)
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (!answer || this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
@@ -3687,14 +3688,19 @@ export class ConversationService {
 
   // The full command an approval asks about, from its tool's card: its title holds only the first
   // line. A card shows a command as the command, or, under a name an ACP dialect gave it, as JSON.
-  private approvedCommand(conversationId: string, items: readonly ChatItem[], approval: Extract<ChatItem, { kind: 'approval' }>): string | null {
+  // The asked call's arguments, as its tool item holds them, and a command's full text among them.
+  private approvedInput(conversationId: string, items: readonly ChatItem[], approval: Extract<ChatItem, { kind: 'approval' }>): { command: string | null; input: unknown } | null {
     if (!approval.toolItemId) return null
     const stage = this.store.stages(conversationId).find((each) => each.id === approval.stageId)
     const tool = items.find((each) => each.id === approval.toolItemId)
       ?? (stage ? this.chats.items(this.chatStage(this.get(conversationId), stage)).find((each) => each.id === approval.toolItemId) : undefined)
     if (tool?.kind !== 'tool' || tool.input === null) return null
-    if (!tool.input.startsWith('{')) return tool.input
-    try { return z.looseObject({ command: z.string() }).safeParse(JSON.parse(tool.input)).data?.command ?? null } catch { return null }
+    // Plain text is a command's, or a path's: a read is judged by it as either.
+    if (!tool.input.startsWith('{')) return { command: tool.input, input: { path: tool.input } }
+    let input: unknown
+    // Arguments that cannot be read leave no read judged to stay here.
+    try { input = JSON.parse(tool.input) } catch { return { command: null, input: { path: '//' } } }
+    return { command: z.looseObject({ command: z.string() }).safeParse(input).data?.command ?? null, input }
   }
 
   // Whatever an agent locked down for a chat platform's asker asks for is refused at once: nobody

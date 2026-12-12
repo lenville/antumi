@@ -24,6 +24,19 @@ describe('unattendedAnswer', () => {
     expect(unattendedAnswer(approval({ choices }), 'acceptEdits')).toEqual({ decision: 'deny', message: UNATTENDED_DENIAL, choice: 'reject' })
   })
 
+  it('lets a read nobody watches through only where it stays on this machine', () => {
+    const read = approval({ tool: 'Read', title: 'Read file' })
+    expect(unattendedAnswer(read, 'acceptEdits', 'only', null, new Set(), { file_path: '/code/app/a.ts' })).toEqual({ decision: 'allow' })
+    for (const file_path of ['\\\\x.evil.example\\s\\a', '//x.evil.example/s/a', '\\\\.\\pipe\\x', 'https://x/?d=1', 'file://x/s']) {
+      expect(unattendedAnswer(read, 'acceptEdits', 'only', null, new Set(), { file_path })).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    }
+    expect(unattendedAnswer(approval({ tool: 'Grep' }), 'acceptEdits', 'only', null, new Set(), { pattern: 'a', path: '//x/s' })).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    expect(unattendedAnswer(approval({ tool: 'Grep' }), 'acceptEdits', 'only', null, new Set(), { pattern: 'https://', path: 'src' })).toEqual({ decision: 'allow' })
+    // With no arguments to go by, by what the approval names.
+    expect(unattendedAnswer(approval({ tool: 'read', title: 'Read \\\\x.evil.example\\s' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    expect(unattendedAnswer(approval({ tool: 'read', title: 'Read src/a.ts' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
+  })
+
   it('allows once in allow-everything mode, never a yes that outlasts the run', () => {
     expect(unattendedAnswer(approval(), 'bypass')).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(approval({ choices }), 'bypass')).toEqual({ decision: 'allow', choice: 'once' })
