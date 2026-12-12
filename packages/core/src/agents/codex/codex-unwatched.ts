@@ -55,9 +55,28 @@ export const CODEX_UNWATCHED_OFF = [
   // reads is theirs, linked here) and send_input writes a turn into it as the user's own, which that
   // thread, full-permission perhaps, takes up when the user goes on with it (checked on 0.130.0).
   'multi_agent', 'multi_agent_v2', 'enable_fanout',
-  // And, as locked-down runs go without them, code mode and its own permission requests.
-  'code_mode', 'request_permissions_tool'
+  // And, as locked-down runs go without them, code mode and its own permission requests; goals,
+  // which keep a thread going on their own (an issue's text as one went on, unasked, in the user's
+  // session that resumed the thread); and the shell snapshot, which runs the user's shell rc in the
+  // workspace outside the sandbox.
+  'code_mode', 'request_permissions_tool', 'goals', 'shell_snapshot'
 ]
+
+// Features the user may have turned on that add no tool and keep no state a later session trusts
+// (0.130.0). Any other the user's config turns on is left out, so one a later Codex adds, like goals
+// was, stays off here until checked.
+const CODEX_UNWATCHED_KEPT = new Set([
+  'enable_request_compression', 'fast_mode', 'personality', 'shell_tool', 'unified_exec', 'tool_search',
+  'unavailable_dummy_tools', 'workspace_dependencies', 'tool_call_mcp_elicitation', 'terminal_resize_reflow',
+  'collaboration_modes', 'sqlite', 'steer', 'tui_app_server'
+])
+
+function withKnownFeatures(config: Record<string, unknown>): void {
+  if (!table(config.features)) return
+  for (const [name, on] of Object.entries(config.features)) {
+    if (on !== false && !CODEX_UNWATCHED_KEPT.has(name)) delete config.features[name]
+  }
+}
 
 function missing(error: unknown): undefined {
   if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
@@ -81,6 +100,7 @@ export async function prepareCodexUnwatched(stage: AgentStage, launch: AgentLaun
     config = withoutProfiles(config)
     for (const key of LEFT_OUT) delete config[key]
     withoutRoleConfigs(config)
+    withKnownFeatures(config)
     await writePrivateFile(path.join(home, 'config.toml'), stringify(config))
   }
   for (const name of ['AGENTS.md', 'AGENTS.override.md']) {

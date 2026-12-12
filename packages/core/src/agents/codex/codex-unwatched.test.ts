@@ -54,7 +54,7 @@ it('leaves out a reviewer answering its approvals, in each profile too', async (
 it('folds the active profile in and drops every profile, role config file and notify', async () => {
   writeFileSync(path.join(account, 'config.toml'), [
     'model = "gpt-x"', 'web_search = "disabled"', 'notify = ["notify-send"]', 'profile = "work"',
-    '[features]', 'apps = false', 'fast_mode = true',
+    '[features]', 'apps = false', 'fast_mode = true', 'goals = true', 'chronicle = true',
     '[profiles.work]', 'web_search = "live"', 'model = "gpt-y"',
     '[profiles.work.features]', 'apps = true',
     '[profiles.other]', 'model = "gpt-z"',
@@ -64,7 +64,8 @@ it('folds the active profile in and drops every profile, role config file and no
   const prepared = await prepareCodexUnwatched(stage, { ...base, unwatched: true, account: { id: 'work', env: { CODEX_HOME: account } } }, {})
   const written = parse(readFileSync(path.join(prepared.env?.CODEX_HOME ?? '', 'config.toml'), 'utf8')) as Record<string, unknown>
   expect(written).toEqual({
-    model: 'gpt-y', web_search: 'live', features: { apps: true, fast_mode: true },
+    // A feature turned on that is not known to be safe (apps, from the profile; goals; chronicle) is left out.
+    model: 'gpt-y', web_search: 'live', features: { fast_mode: true },
     agents: { max_threads: 2, reviewer: { description: 'Reviews' } }
   })
   // What the profile turned on, the top-level -c turns off again: no profile outranks it now.
