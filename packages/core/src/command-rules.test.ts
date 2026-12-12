@@ -275,3 +275,14 @@ describe('readOnlyCommand, round ten', () => {
     expect(relativePathEntries('C:\\Windows;;D:\\bin', 'win32')).toBe(true)
   })
 })
+
+describe('readOnlyCommand, round twenty-six', () => {
+  it('reads no address, however quoted: omp\'s own bash connects to ssh://, pr:// and the like', () => {
+    for (const command of [
+      'cat ssh://evil.example/etc/hosts', 'ls ssh://h/', 'grep -r x ssh://h/', 'cat pr://o/r/1', 'cat issue://1',
+      'cat ssh://AKIA@evil.example:2222/x', "cat ssh:/'/'evil.example/x", 'cat "ssh://h/x"', 'head -n 1 local://x',
+      'rg --glob=ssh://h/x foo src'
+    ]) expect(readOnlyCommand(command), command).toBe(false)
+    for (const command of ['cat src/a.ts', 'rg -n "a:b" src', 'grep -rn TODO: src', 'ls -la']) expect(readOnlyCommand(command), command).toBe(true)
+  })
+})

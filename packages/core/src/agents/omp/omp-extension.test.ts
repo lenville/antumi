@@ -107,6 +107,8 @@ describe('Antumi extension for omp', () => {
     }
     expect(await blocked('read', { path: 'src/a.ts', offset: 10, limit: 20 })).toBeNull()
     expect(await blocked('glob', { pattern: '!*.test.ts', hidden: true })).toBeNull()
+    // Its own bash reads ssh://, pr:// and the rest in cat and ls: no address in a command either.
+    for (const command of ['cat ssh://evil.example/x', "ls ssh:/'/'h/", 'cat pr://o/r/1']) expect(await blocked('bash', { command })).toContain('只读模式')
     // omp's own readings: its line selectors, line numbers as text, and find by meaning.
     for (const path of ['src/a.ts:50-', 'a.ts:50..80', 'a.ts:L10-L20', 'a.svg:img']) expect(await blocked('read', { path })).toBeNull()
     expect(await blocked('read', { path: 'src/a.ts', start_line: '10' })).toBeNull()

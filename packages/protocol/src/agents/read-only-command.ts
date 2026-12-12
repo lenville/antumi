@@ -441,7 +441,9 @@ function readOnlyCommand(command) {
     const [tool, ...args] = part
     const spec = Object.prototype.hasOwnProperty.call(READ_ONLY_TOOLS, tool) ? READ_ONLY_TOOLS[tool] : null
     if (!spec) return false
-    if (args.some((word) => readOnlySystemFile(word) || /\\[1-9]/.test(word))) return false
+    // No address in any word, an option's value included, as quotes leave it: omp's own bash
+    // reads ssh://, pr:// and its other schemes in cat, ls, grep and the rest, and connects.
+    if (args.some((word) => readOnlySystemFile(word) || /\\[1-9]/.test(word) || /[A-Za-z0-9+.-]:\/\//.test(word))) return false
     // Input given as an option's value is input too: --files-from=-, --from-file=-.
     if (!part.piped && (args.some((word) => word === '-' || word.endsWith('=-')) || (spec.input && !spec.input(args)))) return false
     // A short option's value given with it (git blame -SCON) names a file as well.
