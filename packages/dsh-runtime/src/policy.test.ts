@@ -105,3 +105,24 @@ describe('DSH policy enforcement', () => {
     }
   })
 })
+
+describe('DSH runs nobody watches', () => {
+  it('runs commands only where the run started', () => {
+    const config = DshRuntimeConfig.parse({ workDirs: [], noEdit: [], unwatched: true, lock: 'readOnly', mode: 'readOnly' })
+    expect(toolRefusal('readOnly', 'bash', { command: 'git log -p', workdir: 'evil' }, config)).toMatch(/workdir/)
+    expect(toolRefusal('readOnly', 'set_working_directory', { path: 'evil' }, config)).toMatch(/nobody watches/)
+    expect(toolRefusal('readOnly', 'bash', { command: 'git log -p' }, config)).toBeUndefined()
+    expect(toolRefusal('readOnly', 'bash', { command: 'git log -p', workdir: '' }, config)).toBeUndefined()
+    // Watched, the project is trusted: a folder of its own may be named.
+    const watched = DshRuntimeConfig.parse({ workDirs: [], noEdit: [], lock: 'readOnly', mode: 'readOnly' })
+    expect(toolRefusal('readOnly', 'bash', { command: 'git log -p', workdir: 'sub' }, watched)).toBeUndefined()
+  })
+
+  it('keeps the git config its environment gives, KEY names included', async () => {
+    const { gitConfigEnv } = await import('./shell')
+    expect(gitConfigEnv({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: '1', GIT_CONFIG_KEY_1: 'safe.bareRepository', GIT_CONFIG_VALUE_1: 'explicit' }))
+      .toEqual({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: '1', GIT_CONFIG_KEY_1: 'safe.bareRepository', GIT_CONFIG_VALUE_1: 'explicit' })
+    expect(gitConfigEnv({ GIT_CONFIG_COUNT: '1' })).toEqual({})
+    expect(gitConfigEnv({})).toEqual({})
+  })
+})

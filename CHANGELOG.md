@@ -10,6 +10,8 @@
 
 ### 修复
 
+- 无人值守的 Pi 总是显式指定会话目录，按你自己的 Pi 设置选择，不再读项目 `.pi/settings.json` 里的 `sessionDir`。Pi 在判断项目是否可信之前就会读这一项，PR 能借此把完整对话记录写到工作区以外的任意目录，Windows 上还能指向攻击者的网络共享。
+- DeepSeek Harness 无人值守运行时，命令只在启动目录执行，拒绝带 `workdir` 的命令和切换工作目录，避免在仓库里伪装成裸仓库的目录下运行 git。同时把 Antumi 给 git 的安全配置完整传给 dsh 的子命令，之前 dsh 会删掉名字里带 KEY 的变量，导致只读运行里 git 一律报错。
 - 工作区根目录有 `.env` 时，不再用 DeepSeek Harness 跑无人值守的只读分析。dsh 启动时会把它读进环境变量并传给子命令，PR 里提交的 `.env` 设上 `RIPGREP_CONFIG_PATH` 或 `GIT_CONFIG_PARAMETERS`，只读白名单里的 `rg`、`git status` 就会运行仓库里的程序。
 - 无人值守的 OpenCode 改在 Antumi 自己的启动目录里运行，会话仍然打开在工作区。OpenCode 会读启动目录下的 `tsconfig.json`，PR 里提交的 `paths` 配置能在它启动时接管插件加载，运行仓库里的代码。
 - 无人值守的 omp 关掉记忆后端。项目配置能打开它并指定任意主机，每条提示词和回答都会发过去。

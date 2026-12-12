@@ -1,7 +1,8 @@
 import os from 'node:os'
 import path from 'node:path'
 import { cleanEnv } from '@antumi/protocol/node'
-import { piTranscripts } from './pi-transcripts'
+import { realpath } from 'node:fs/promises'
+import { piSessionDir, piTranscripts } from './pi-transcripts'
 import { Rejection } from '../../rejection'
 import type { AgentAdapter, AgentStage } from '../agent-adapter'
 import { clearMcpReadyFile, mcpReadyFile, mcpReadyWithin, mcpServerReporting } from '../mcp-ready-file'
@@ -67,7 +68,10 @@ export const pi: AgentAdapter = {
         return { ...prepared, command }
       }
       const command = await requirePi()
-      const sessions = launch.isolatedHistory ? await prepareIsolatedHistoryHome(stage.sessionsRoot, 'pi') : null
+      // Nobody watching, always a folder of its own choosing, never a project's sessionDir.
+      const sessions = launch.isolatedHistory ? await prepareIsolatedHistoryHome(stage.sessionsRoot, 'pi')
+        : launch.unwatched ? launch.cwd ? piSessionDir(await realpath(launch.cwd)) : path.join(stage.sessionsRoot, stage.conversationId, 'pi-sessions')
+          : null
       // Nobody watching: no extension but Antumi's, none a project's .pi folder names (code that runs as Pi starts).
       return { command, args: [...(launch.unwatched ? ['--no-extensions', '--extension', 'builtin:mcp', '--no-approve', '--offline'] : []), '--extension', await writePiExtension(stage), ...(sessions ? ['--session-dir', sessions] : [])] }
     },

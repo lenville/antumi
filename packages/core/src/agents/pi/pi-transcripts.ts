@@ -7,15 +7,30 @@ import { fileTranscriptSource, type FileTranscriptParser } from '../../file-tran
 import { TranscriptBuilder, transcriptImages } from '../../transcript-builder'
 import { array, contentText, json, object, string, timestamp } from '../../transcript-values'
 
-export function piSessionsRoot(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+// Where the user's own settings put Pi's sessions: the variable, the sessionDir of its own
+// settings.json, or null for its default.
+function piUserSessionDir(env: NodeJS.ProcessEnv, home: string): { agent: string; dir: string | null } {
   const expand = (value: string) => value.startsWith('~/') ? path.join(home, value.slice(2)) : value
   const agent = expand(env.PI_CODING_AGENT_DIR || path.join(home, '.pi', 'agent'))
-  if (env.PI_CODING_AGENT_SESSION_DIR) return expand(env.PI_CODING_AGENT_SESSION_DIR)
+  if (env.PI_CODING_AGENT_SESSION_DIR) return { agent, dir: expand(env.PI_CODING_AGENT_SESSION_DIR) }
   try {
     const sessionDir = string(object(json(readFileSync(path.join(agent, 'settings.json'), 'utf8'))).sessionDir)
-    if (sessionDir && path.isAbsolute(expand(sessionDir))) return expand(sessionDir)
+    if (sessionDir && path.isAbsolute(expand(sessionDir))) return { agent, dir: expand(sessionDir) }
   } catch { /* No custom session root. */ }
-  return path.join(agent, 'sessions')
+  return { agent, dir: null }
+}
+
+export function piSessionsRoot(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  const { agent, dir } = piUserSessionDir(env, home)
+  return dir ?? path.join(agent, 'sessions')
+}
+
+// The folder Pi keeps a session started in cwd in, as its own settings choose it, never a
+// project's: Pi reads a project's .pi/settings.json sessionDir before it weighs trust, so a run
+// that names none writes its whole transcript wherever the project says (getDefaultSessionDir).
+export function piSessionDir(cwd: string, env: NodeJS.ProcessEnv = process.env, home = os.homedir()): string {
+  const { agent, dir } = piUserSessionDir(env, home)
+  return dir ?? path.join(agent, 'sessions', `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`)
 }
 
 export const parsePiTranscript: FileTranscriptParser = async (lines, file, modifiedAt, attachments) => {

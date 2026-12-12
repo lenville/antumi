@@ -46,6 +46,9 @@ export function operationPolicy(policy: SandboxExecutionPolicy, target: string, 
 }
 
 const READ_TOOLS = new Set(['read', 'read_image', 'grep', 'glob', 'ls', 'web_search', 'web_fetch', 'ask_user_question', 'exit_plan_mode', 'get_working_directory', 'set_working_directory', 'job_output', 'job_list'])
+// Nobody watching, a command runs where the run started and nowhere else: a folder a project checks in
+// may be shaped as a bare repository, whose config has git run programs (as core holds item.cwd).
+const MOVING_TOOLS = new Set(['set_working_directory'])
 const WEB_TOOLS = new Set(['web_search', 'web_fetch'])
 // The commands every agent may run where it only reads: the whitelist Antumi holds them all to
 // (rg --pre runs a program, tree -o and git diff --output write a file, whatever the first word).
@@ -55,10 +58,12 @@ export function toolRefusal(mode: DshMode, name: string, args: unknown, config: 
   const input = typeof args === 'object' && args !== null ? args : {}
   if ((config.lock || mode === 'plan' || mode === 'readOnly') && 'sandbox_permissions' in input && input.sandbox_permissions !== undefined && input.sandbox_permissions !== 'read-only') return 'Antumi: this stage cannot widen its read-only policy'
   if (mode !== 'plan' && mode !== 'readOnly') return undefined
-  if (config.unwatched && WEB_TOOLS.has(name)) return `Antumi: ${name} is unavailable in a run nobody watches`
+  if (config.unwatched && (WEB_TOOLS.has(name) || MOVING_TOOLS.has(name))) return `Antumi: ${name} is unavailable in a run nobody watches`
   if (READ_TOOLS.has(name) || config.readTools.includes(name)) return undefined
   if (name === 'bash' || name === 'pwsh') {
     const command = 'command' in input && typeof input.command === 'string' ? input.command : ''
+    const elsewhere = 'workdir' in input && input.workdir !== undefined && input.workdir !== null && input.workdir !== ''
+    if (config.unwatched && elsewhere) return 'Antumi: a command in a run nobody watches runs where the run started, with no workdir'
     if (readOnlyCommand(command)) return undefined
     return 'Antumi: only reading commands (a whitelist of tools and their options) run in this mode'
   }
