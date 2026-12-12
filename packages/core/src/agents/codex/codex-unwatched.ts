@@ -50,7 +50,11 @@ function withoutRoleConfigs(config: Record<string, unknown>): void {
 // user). Features it does not know it passes over.
 export const CODEX_UNWATCHED_OFF = [
   'apps', 'plugins', 'remote_plugin', 'image_generation', 'browser_use', 'browser_use_external', 'in_app_browser',
-  'computer_use', 'tool_suggest', 'recommended_plugins', 'skill_mcp_dependency_install', 'hooks', 'guardian_approval'
+  'computer_use', 'tool_suggest', 'recommended_plugins', 'skill_mcp_dependency_install', 'hooks', 'guardian_approval',
+  // Nor its agent tools: resume_agent opens any thread of the user's by id (the session index it
+  // reads is theirs, linked here) and send_input writes a turn into it as the user's own, which that
+  // thread, full-permission perhaps, takes up when the user goes on with it (checked on 0.130.0).
+  'multi_agent', 'multi_agent_v2'
 ]
 
 function missing(error: unknown): undefined {

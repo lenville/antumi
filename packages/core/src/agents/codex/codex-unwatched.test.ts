@@ -25,6 +25,7 @@ it('runs on the user\'s config without trusted projects, MCP servers, hooks or w
   writeFileSync(path.join(account, 'config.toml'), 'model = "gpt-x"\n[projects."/repo"]\ntrust_level = "trusted"\n[mcp_servers.x]\ncommand = "x"\n[hooks]\nstop = "x"\n')
   writeFileSync(path.join(account, 'AGENTS.md'), 'be brief')
   writeFileSync(path.join(account, 'auth.json'), '{}')
+  for (const name of ['rules', 'agents', 'skills', 'prompts', 'plugins']) mkdirSync(path.join(account, name), { recursive: true })
   const prepared = await prepareCodexUnwatched(stage, { ...base, unwatched: true, account: { id: 'work', env: { CODEX_HOME: account } } }, {})
   const home = prepared.env?.CODEX_HOME ?? ''
   expect(home).not.toBe(account)
@@ -33,6 +34,8 @@ it('runs on the user\'s config without trusted projects, MCP servers, hooks or w
   // The user's threads and credentials, linked rather than copied.
   expect(lstatSync(path.join(home, 'auth.json')).isSymbolicLink()).toBe(true)
   expect(lstatSync(path.join(home, 'sessions')).isSymbolicLink()).toBe(true)
+  // Never the user's own rules (whose allows run a command unasked, outside the sandbox), roles or skills.
+  for (const name of ['rules', 'agents', 'skills', 'prompts', 'plugins']) expect(existsSync(path.join(home, name))).toBe(false)
   expect(existsSync(path.join(account, 'sessions'))).toBe(true)
   expect(prepared.env?.CODEX_SQLITE_HOME).toBe(account)
   expect(prepared.args).toEqual(['-c', `sqlite_home=${JSON.stringify(account)}`, '-c', `log_dir=${JSON.stringify(path.join(account, 'log'))}`, '-c', 'web_search="disabled"', '-c', 'approvals_reviewer="user"', ...off])
