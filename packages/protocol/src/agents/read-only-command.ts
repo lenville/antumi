@@ -328,14 +328,16 @@ const READ_ONLY_TOOLS = {
   // Where a tool reads its input given no file, its options are its own, each whole: an option of
   // another tool, or one cut short (head --line 1, which GNU reads as --lines), may make a file of
   // a value and leave nothing to read but the input.
-  ls: { options: READ_ONLY_ANY },
+  // Not --color or --hyperlink: omp's own ls then resolves each link's target, and one that names
+  // ssh://host connects.
+  ls: { options: (word) => !/^--(col|hyp)/.test(word) },
   cat: { options: readOnlyOptions('benstuvAET', ['--', '--number', '--number-nonblank', '--squeeze-blank', '--show-all', '--show-ends', '--show-tabs', '--show-nonprinting'], []), input: readOnlyInput(1) },
   head: {
     options: readOnlyOptions('qv', ['--', '-n', '-c', '--lines', '--bytes', '--quiet', '--silent', '--verbose'], [/^-[nc]?-?\d+[bkmKMG]?$/, /^--(lines|bytes)=-?\d+[bkmKMG]?$/]),
     input: readOnlyInput(1, ['-n', '-c', '--lines', '--bytes'])
   },
   wc: { options: readOnlyOptions('clmwL', ['--', '--bytes', '--chars', '--lines', '--words', '--max-line-length'], []), input: readOnlyInput(1) },
-  stat: { options: READ_ONLY_ANY }, du: { options: (word) => !/^-[^-]*X-$/.test(word) }, df: { options: READ_ONLY_ANY }, which: { options: (word) => word === '-a' || word === '-s' },
+  stat: { options: READ_ONLY_ANY }, du: { options: (word) => !/^-[^-]*X-$/.test(word) && !/^--f/.test(word) }, df: { options: READ_ONLY_ANY }, which: { options: (word) => word === '-a' || word === '-s' },
   basename: { options: READ_ONLY_ANY }, dirname: { options: READ_ONLY_ANY }, realpath: { options: READ_ONLY_ANY },
   readlink: { options: READ_ONLY_ANY }, pwd: { options: READ_ONLY_ANY }, uname: { options: READ_ONLY_ANY },
   whoami: { options: READ_ONLY_ANY },
@@ -385,12 +387,14 @@ const READ_ONLY_TOOLS = {
     ], [/^-L\d+$/, /^--(charset|filelimit|sort)=/])
   },
   // Not -z: it runs a program to uncompress, nor -C, which writes a compiled magic file, nor -p,
-  // which sets the files' access times back.
+  // which sets the files' access times back. No tool here reads the names of its files from a file
+  // or its input (file -f, du --files0-from): a name put together as the command runs is one no
+  // word shows, and omp's own file and du open ssh://host as one.
   file: {
     options: readOnlyOptions('bihLNkrsl0E', [
-      '--', '-m', '-f', '-F', '-P', '-e', '--mime', '--mime-type', '--mime-encoding', '--brief', '--dereference', '--no-dereference',
-      '--keep-going', '--raw', '--no-pad', '--print0', '--separator', '--magic-file', '--files-from', '--exclude', '--parameter'
-    ], [/^--(separator|magic-file|files-from|exclude|parameter)=/])
+      '--', '-m', '-F', '-P', '-e', '--mime', '--mime-type', '--mime-encoding', '--brief', '--dereference', '--no-dereference',
+      '--keep-going', '--raw', '--no-pad', '--print0', '--separator', '--magic-file', '--exclude', '--parameter'
+    ], [/^--(separator|magic-file|exclude|parameter)=/])
   },
   // Not -o, which writes, -T, which writes elsewhere, or --compress-program, which runs one.
   sort: {

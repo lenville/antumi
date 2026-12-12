@@ -157,6 +157,15 @@ function remote(input, depth = 0) {
   return !!input && typeof input === 'object' && Object.values(input).some((value) => remote(value, depth + 1))
 }
 
+// Whether a bash call is a command and nothing more: a service's name and readiness probe (ready.host)
+// would connect to any host, a PTY or a notice do more than read. Blank or off, as some callers send
+// them, they ask nothing.
+function plainCommand(input) {
+  return Object.entries(input || {}).every(([key, value]) => key === 'command' || value === undefined || value === null ||
+    (key === 'timeout' && typeof value === 'number') || ((key === 'name' || key === 'notify') && typeof value === 'string' && !value.trim()) ||
+    (key === 'pty' && value === false))
+}
+
 // Why a call may not run, or null; ask: whether it is one to ask about rather than refuse.
 function refusal(name, input) {
   const files = EDIT_TOOLS.has(name) ? targets(name, input) : []
@@ -171,7 +180,7 @@ function refusal(name, input) {
     return outside ? { reason: outside + ' 在项目外，自动模式下不能修改（Antumi）' } : null
   }
   if ((READ_TOOLS.has(name) && !(config.offline && (OFFLINE_REFUSED.has(name) || !offlineArgs(name, input) || (!Object.prototype.hasOwnProperty.call(OFFLINE_ARGS, name) && remote(input)) || !readsHere(input) || !readsHere({ path: GLOB_TOOLS.has(name) ? input.pattern : null })))) || (config.readTools || []).includes(name)) return null
-  if (name === 'bash' && readOnlyCommand(input.command)) return null
+  if (name === 'bash' && readOnlyCommand(input.command) && plainCommand(input)) return null
   if (files && files.length && files.every((target) => scheme(target) === 'local://')) return null
   if (mode === 'ask') return { ask: true }
   const where = mode === 'plan' ? '规划模式' : '只读模式'

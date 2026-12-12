@@ -6,7 +6,7 @@ import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { mcpReadyWithin } from '../mcp-ready-file'
 import { detectOmp, ompCatalog, ompInstallation, requireOmp } from './omp-cli'
-import { ompCommand, ompConfigOverlay, ompExtensionConfig, ompSystemNote } from './omp-command'
+import { OMP_OFFLINE_ENV, ompCommand, ompConfigOverlay, ompExtensionConfig, ompSystemNote } from './omp-command'
 import { ompDialect, ompMcpToolName } from './omp-dialect'
 import { OMP_CONFIG_ENV, ompReadyFile, writeOmpExtension } from './omp-extension'
 import { ompAgentDir } from './omp-mcp'
@@ -68,7 +68,7 @@ export const omp: AgentAdapter = {
         // Nobody watching: none of the extensions a project's .omp folder names, which omp loads
         // without asking (docs/OMP.md); Antumi's own still loads.
         args: [...(launch.unwatched ? ['--no-extensions'] : []), '--extension', extension, '--config', overlay, ...(note ? ['--append-system-prompt', noteFile] : []), ...(sessions ? ['--session-dir', sessions] : [])],
-        env: { [OMP_CONFIG_ENV]: JSON.stringify(ompExtensionConfig(launch, ompReadyFile(stage))) }
+        env: { [OMP_CONFIG_ENV]: JSON.stringify(ompExtensionConfig(launch, ompReadyFile(stage))), ...(launch.unwatched ? OMP_OFFLINE_ENV : {}) }
       }
     },
     ready: async (stage) => {
