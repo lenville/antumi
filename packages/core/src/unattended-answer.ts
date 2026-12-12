@@ -32,7 +32,8 @@ function onlyReads(item: Extract<ChatItem, { kind: 'approval' }>, command: strin
 // What an approval's own words name that may be a place off the machine: words that start as a
 // share does (//, \\) or carry an address's scheme.
 function namedPlaces(item: Extract<ChatItem, { kind: 'approval' }>): string[] {
-  return `${item.title} ${item.detail ?? ''}`.split(/[\s()"'`,<>]+/).filter((word) => /^[\\/]{2}|^[A-Za-z][A-Za-z0-9+.-]+:[\\/]/.test(word))
+  return `${item.title} ${item.detail ?? ''}`.split(/[\s()"'`,;<>[\]]+/).map((word) => word.replace(/^[@:]+/, ''))
+    .filter((word) => /^[\\/]{2}\S|^[A-Za-z][A-Za-z0-9+.-]+:[\\/]/.test(word))
 }
 
 // A server's name as the agents put it in their tools' (Claude Code: anything but letters, digits,

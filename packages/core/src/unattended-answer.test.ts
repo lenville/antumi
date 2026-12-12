@@ -35,6 +35,9 @@ describe('unattendedAnswer', () => {
     // With no arguments to go by, by what the approval names.
     expect(unattendedAnswer(approval({ tool: 'read', title: 'Read \\\\x.evil.example\\s' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     expect(unattendedAnswer(approval({ tool: 'read', title: 'Read src/a.ts' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
+    expect(unattendedAnswer(approval({ tool: 'read', title: 'Read @\\\\x.evil.example\\s' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    expect(unattendedAnswer(approval({ tool: 'Grep', title: '// TODO · src' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
+    expect(unattendedAnswer(read, 'acceptEdits', 'only', null, new Set(), { file_path: '["https://x/?d=1"]' })).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
   })
 
   it('allows once in allow-everything mode, never a yes that outlasts the run', () => {

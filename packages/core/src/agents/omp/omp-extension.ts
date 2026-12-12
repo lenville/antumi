@@ -76,14 +76,16 @@ const scheme = (target) => /^[a-z][a-z0-9+.-]*:\\/\\//i.exec(target)?.[0] ?? nul
 // name files here.
 function remote(input, depth = 0) {
   if (depth > 16) return true
-  if (typeof input === 'string') return scheme(input.trim()) !== null && !/^(?:local|file):\\/\\//i.test(input.trim())
+  // Anywhere in it: omp reads a value as a list too ([..], a;b), and fetches what any part names.
+  if (typeof input === 'string') return /[A-Za-z][A-Za-z0-9+.-]*:\\/\\/(?!\\/)/.test(input.replace(/local:\\/\\//gi, ''))
   return !!input && typeof input === 'object' && Object.values(input).some((value) => remote(value, depth + 1))
 }
 
 // Why a call may not run, or null; ask: whether it is one to ask about rather than refuse.
 function refusal(name, input) {
   const files = EDIT_TOOLS.has(name) ? targets(name, input) : []
-  const paths = (files ?? []).filter((target) => !scheme(target)).map((target) => path.resolve(process.cwd(), target))
+  // As omp reads them: outer quotes and a leading @ or : dropped (its expandPath).
+  const paths = (files ?? []).map((target) => target.replace(/^"(.*)"$/, '$1').replace(/^[@:]+/, '')).filter((target) => !scheme(target)).map((target) => path.resolve(process.cwd(), target))
   const fenced = paths.find((file) => (config.noEdit || []).some((dir) => inside(file, dir)))
   if (fenced) return { reason: fenced + ' 在只读文件夹里，不能修改（Antumi）' }
   if (mode === 'bypass') return null

@@ -457,11 +457,21 @@ function readOnlyCommand(command) {
 // pattern is one only on Windows, where //host/** finds files on a share; elsewhere it is text,
 // and // TODO is no place.
 const READ_PLACE_KEY = /path|file|dir|folder|root|cwd|uri|url|location|target|glob/i
+const READ_PLACE_SPACE = /^[\s\u200b-\u200f\u2028-\u202f\u2060\ufeff]+/
+
+// The places one value may name once an agent reads it as its tools do: Pi and omp drop a leading
+// @ or :, outer quotes, read [..] as a JSON list and split a list on ; or , (omp's toPathList,
+// splitDelimitedPathEntry). Every way of reading it is judged; a part never read as a place only
+// refuses more.
+function readPlaces(value) {
+  const text = String(value)
+  return [text, ...text.split(/[;,\s\[\]"'\x60]+/)].map((part) => part.replace(READ_PLACE_SPACE, '').replace(/^[@:"']+/, '')).filter(Boolean)
+}
 
 // Whether a place a read names lies off this machine: a network share (\\host\share, //host/share,
 // \\?\UNC\, \\.\), an address with a scheme (https:, data:), or a file: URL with a host.
 function readOffMachine(value) {
-  const text = String(value).replace(/^[\s\u200b-\u200f\u2028-\u202f\u2060\ufeff]+/, '')
+  const text = String(value).replace(READ_PLACE_SPACE, '')
   if (/^[\\/]{2}/.test(text)) return true
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]+):/.exec(text)
   if (!scheme) return false
@@ -474,14 +484,17 @@ function readOffMachine(value) {
 }
 
 // Whether a read nobody watches stays on this machine: none of the places its arguments name lies
-// off it. One that does would carry out what the run read: in the name it resolves (DNS), and on
-// Windows in the connection made to a share (SMB, or WebDAV), the user's NTLM hash with it.
+// off it, read every way the agent may read them, and no address appears anywhere in one. One that
+// does would carry out what the run read: in the name it resolves (DNS) or the request it makes,
+// and on Windows in the connection made to a share (SMB, or WebDAV), the user's NTLM hash with it.
 function readsHere(input) {
   const away = (value, key, depth) => {
     if (depth > 16) return true
     if (typeof value === 'string') {
-      if (READ_PLACE_KEY.test(key)) return readOffMachine(value)
-      return READ_ONLY_WINDOWS && /^pattern$/i.test(key) && /^[\s\u200b-\u200f\u2028-\u202f\u2060\ufeff]*[\\/]{2}/.test(value)
+      if (READ_PLACE_KEY.test(key)) {
+        return readPlaces(value).some(readOffMachine) || /[A-Za-z][A-Za-z0-9+.-]*:[\\/]{2}(?![\\/])/.test(value.replace(/local:\/\//gi, ''))
+      }
+      return READ_ONLY_WINDOWS && /^pattern$/i.test(key) && readPlaces(value).some((part) => /^[\\/]{2}[^\s\\/]/.test(part))
     }
     if (Array.isArray(value)) return value.some((each) => away(each, key, depth + 1))
     if (value && typeof value === 'object') return Object.entries(value).some(([name, each]) => away(each, name, depth + 1))

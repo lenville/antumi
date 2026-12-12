@@ -55,7 +55,8 @@ function inside(file, dir) {
 
 function refusal(name, input) {
   if (config.lockdown) return (config.readTools || []).includes(name) ? null : '聊天平台只能使用指定的项目工具（Antumi）'
-  const file = typeof input.path === 'string' ? path.resolve(process.cwd(), input.path) : null
+  // As Pi reads it: a leading @ dropped (its normalizePath).
+  const file = typeof input.path === 'string' ? path.resolve(process.cwd(), input.path.replace(/^@/, '')) : null
   if ((name === 'edit' || name === 'write') && file && (config.noEdit || []).some((dir) => inside(file, dir))) {
     return input.path + ' 在只读文件夹里，不能修改（Antumi）'
   }

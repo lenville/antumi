@@ -78,6 +78,10 @@ describe('Antumi extension for omp', () => {
     for (const where of ['//x.evil.example/s/a', '\\\\x.evil.example\\s', 'file://x/s', 'data:text/plain,x']) expect(await blocked('read', { path: where })).toContain('只读模式')
     expect(await blocked('read', { paths: [['//x/s']] })).toContain('只读模式')
     expect(await blocked('read', { nested: { at: ['https://x/?d=1'] } })).toContain('只读模式')
+    for (const where of ['["https://evil.example/?d=1"]', 'nope;https://evil/?d=1', '@\\\\h\\s', ':\\\\h\\s', '"\\\\h\\s"', 'nope;\\\\h\\s']) {
+      expect(await blocked('grep', { pattern: 'x', path: where })).toContain('只读模式')
+    }
+    expect(await blocked('grep', { pattern: '// TODO', path: 'src' })).toBeNull()
     // Watched, the user sees what it reads.
     expect(await (await load({ mode: 'readOnly' })).blocked('read', { path: 'https://example.com' })).toBeNull()
   })

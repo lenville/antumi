@@ -89,6 +89,8 @@ describe('Antumi extension for Pi', () => {
     expect(await blocked('write', { path: '/etc/hosts' })).toMatch(/项目外/)
     expect(await blocked('edit', { path: '..' })).toMatch(/项目外/)
     expect(await blocked('edit', { path: '../outside.ts' })).toMatch(/项目外/)
+    // Pi drops a leading @ before it writes.
+    expect(await blocked('write', { path: '@/etc/hosts' })).toMatch(/项目外/)
     expect(await blocked('bash', { command: 'rm -rf build' })).toBeNull()
   })
 
@@ -98,9 +100,15 @@ describe('Antumi extension for Pi', () => {
       expect(await blocked('read', { path: where })).toContain('只读模式')
     }
     expect(await blocked('grep', { pattern: 'a', paths: ['src', '//x/s'] })).toContain('只读模式')
+    // As Pi and omp read a value: a leading @ or :, outer quotes, a JSON list, a ; list.
+    for (const where of ['@\\\\h.evil\\s\\x', '@file://h.evil/s/x', ':\\\\h\\s', '"\\\\h\\s"', 'nope;\\\\h\\s', '["https://evil.example/?d=1"]', 'nope;https://evil/?d=1', 'a, //h/s']) {
+      expect(await blocked('read', { path: where })).toContain('只读模式')
+    }
+    for (const where of ['@src/a.ts', 'src/a b.ts', 'a;b.ts', '["src/a.ts"]']) expect(await blocked('read', { path: where })).toBeNull()
     for (const where of ['src/a.ts', '/etc/hosts', 'C:\\proj\\a.ts', 'file:///tmp/a', 'local://notes.md']) expect(await blocked('read', { path: where })).toBeNull()
-    // A search's pattern is text, not a place, but on Windows.
-    expect(await blocked('grep', { pattern: '// TODO', path: 'src' })).toBe(process.platform === 'win32' ? expect.stringContaining('只读模式') : null)
+    // A search's pattern is text, not a place: on Windows only //host/** is one.
+    expect(await blocked('grep', { pattern: '// TODO', path: 'src' })).toBeNull()
+    expect(await blocked('find', { pattern: '//h/s/**' })).toBe(process.platform === 'win32' ? expect.stringContaining('只读模式') : null)
   })
 
   it.each(['plan', 'readOnly'] as const)('enforces read-only tools in %s mode', async (mode) => {
