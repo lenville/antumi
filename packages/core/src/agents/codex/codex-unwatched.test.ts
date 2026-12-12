@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { AgentLaunch, AgentStage } from '../agent-adapter'
+import { parse } from 'smol-toml'
 import { CODEX_UNWATCHED_OFF, prepareCodexUnwatched } from './codex-unwatched'
 
 // No app connectors, plugins or the rest that reaches out unasked.
@@ -45,6 +46,26 @@ it('leaves out a reviewer answering its approvals, in each profile too', async (
   expect(written).not.toContain('approvals_reviewer')
   expect(written).toContain('model = "gpt-x"')
   expect(prepared.args).toEqual(expect.arrayContaining(['-c', 'approvals_reviewer="user"']))
+})
+
+it('folds the active profile in and drops every profile, role config file and notify', async () => {
+  writeFileSync(path.join(account, 'config.toml'), [
+    'model = "gpt-x"', 'web_search = "disabled"', 'notify = ["notify-send"]', 'profile = "work"',
+    '[features]', 'apps = false', 'fast_mode = true',
+    '[profiles.work]', 'web_search = "live"', 'model = "gpt-y"',
+    '[profiles.work.features]', 'apps = true',
+    '[profiles.other]', 'model = "gpt-z"',
+    '[agents]', 'max_threads = 2',
+    '[agents.reviewer]', 'description = "Reviews"', 'config_file = "/Users/x/.codex/agents/r.toml"', ''
+  ].join('\n'))
+  const prepared = await prepareCodexUnwatched(stage, { ...base, unwatched: true, account: { id: 'work', env: { CODEX_HOME: account } } }, {})
+  const written = parse(readFileSync(path.join(prepared.env?.CODEX_HOME ?? '', 'config.toml'), 'utf8')) as Record<string, unknown>
+  expect(written).toEqual({
+    model: 'gpt-y', web_search: 'live', features: { apps: true, fast_mode: true },
+    agents: { max_threads: 2, reviewer: { description: 'Reviews' } }
+  })
+  // What the profile turned on, the top-level -c turns off again: no profile outranks it now.
+  expect(prepared.args).toEqual(expect.arrayContaining(['-c', 'web_search="disabled"', '-c', 'features.apps=false']))
 })
 
 it('builds on the isolated history home, and leaves a watched run as it was', async () => {

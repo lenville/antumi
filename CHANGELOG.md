@@ -10,6 +10,7 @@
 
 ### 修复
 
+- 无人值守的 Codex 把你配置里当前使用的 profile 合并到顶层，再去掉所有 profile；同时去掉自定义 agent 角色引用的配置文件和 `notify`。之前 profile 里的设置会盖过 Antumi 关掉的联网搜索和应用连接器；某个角色引用的配置文件，能让子 Agent 绕过全部限制，甚至把审批交给 Codex 自己的审查模型；`notify` 每轮结束都会带着 issue 原文运行你的通知程序。
 - 无人值守的 Codex 不再沿用你在 Codex 里选的 Auto-review（`approvals_reviewer`），审批固定交给 Antumi。之前选了 Auto-review 时，Codex 会让自己的审查模型批准提权命令，命令在沙箱外运行，Antumi 收不到审批请求。
 - 无人值守的 Claude Code 禁用 `git ls-remote` 和 `git remote show`。Claude 自己把它们当作只读命令直接运行，但它们会连接仓库配置的远程地址。
 - 无人值守的 Claude Code 关掉 auto 模式，规划模式下也关（`useAutoModeDuringPlan`），并且总是指定权限模式，从不用 auto。之前自动分析用规划模式时，Bash 命令由 Claude 自己的分类器判断放行，Antumi 的只读白名单收不到审批请求，issue 里写的 `make test` 之类的命令会直接运行仓库里的代码。

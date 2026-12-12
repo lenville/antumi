@@ -13,8 +13,35 @@ import { codexDefaultHome } from './codex-account'
 // approvals_reviewer: who answers its approvals; set to auto_review (the user's /approvals choice),
 // its own reviewing model does, and Antumi is never asked (checked on 0.130.0, where the
 // guardian_approval feature does not stop it). Left out of each profile too, which -c at the top
-// does not reach.
-const LEFT_OUT = ['projects', 'mcp_servers', 'hooks', 'approvals_reviewer'] as const
+// does not reach (profiles are folded in below).
+// notify: a program it runs after each turn, handed what the turn read and said.
+const LEFT_OUT = ['projects', 'mcp_servers', 'hooks', 'approvals_reviewer', 'notify'] as const
+
+function table(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// The config as the run would see it, with no profile left: the active one's keys (tables such as
+// features key by key) over the top level's. A profile outranks every -c given at the top, so one
+// left in place would turn web search or the app connectors back on.
+function withoutProfiles(config: Record<string, unknown>): Record<string, unknown> {
+  const { profile: name, profiles, ...rest } = config
+  const active = typeof name === 'string' && table(profiles) && table(profiles[name]) ? profiles[name] : {}
+  for (const [key, value] of Object.entries(active)) {
+    const below = rest[key]
+    rest[key] = table(value) && table(below) ? { ...below, ...value } : value
+  }
+  return rest
+}
+
+// Its agent roles, without the config file each may name: a sub-agent of that role runs on it
+// whole, past everything left out and every -c given here.
+function withoutRoleConfigs(config: Record<string, unknown>): void {
+  if (!table(config.agents)) return
+  for (const role of Object.values(config.agents)) {
+    if (table(role)) delete role.config_file
+  }
+}
 
 // Nor what of its own reaches past the machine or answers in the user's place: ChatGPT's app
 // connectors (their read-only tools run unasked, 0.130.0), plugins, image generation, the browsers,
@@ -45,12 +72,9 @@ export async function prepareCodexUnwatched(stage: AgentStage, launch: AgentLaun
     // Unreadable, it may hold anything: the run does not start, rather than start with it whole.
     try { config = parse(text) as Record<string, unknown> }
     catch (error) { throw new Rejection('codex-config-unreadable', `读不懂 Codex 的 config.toml，无人值守的运行不启动：${error instanceof Error ? error.message : String(error)}`) }
+    config = withoutProfiles(config)
     for (const key of LEFT_OUT) delete config[key]
-    if (typeof config.profiles === 'object' && config.profiles !== null) {
-      for (const profile of Object.values(config.profiles as Record<string, unknown>)) {
-        if (typeof profile === 'object' && profile !== null) delete (profile as Record<string, unknown>).approvals_reviewer
-      }
-    }
+    withoutRoleConfigs(config)
     await writePrivateFile(path.join(home, 'config.toml'), stringify(config))
   }
   for (const name of ['AGENTS.md', 'AGENTS.override.md']) {
