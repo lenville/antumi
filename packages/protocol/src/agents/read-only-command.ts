@@ -470,8 +470,8 @@ function readPlaces(value) {
 
 // Whether a place a read names lies off this machine: a network share (\\host\share, //host/share,
 // \\?\UNC\, \\.\), a host omp fetches with no scheme (www.), an address with a scheme (https:,
-// ssh:\\host: omp reads \ as /), or a file: URL with a host. A colon followed by a digit picks lines
-// of a file (README.md:1-20, Makefile:3, as omp reads it), not an address.
+// ssh:\\host: omp reads \ as /), or a file: URL with a host. A colon followed by lines picks them
+// from a file (README.md:1-20, Makefile:3, a.ts:-20, a.ts:raw, as omp reads it), not an address.
 function readOffMachine(value) {
   const text = String(value).replace(READ_PLACE_SPACE, '')
   if (/^[\\/]{2}/.test(text) || /^www\./i.test(text)) return true
@@ -479,7 +479,7 @@ function readOffMachine(value) {
   if (!scheme) return false
   const name = scheme[1].toLowerCase()
   if (name === 'local') return false
-  if (name !== 'file') return !/^\d/.test(text.slice(scheme[0].length))
+  if (name !== 'file') return !/^(?:-?\d|raw\b|conflicts\b)/i.test(text.slice(scheme[0].length))
   const rest = text.slice(5)
   const slashes = /^[\\/]*/.exec(rest)[0].length
   return slashes >= 4 || (slashes === 2 && !/^[\\/]{2}localhost[\\/]/i.test(rest))

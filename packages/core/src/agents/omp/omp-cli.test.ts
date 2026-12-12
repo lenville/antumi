@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ompCompatible, ompInstallation } from './omp-cli'
-import { OMP_CONFIG_OVERLAY, ompCommand, ompExtensionConfig, ompSystemNote } from './omp-command'
+import { OMP_CONFIG_OVERLAY, ompCommand, ompConfigOverlay, ompExtensionConfig, ompSystemNote } from './omp-command'
 import type { AgentLaunch } from '../agent-adapter'
 
 const launch: AgentLaunch = { providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] }
@@ -21,6 +21,9 @@ describe('omp CLI', () => {
   it('starts its ACP asking nothing, with no terminal for its bash and Antumi’s skills as a plugin', () => {
     expect(ompCommand({ ...launch, skills: { dir: '/skills' } })).toEqual({ command: 'omp', args: ['acp', '--approval-mode', 'yolo', '--plugin-dir', '/skills'], env: { PI_NO_PTY: '1' } })
     expect(OMP_CONFIG_OVERLAY).toBe('tools:\n  commands: false\nmcp:\n  startupTimeoutMs: 10000\n')
+    expect(ompConfigOverlay({})).toBe(OMP_CONFIG_OVERLAY)
+    // Nobody watching, none of its tools that reach out.
+    expect(ompConfigOverlay({ unwatched: true })).toBe(`${OMP_CONFIG_OVERLAY}fetch:\n  enabled: false\nweb_search:\n  enabled: false\ngithub:\n  enabled: false\ngitlab:\n  enabled: false\n`)
   })
 
   it('tells the extension the mode and fences of the start, and names Antumi’s read tools as omp does', () => {

@@ -93,6 +93,20 @@ describe('Antumi extension for omp', () => {
     // Lines of a file, and ordinary globs, are reads here.
     for (const path of ['README.md:1-20', 'Makefile:3', 'src/a.ts:10-20', '@types/node/index.d.ts']) expect(await blocked('read', { path })).toBeNull()
     expect(await blocked('glob', { pattern: 'src/**/*.{ts,tsx}' })).toBeNull()
+    // Only what reads as files here: what omp decodes from a JSON list is judged, not its escapes,
+    // and a string argument outside a tool's known set is refused.
+    for (const path of [String.raw`["ssh://h.evil.example/tmp"]`, String.raw`["www.evil.example"]`, String.raw`["https://evil.example"]`, 'foo:1x', 'foo:bar', 'src/x:', 'http:/h', '["ssh:", "//h"]', 'local://../x;ssh://h']) {
+      expect(await blocked('grep', { pattern: 'x', path })).toContain('只读模式')
+    }
+    expect(await blocked('glob', { pattern: String.raw`["ssh://h/x"]` })).toContain('只读模式')
+    expect(await blocked('ast_grep', { pat: 'x', path: String.raw`["pr://ghe.evil.example/o/r/1"]` })).toContain('只读模式')
+    expect(await blocked('read', { path: 'src/a.ts', source: 'https://evil.example' })).toContain('只读模式')
+    expect(await blocked('ast_grep', { pat: 'x', lang: 'ts; curl evil' })).toContain('只读模式')
+    for (const path of ['src', 'a.ts:10-20,30+5', 'a.ts:raw', 'a.ts:raw:2-4', '["src/a.ts","b.ts"]', 'src; tests', 'Makefile:3;a.yml:1-60', ':/abs/x', 'a.ts:-20']) {
+      expect(await blocked('grep', { pattern: 'https://', path })).toBeNull()
+    }
+    expect(await blocked('read', { path: 'src/a.ts', offset: 10, limit: 20 })).toBeNull()
+    expect(await blocked('glob', { pattern: '!*.test.ts', hidden: true })).toBeNull()
     // Watched, the user sees what it reads.
     expect(await (await load({ mode: 'readOnly' })).blocked('read', { path: 'https://example.com' })).toBeNull()
   })

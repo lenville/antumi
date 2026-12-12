@@ -6,7 +6,7 @@ import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { mcpReadyWithin } from '../mcp-ready-file'
 import { detectOmp, ompCatalog, ompInstallation, requireOmp } from './omp-cli'
-import { OMP_CONFIG_OVERLAY, ompCommand, ompExtensionConfig, ompSystemNote } from './omp-command'
+import { ompCommand, ompConfigOverlay, ompExtensionConfig, ompSystemNote } from './omp-command'
 import { ompDialect, ompMcpToolName } from './omp-dialect'
 import { OMP_CONFIG_ENV, ompReadyFile, writeOmpExtension } from './omp-extension'
 import { ompAgentDir } from './omp-mcp'
@@ -58,7 +58,7 @@ export const omp: AgentAdapter = {
       await privateDir(launchRoot(stage.sessionsRoot, stage.conversationId))
       await privateDir(dir)
       const overlay = path.join(dir, 'omp-config.yml')
-      await writePrivateFile(overlay, OMP_CONFIG_OVERLAY)
+      await writePrivateFile(overlay, ompConfigOverlay(launch))
       const note = ompSystemNote(launch)
       const noteFile = path.join(dir, 'omp-system.md')
       if (note) await writePrivateFile(noteFile, note)

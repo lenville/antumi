@@ -16,6 +16,13 @@ export const OMP_ENV = { PI_NO_PTY: '1' }
 // startup window long enough that a server starting normally has its tools in the first turn
 // (omp's 250 ms leaves them to later turns), yet bounded, since session/new waits it out.
 export const OMP_CONFIG_OVERLAY = 'tools:\n  commands: false\nmcp:\n  startupTimeoutMs: 10000\n'
+// Nobody watching, also none of its tools that reach out: read fetching URLs, web search, and the
+// GitHub and GitLab tools, beneath what the extension refuses (its settings.ts ids).
+export const OMP_OFFLINE_OVERLAY = 'fetch:\n  enabled: false\nweb_search:\n  enabled: false\ngithub:\n  enabled: false\ngitlab:\n  enabled: false\n'
+
+export function ompConfigOverlay(launch: Pick<AgentLaunch, 'unwatched'>): string {
+  return launch.unwatched ? OMP_CONFIG_OVERLAY + OMP_OFFLINE_OVERLAY : OMP_CONFIG_OVERLAY
+}
 
 export function ompStartMode(launch: AgentLaunch): OmpMode {
   const mode = commandStartMode(ompDialect, launch)

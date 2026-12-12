@@ -28,6 +28,68 @@ export const OMP_CONFIG_ENV = 'ANTUMI_OMP'
 // tools/*.ts in 19.4); tool_search only loads other tools' descriptions.
 const READ_TOOLS = ['read', 'grep', 'glob', 'find', 'ls', 'ast_grep', 'ask', 'think', 'todo', 'wait', 'yield', 'checkpoint', 'recall', 'reflect', 'web_search', 'tool_search']
 
+// What omp's read tools may be given with nobody watching: a known set of arguments per tool, and
+// places in one plain form. omp reads a place many ways (a [..] JSON list with its escapes, a ; list,
+// \ as /, www. and scheme://, a leading : or @), and each new way was a new way out; so rather than
+// refuse the ways known, this lets through only what reads as files here. String arguments outside
+// a tool's set are refused; numbers and switches name nothing.
+const OMP_OFFLINE_SOURCE = String.raw`
+const OFFLINE_ARGS = {
+  read: { path: 'place', rev: /^[A-Za-z0-9._\/@{}~^-]+$/ },
+  grep: { pattern: 'text', path: 'place' },
+  glob: { pattern: 'place', path: 'place' },
+  find: { pattern: 'place', path: 'place' },
+  ls: { path: 'place' },
+  ast_grep: { pat: 'text', path: 'place', lang: /^[A-Za-z0-9_+#-]{1,32}$/ }
+}
+// A colon is a file's lines (README.md:1-20, a.ts:raw:2-4), as omp's selectors read them.
+const OFFLINE_SELECTOR = '(?:raw|conflicts|-?\\d+(?:[-+]\\d+)?(?:,\\d+(?:[-+]\\d+)?)*)'
+const OFFLINE_LINES = new RegExp('^:' + OFFLINE_SELECTOR + '(?::' + OFFLINE_SELECTOR + ')*(?=$|[;,\\s])', 'i')
+const OFFLINE_WINDOWS = process.platform === 'win32'
+
+function offlinePlace(value, depth = 0) {
+  if (typeof value !== 'string' || depth > 4) return false
+  let text = value.trim()
+  // What omp decodes is judged, never the escapes it decodes.
+  if (text.startsWith('[')) {
+    try {
+      const list = JSON.parse(text)
+      if (Array.isArray(list)) return list.every((each) => offlinePlace(each, depth + 1))
+    } catch {}
+  }
+  if (text.includes('\\')) {
+    if (!OFFLINE_WINDOWS) return false
+    text = text.replace(/\\/g, '/')
+  }
+  text = text.replace(/(^|[\s;,"'\[@:])local:\/\//gi, '$1')
+  if (/(^|[\s;,"'\[@:])\/\//.test(text)) return false
+  if (/(^|[^A-Za-z0-9-])www\./i.test(text)) return false
+  for (let at = text.indexOf(':'); at !== -1; at = text.indexOf(':', at + 1)) {
+    // omp drops a leading :; a Windows drive is no address.
+    if (at === 0 || /[\s;,"'\[@]/.test(text[at - 1])) continue
+    if (OFFLINE_WINDOWS && /(^|[\s;,"'\[@])[A-Za-z]$/.test(text.slice(0, at)) && text[at + 1] === '/') continue
+    const lines = OFFLINE_LINES.exec(text.slice(at))
+    if (!lines) return false
+    at += lines[0].length - 1
+  }
+  return true
+}
+
+// Whether a read nobody watches is given only what reads as files here. Tools outside the set
+// (think, todo, ask...) touch no place.
+function offlineArgs(name, input) {
+  const known = Object.prototype.hasOwnProperty.call(OFFLINE_ARGS, name) ? OFFLINE_ARGS[name] : null
+  if (!known) return true
+  return Object.entries(input || {}).every(([key, value]) => {
+    if (value === null || value === undefined || typeof value === 'number' || typeof value === 'boolean') return true
+    const kind = Object.prototype.hasOwnProperty.call(known, key) ? known[key] : null
+    if (kind === 'place') return offlinePlace(value)
+    if (kind === 'text') return typeof value === 'string'
+    return kind instanceof RegExp && typeof value === 'string' && kind.test(value)
+  })
+}
+`
+
 // Antumi's extension for omp, which asks nothing itself: it holds Antumi's modes, refusing in plan
 // and readOnly what would change anything, and in ask asking the user (ctx.ui.select, which omp's
 // ACP sends as a form shaped as its own approvals). Plain JavaScript omp loads with --extension:
@@ -45,6 +107,7 @@ const OFFLINE_REFUSED = new Set(['web_search', 'recall', 'reflect'])
 // Tools whose pattern is a place: glob searches where its pattern starts when given no path.
 const GLOB_TOOLS = new Set(['glob', 'find'])
 ${READ_ONLY_COMMAND_SOURCE}
+${OMP_OFFLINE_SOURCE}
 // Its tools that change files, whose targets the fences check.
 const EDIT_TOOLS = new Set(['write', 'edit', 'ast_edit'])
 let mode = MODES.has(config.mode) ? config.mode : 'ask'
@@ -101,7 +164,7 @@ function refusal(name, input) {
     const outside = paths.find((file) => ![process.cwd(), ...(config.workDirs || [])].some((dir) => inside(file, dir)))
     return outside ? { reason: outside + ' 在项目外，自动模式下不能修改（Antumi）' } : null
   }
-  if ((READ_TOOLS.has(name) && !(config.offline && (OFFLINE_REFUSED.has(name) || remote(input) || !readsHere(input) || !readsHere({ path: GLOB_TOOLS.has(name) ? input.pattern : null })))) || (config.readTools || []).includes(name)) return null
+  if ((READ_TOOLS.has(name) && !(config.offline && (OFFLINE_REFUSED.has(name) || !offlineArgs(name, input) || (!Object.prototype.hasOwnProperty.call(OFFLINE_ARGS, name) && remote(input)) || !readsHere(input) || !readsHere({ path: GLOB_TOOLS.has(name) ? input.pattern : null })))) || (config.readTools || []).includes(name)) return null
   if (name === 'bash' && readOnlyCommand(input.command)) return null
   if (files && files.length && files.every((target) => scheme(target) === 'local://')) return null
   if (mode === 'ask') return { ask: true }
