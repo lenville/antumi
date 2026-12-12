@@ -23,7 +23,11 @@ describe('omp CLI', () => {
     expect(OMP_CONFIG_OVERLAY).toBe('tools:\n  commands: false\nmcp:\n  startupTimeoutMs: 10000\n')
     expect(ompConfigOverlay({})).toBe(OMP_CONFIG_OVERLAY)
     // Nobody watching, none of its tools that reach out.
-    expect(ompConfigOverlay({ unwatched: true })).toBe(`${OMP_CONFIG_OVERLAY}fetch:\n  enabled: false\nweb_search:\n  enabled: false\ngithub:\n  enabled: false\ngitlab:\n  enabled: false\nlaunch:\n  enabled: false\n`)
+    const offline = 'fetch:\n  enabled: false\nweb_search:\n  enabled: false\ngithub:\n  enabled: false\ngitlab:\n  enabled: false\nlaunch:\n  enabled: false\n'
+    expect(ompConfigOverlay({ unwatched: true }, 'darwin')).toBe(`${OMP_CONFIG_OVERLAY}bash:\n  direnv: "off"\nshellPath: /bin/sh\n${offline}`)
+    // Where it may only read, watched too: no shell or .envrc of the project's run.
+    expect(ompConfigOverlay({ readOnly: { dirs: ['/w'] } }, 'linux')).toBe(`${OMP_CONFIG_OVERLAY}bash:\n  direnv: "off"\nshellPath: /bin/sh\n`)
+    expect(ompConfigOverlay({ planOnly: { dirs: ['/w'] } }, 'win32')).toBe(`${OMP_CONFIG_OVERLAY}bash:\n  direnv: "off"\n`)
   })
 
   it('tells the extension the mode and fences of the start, and names Antumi’s read tools as omp does', () => {

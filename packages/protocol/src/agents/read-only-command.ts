@@ -328,9 +328,10 @@ const READ_ONLY_TOOLS = {
   // Where a tool reads its input given no file, its options are its own, each whole: an option of
   // another tool, or one cut short (head --line 1, which GNU reads as --lines), may make a file of
   // a value and leave nothing to read but the input.
-  // Not --color or --hyperlink: omp's own ls then resolves each link's target, and one that names
+  // Not --color or --hyperlink, nor any cut short to them (--co, --hy=always: omp's ls takes the
+  // shortest unambiguous): omp's own ls then resolves each link's target, and one that names
   // ssh://host connects.
-  ls: { options: (word) => !/^--(col|hyp)/.test(word) },
+  ls: { options: (word) => !/^--(co|hy)/.test(word) },
   cat: { options: readOnlyOptions('benstuvAET', ['--', '--number', '--number-nonblank', '--squeeze-blank', '--show-all', '--show-ends', '--show-tabs', '--show-nonprinting'], []), input: readOnlyInput(1) },
   head: {
     options: readOnlyOptions('qv', ['--', '-n', '-c', '--lines', '--bytes', '--quiet', '--silent', '--verbose'], [/^-[nc]?-?\d+[bkmKMG]?$/, /^--(lines|bytes)=-?\d+[bkmKMG]?$/]),

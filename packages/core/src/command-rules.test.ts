@@ -291,7 +291,7 @@ describe('readOnlyCommand, round twenty-seven', () => {
   it('reads no file names from a file or the input, and lists no colours that resolve links', () => {
     for (const command of [
       "echo ssh:%%evil.example/ | cat - .env | tr -d x | tr % / | file -f -", 'file --files-from=- ', 'file -f names.txt',
-      'du --files0-from=- ', 'du --files0-from=names0', 'du --files0 names0', 'ls -l --color', 'ls -l --color=always', 'ls --col', 'ls --hyperlink'
+      'du --files0-from=- ', 'du --files0-from=names0', 'du --files0 names0', 'ls -l --color', 'ls -l --color=always', 'ls --col', 'ls --co', 'ls --hy=always', 'ls --hyperlink'
     ]) expect(readOnlyCommand(command), command).toBe(false)
     for (const command of ['file src/a.ts', 'file --mime-type src/a.ts', 'du -sh src', 'ls -la src']) expect(readOnlyCommand(command), command).toBe(true)
   })

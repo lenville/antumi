@@ -25,8 +25,16 @@ export const OMP_OFFLINE_OVERLAY = 'fetch:\n  enabled: false\nweb_search:\n  ena
 // open ssh://host and its other schemes as files (docs/environment-variables.md).
 export const OMP_OFFLINE_ENV = { PI_DISABLE_UUTILS_BUILTINS: '1' }
 
-export function ompConfigOverlay(launch: Pick<AgentLaunch, 'unwatched'>): string {
-  return launch.unwatched ? OMP_CONFIG_OVERLAY + OMP_OFFLINE_OVERLAY : OMP_CONFIG_OVERLAY
+// Where it may only read, none of what a project's own .omp/config.yml would have it run, which omp
+// reads with no trust asked: a shell named there is run before the first command for its snapshot
+// (one named sh is not), and direnv may run the project's .envrc. The overlay outranks the project.
+export const OMP_READ_ONLY_OVERLAY = 'bash:\n  direnv: "off"\n'
+
+export function ompConfigOverlay(launch: Pick<AgentLaunch, 'unwatched' | 'planOnly' | 'readOnly'>, platform: NodeJS.Platform = process.platform): string {
+  const fenced = !!(launch.planOnly ?? launch.readOnly) || !!launch.unwatched
+  return OMP_CONFIG_OVERLAY +
+    (fenced ? OMP_READ_ONLY_OVERLAY + (platform === 'win32' ? '' : 'shellPath: /bin/sh\n') : '') +
+    (launch.unwatched ? OMP_OFFLINE_OVERLAY : '')
 }
 
 export function ompStartMode(launch: AgentLaunch): OmpMode {
