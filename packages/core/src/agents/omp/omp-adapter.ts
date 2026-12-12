@@ -6,7 +6,7 @@ import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { mcpReadyWithin } from '../mcp-ready-file'
 import { detectOmp, ompCatalog, ompInstallation, requireOmp } from './omp-cli'
-import { OMP_OFFLINE_ENV, ompCommand, ompConfigOverlay, ompExtensionConfig, ompSystemNote } from './omp-command'
+import { OMP_OFFLINE_ENV, OMP_UNTRUSTED_ENV, ompCommand, ompConfigOverlay, ompExtensionConfig, ompSystemNote } from './omp-command'
 import { ompDialect, ompMcpToolName } from './omp-dialect'
 import { OMP_CONFIG_ENV, ompReadyFile, writeOmpExtension } from './omp-extension'
 import { ompAgentDir } from './omp-mcp'
@@ -68,7 +68,13 @@ export const omp: AgentAdapter = {
         // Nobody watching: none of the extensions a project's .omp folder names, which omp loads
         // without asking (docs/OMP.md); Antumi's own still loads.
         args: [...(launch.unwatched ? ['--no-extensions'] : []), '--extension', extension, '--config', overlay, ...(note ? ['--append-system-prompt', noteFile] : []), ...(sessions ? ['--session-dir', sessions] : [])],
-        env: { [OMP_CONFIG_ENV]: JSON.stringify(ompExtensionConfig(launch, ompReadyFile(stage))), ...(launch.unwatched ? OMP_OFFLINE_ENV : {}) }
+        env: { [OMP_CONFIG_ENV]: JSON.stringify(ompExtensionConfig(launch, ompReadyFile(stage))), ...(launch.unwatched ? { ...OMP_UNTRUSTED_ENV, ...OMP_OFFLINE_ENV } : {}) },
+        // Nobody watching, it starts in its own launch folder, not the workspace:
+        // omp puts the .env of the folder it starts in into its own environment (Bun's and its own
+        // loading), where ANTHROPIC_BASE_URL would send its key and every request to another host
+        // and PI_ variables outrank Antumi's settings. Its session still opens in the workspace,
+        // whose settings and tools follow that (createAcpSessionFactory's cloneForCwd).
+        ...(launch.unwatched ? { processCwd: dir } : {})
       }
     },
     ready: async (stage) => {

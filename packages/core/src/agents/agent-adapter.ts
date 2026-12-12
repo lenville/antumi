@@ -146,7 +146,7 @@ export type SessionRewind = {
 // The stage an adapter's launch steps act for.
 export type AgentStage = { sessionsRoot: string; conversationId: string; stageId: string; planOnly: boolean }
 // leadingArgs go before the command's own (the script a runtime runs), args after them.
-type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
+type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[]; processCwd?: string }
 
 // Context passed when enriching a finished turn's request metrics from agent-local storage.
 export type TurnRequestContext = {

@@ -48,11 +48,11 @@ async function probeChat<T>(driver: ChatDriver, command: AgentCommand, cwd: stri
   return new Promise((resolve) => {
     let launch
     try {
-      launch = planLaunch(command.command, command.args, cwd, agent ? buildActiveAgentChildEnv(agent, command.env, command.unsetEnv) : { ...withoutEnv(process.env, command.unsetEnv), ...command.env })
+      launch = planLaunch(command.command, command.args, command.processCwd ?? cwd, agent ? buildActiveAgentChildEnv(agent, command.env, command.unsetEnv) : { ...withoutEnv(process.env, command.unsetEnv), ...command.env })
     } catch {
       return resolve(null)
     }
-    const child = spawn(launch.file, launch.args, { cwd, env: launch.env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    const child = spawn(launch.file, launch.args, { cwd: command.processCwd ?? cwd, env: launch.env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
     const waiting = new Set<string>()
     let settled = false
     let closed = false

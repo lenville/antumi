@@ -1,7 +1,9 @@
 import { AGENT_CALL_TOOLS, BROWSER_BOOKMARKS_TOOL, MEMORY_NOTE_TOOL, MEMORY_TOOLS, memoryToolName, browserToolName, HISTORY_TOOLS, historyToolName, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, SHOW_PREVIEW_TOOL, SOURCE_REPORT_TOOL, SOURCE_TASK_CREATE_TOOL, SOURCE_TASK_READ_TOOLS, SQUAD_TOOL_NAMES, SQUAD_CALL_TOOLS, STEP_PROGRESS_TOOL, terminalToolName, TODO_TOOLS, todoToolName } from '@antumi/protocol'
 
 // env is added to what the agent runs with, for an agent configured through its environment.
-export type AgentCommand = { command: string; args: string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
+// processCwd: where its process starts, when not in the workspace (the workspace still reaches it
+// as its session's folder).
+export type AgentCommand = { command: string; args: string[]; env?: Record<string, string>; unsetEnv?: readonly string[]; processCwd?: string }
 
 export type AccountAuthCommand = AgentCommand & { backend?: string; io?: 'pipe' }
 

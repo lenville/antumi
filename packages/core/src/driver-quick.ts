@@ -92,6 +92,7 @@ export async function runDriverQuick(params: {
     command.args = [...prepared?.leadingArgs ?? [], ...command.args, ...prepared?.args ?? []]
     command.env = { ...command.env, ...prepared?.env }
     command.unsetEnv = [...new Set([...(command.unsetEnv ?? []), ...(prepared?.unsetEnv ?? [])])]
+    if (prepared?.processCwd) command.processCwd = prepared.processCwd
 
     driver = adapter.createDriver(stage.stageId, {
       cwd: params.cwd,
@@ -145,7 +146,7 @@ export async function executeDriverTurn(params: {
       launch = planLaunch(
         command.command,
         command.args,
-        cwd,
+        command.processCwd ?? cwd,
         buildActiveAgentChildEnv(agent, command.env, command.unsetEnv)
       )
     } catch (error) {
@@ -159,7 +160,7 @@ export async function executeDriverTurn(params: {
     }
 
     const child = spawn(launch.file, launch.args, {
-      cwd,
+      cwd: command.processCwd ?? cwd,
       env: launch.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true

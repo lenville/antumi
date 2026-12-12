@@ -2275,14 +2275,16 @@ export class ConversationService {
         command.args = [...prepared.leadingArgs ?? [], ...command.args, ...prepared.args ?? []]
         if (prepared.env) env = { ...env, ...prepared.env }
         if (prepared.unsetEnv?.length) unsetEnv = [...new Set([...unsetEnv, ...prepared.unsetEnv])]
+        if (prepared.processCwd) command.processCwd = prepared.processCwd
       }
+      const processCwd = command.processCwd ?? current.workspacePath
       await refreshActiveAgentProxy()
       const proxy = applyActiveAgentProxy(agent, env, unsetEnv, Boolean(locked))
       env = proxy.env
       unsetEnv = proxy.unsetEnv
       attempt.env = env
       attempt.unsetEnv = unsetEnv
-      this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
+      this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: processCwd }) }])
       if (unsetEnv.length && !(await this.daemon.request('info', {})).features?.includes('unset-env')) {
         ({ env, unsetEnv } = blankProxyUnset({ env, unsetEnv }))
         if (unsetEnv.length) throw new Rejection('daemon-outdated', '当前运行的 Antumi 后台版本过旧，无法安全隔离环境变量，请重启后台后重试')
@@ -2292,7 +2294,7 @@ export class ConversationService {
         beforeStart?.()
         this.store.markLaunchPending(stage.id, Date.now())
         attempt.spawnedAt = Date.now()
-        return this.daemon.request(locked ? 'spawnPipeClean' : 'spawnPipe', { agent, command: command.command, args: command.args, cwd: current.workspacePath, env: { ...env, [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id, stageId: stage.id }) }, ...(unsetEnv.length ? { unsetEnv } : {}) })
+        return this.daemon.request(locked ? 'spawnPipeClean' : 'spawnPipe', { agent, command: command.command, args: command.args, cwd: processCwd, env: { ...env, [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id, stageId: stage.id }) }, ...(unsetEnv.length ? { unsetEnv } : {}) })
       })
       sessionId = spawned.sessionId
       this.launches.set(sessionId, { ...launched, at: Date.now() })
@@ -3001,6 +3003,7 @@ export class ConversationService {
         command.args = [...prepared?.leadingArgs ?? [], ...command.args, ...prepared?.args ?? []]
         command.env = { ...command.env, ...prepared?.env }
         command.unsetEnv = [...new Set([...(command.unsetEnv ?? []), ...(prepared?.unsetEnv ?? [])])]
+        if (prepared?.processCwd) command.processCwd = prepared.processCwd
         return await probeChatCommands(adapter.createDriver(stage.stageId, {
           cwd, extraDirs: launch.extraProjects, resume: null, ...(backend ? { backend } : {}),
           ...(userMcp.length ? { userMcp } : {}),

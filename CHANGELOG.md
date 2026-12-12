@@ -10,6 +10,8 @@
 
 ### 修复
 
+- 无人值守的 omp 改在 Antumi 自己的启动目录里运行，会话仍然打开在工作区。omp 会把启动目录下的 `.env` 写进自己的环境变量，PR 里提交的 `.env` 可以借此把模型 API key 和全部请求发到别的主机（`ANTHROPIC_BASE_URL`），或用 `PI_` 变量推翻 Antumi 的设置。
+- 无人值守的 omp 关掉 Python（`PI_PY=0`）。项目配置关掉 JavaScript 后，omp 打开会话时会运行仓库里的 `.venv/bin/python` 做检查，早于任何工具调用。
 - omp 只读启动（包括有人看着的规划、只读模式和无人值守分析）时，覆盖项目 `.omp/config.yml` 里的 `shellPath`，并关掉 direnv 自动加载。omp 不检查项目配置是否可信：PR 里提交的 `.omp/config.yml` 能指定仓库里的程序当 shell，omp 第一次运行命令前就会执行它。
 - `ls` 的 `--color`、`--hyperlink` 的缩写写法（`--co`、`--hy=always`）也不再放行。
 - 只读命令白名单不再放行从文件或输入读取文件名的选项（`file -f`、`du --files0-from`），也不再放行 `ls --color`、`ls --hyperlink`。omp 自带的命令会把运行中拼出来的 `ssh://` 名字、或仓库里指向 `ssh://` 的符号链接当文件打开并去连接。

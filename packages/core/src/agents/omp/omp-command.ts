@@ -24,6 +24,16 @@ export const OMP_OFFLINE_OVERLAY = 'fetch:\n  enabled: false\nweb_search:\n  ena
 // Nobody watching, its bash runs the system's own cat, ls and the rest, not its built-ins, which
 // open ssh://host and its other schemes as files (docs/environment-variables.md).
 export const OMP_OFFLINE_ENV = { PI_DISABLE_UUTILS_BUILTINS: '1' }
+// Nobody watching, no Python: with its JavaScript turned off (a project's eval.js, which no overlay
+// key here reaches), omp runs the project's .venv/bin/python to probe it as the session opens,
+// before any call. Variables outrank every settings file. (Watched, the project is trusted as its
+// extensions are.)
+export const OMP_UNTRUSTED_ENV = { PI_PY: '0', PI_PYTHON_SKIP_CHECK: '1' }
+
+// Whether only reading, or nobody watching.
+export function ompFenced(launch: Pick<AgentLaunch, 'unwatched' | 'planOnly' | 'readOnly'>): boolean {
+  return !!(launch.planOnly ?? launch.readOnly) || !!launch.unwatched
+}
 
 // Where it may only read, none of what a project's own .omp/config.yml would have it run, which omp
 // reads with no trust asked: a shell named there is run before the first command for its snapshot
@@ -31,7 +41,7 @@ export const OMP_OFFLINE_ENV = { PI_DISABLE_UUTILS_BUILTINS: '1' }
 export const OMP_READ_ONLY_OVERLAY = 'bash:\n  direnv: "off"\n'
 
 export function ompConfigOverlay(launch: Pick<AgentLaunch, 'unwatched' | 'planOnly' | 'readOnly'>, platform: NodeJS.Platform = process.platform): string {
-  const fenced = !!(launch.planOnly ?? launch.readOnly) || !!launch.unwatched
+  const fenced = ompFenced(launch)
   return OMP_CONFIG_OVERLAY +
     (fenced ? OMP_READ_ONLY_OVERLAY + (platform === 'win32' ? '' : 'shellPath: /bin/sh\n') : '') +
     (launch.unwatched ? OMP_OFFLINE_OVERLAY : '')
