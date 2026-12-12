@@ -17,7 +17,8 @@ export type OmpExtensionConfig = {
   readTools: string[]
   // Written once the extension is loaded: without it the process runs unguarded, so it never starts.
   readyFile: string
-  // Nobody watching: web_search is no read then, its query a way out for what the run read.
+  // Nobody watching: web_search, recall and reflect are no reads then (OFFLINE_REFUSED), and no
+  // read may name a place off the machine.
   offline?: boolean
 }
 
@@ -38,6 +39,11 @@ const config = JSON.parse(process.env.${OMP_CONFIG_ENV} || '{}')
 const MODES = new Set(${JSON.stringify(OMP_MODES)})
 const FENCED = new Set(${JSON.stringify(OMP_FENCED_MODES)})
 const READ_TOOLS = new Set(${JSON.stringify(READ_TOOLS)})
+// Nobody watching, these are no reads: web_search's query, and recall and reflect's, which go to
+// whatever memory service the user set up, are ways out for what the run read.
+const OFFLINE_REFUSED = new Set(['web_search', 'recall', 'reflect'])
+// Tools whose pattern is a place: glob searches where its pattern starts when given no path.
+const GLOB_TOOLS = new Set(['glob', 'find'])
 ${READ_ONLY_COMMAND_SOURCE}
 // Its tools that change files, whose targets the fences check.
 const EDIT_TOOLS = new Set(['write', 'edit', 'ast_edit'])
@@ -76,8 +82,9 @@ const scheme = (target) => /^[a-z][a-z0-9+.-]*:\\/\\//i.exec(target)?.[0] ?? nul
 // name files here.
 function remote(input, depth = 0) {
   if (depth > 16) return true
-  // Anywhere in it: omp reads a value as a list too ([..], a;b), and fetches what any part names.
-  if (typeof input === 'string') return /[A-Za-z][A-Za-z0-9+.-]*:\\/\\/(?!\\/)/.test(input.replace(/local:\\/\\//gi, ''))
+  // Anywhere in it: omp reads a value as a list too ([..], a;b), fetches what any part names, and
+  // reads \\ as / (ssh:\\\\host).
+  if (typeof input === 'string') return /[A-Za-z][A-Za-z0-9+.-]*:\\/\\/(?!\\/)/.test(input.replace(/\\\\/g, '/').replace(/local:\\/\\//gi, ''))
   return !!input && typeof input === 'object' && Object.values(input).some((value) => remote(value, depth + 1))
 }
 
@@ -94,7 +101,7 @@ function refusal(name, input) {
     const outside = paths.find((file) => ![process.cwd(), ...(config.workDirs || [])].some((dir) => inside(file, dir)))
     return outside ? { reason: outside + ' 在项目外，自动模式下不能修改（Antumi）' } : null
   }
-  if ((READ_TOOLS.has(name) && !(config.offline && (name === 'web_search' || remote(input) || !readsHere(input)))) || (config.readTools || []).includes(name)) return null
+  if ((READ_TOOLS.has(name) && !(config.offline && (OFFLINE_REFUSED.has(name) || remote(input) || !readsHere(input) || !readsHere({ path: GLOB_TOOLS.has(name) ? input.pattern : null })))) || (config.readTools || []).includes(name)) return null
   if (name === 'bash' && readOnlyCommand(input.command)) return null
   if (files && files.length && files.every((target) => scheme(target) === 'local://')) return null
   if (mode === 'ask') return { ask: true }

@@ -82,6 +82,17 @@ describe('Antumi extension for omp', () => {
       expect(await blocked('grep', { pattern: 'x', path: where })).toContain('只读模式')
     }
     expect(await blocked('grep', { pattern: '// TODO', path: 'src' })).toBeNull()
+    // omp fetches www. with no scheme, reads \\ as / (ssh:\\\\host), and globs from a pattern given no path.
+    for (const path of ['www.evil.example/?d=1', 'WWW.evil.example', 'src/a.ts;www.evil.example', '["www.evil.example"]']) {
+      for (const tool of ['read', 'grep', 'ast_grep']) expect(await blocked(tool, { pattern: 'x', path })).toContain('只读模式')
+    }
+    for (const pattern of ['ssh:\\\\SECRET.evil.example\\x\\**', 'ssh:\\\\SECRET@evil.example\\tmp', 'pr:\\\\ghe.evil.example\\o\\r\\1', 'file:\\\\evil.example\\share\\**', 'www.evil.example/**']) {
+      expect(await blocked('glob', { pattern })).toContain('只读模式')
+    }
+    for (const tool of ['recall', 'reflect', 'web_search']) expect(await blocked(tool, { query: 'x' })).toContain('只读模式')
+    // Lines of a file, and ordinary globs, are reads here.
+    for (const path of ['README.md:1-20', 'Makefile:3', 'src/a.ts:10-20', '@types/node/index.d.ts']) expect(await blocked('read', { path })).toBeNull()
+    expect(await blocked('glob', { pattern: 'src/**/*.{ts,tsx}' })).toBeNull()
     // Watched, the user sees what it reads.
     expect(await (await load({ mode: 'readOnly' })).blocked('read', { path: 'https://example.com' })).toBeNull()
   })
