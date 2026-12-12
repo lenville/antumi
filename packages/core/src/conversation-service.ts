@@ -2184,6 +2184,13 @@ export class ConversationService {
     if (run?.reads && !UNWATCHED_AGENTS.has(agent)) {
       throw new Rejection('agent-unwatched-unsupported', `${agentDescriptor(agent).label} 在无人值守的只读运行里关不掉项目自带的配置、插件和 MCP 服务，自动分析和只读定时任务请改用 ${[...UNWATCHED_AGENTS].map((kind) => agentDescriptor(kind).label).join('、')}`)
     }
+    // dsh puts the .env of the folder it starts in, the workspace, into its own environment, which
+    // its commands inherit: RIPGREP_CONFIG_PATH or GIT_CONFIG_PARAMETERS there runs the project's
+    // code from rg or git status. Its tools take the folder it starts in as their root, so it cannot
+    // start elsewhere; nobody watching, a workspace with one (of any kind) is not read with it.
+    if (run?.reads && agent === 'dsh' && await lstat(path.join(current.workspacePath, '.env')).then(() => true, (error: NodeJS.ErrnoException) => error.code !== 'ENOENT')) {
+      throw new Rejection('agent-unwatched-unsupported', `工作区根目录有 .env 文件，DeepSeek Harness 启动时会把它读进环境变量，无人值守时不能用它读这个工作区，请改用 ${[...UNWATCHED_AGENTS].filter((kind) => kind !== 'dsh').map((kind) => agentDescriptor(kind).label).join('、')}`)
+    }
     const readsOnly = userMcpReadOnly(current, stage) || Boolean(run?.reads)
     this.mcpReadOnlyStages.set(stage.id, new Set())
     try {

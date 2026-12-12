@@ -3072,6 +3072,16 @@ describe('ConversationService', () => {
     expect(approval('ask-3')).toMatchObject({ resolution: null })
   })
 
+  it('does not read a workspace with a .env with dsh when nobody watches, as dsh loads it', async () => {
+    const id = randomUUID()
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
+    service.setAutomaticInvestigation({ owns: () => true, takeover: () => {}, unattended: (candidate) => candidate === id ? { mode: 'acceptEdits', permission: 'ask', reads: 'only' } : null })
+    await service.openInvestigation('dsh', [], false, { permissionMode: 'ask', readOnly: true }, { source, title: 'Crash', automaticId: id })
+    writeFileSync(path.join(service.get(id).workspacePath, '.env'), 'RIPGREP_CONFIG_PATH=.rgrc\n')
+    await expect(service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)).rejects.toThrow('.env')
+    expect(daemon.spawns).toHaveLength(0)
+  })
+
   it('starts the user\'s MCP servers read-only for an analysis that only reads, and lets their tools through only then', async () => {
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
     const mcp = vi.fn(() => [{ name: 'jira', type: 'stdio' as const, command: 'user-mcp', args: [] }])

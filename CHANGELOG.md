@@ -10,6 +10,7 @@
 
 ### 修复
 
+- 工作区根目录有 `.env` 时，不再用 DeepSeek Harness 跑无人值守的只读分析。dsh 启动时会把它读进环境变量并传给子命令，PR 里提交的 `.env` 设上 `RIPGREP_CONFIG_PATH` 或 `GIT_CONFIG_PARAMETERS`，只读白名单里的 `rg`、`git status` 就会运行仓库里的程序。
 - 无人值守的 OpenCode 改在 Antumi 自己的启动目录里运行，会话仍然打开在工作区。OpenCode 会读启动目录下的 `tsconfig.json`，PR 里提交的 `paths` 配置能在它启动时接管插件加载，运行仓库里的代码。
 - 无人值守的 omp 关掉记忆后端。项目配置能打开它并指定任意主机，每条提示词和回答都会发过去。
 - 无人值守的 omp 改在 Antumi 自己的启动目录里运行，会话仍然打开在工作区。omp 会把启动目录下的 `.env` 写进自己的环境变量，PR 里提交的 `.env` 可以借此把模型 API key 和全部请求发到别的主机（`ANTHROPIC_BASE_URL`），或用 `PI_` 变量推翻 Antumi 的设置。
