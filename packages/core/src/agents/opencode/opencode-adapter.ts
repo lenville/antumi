@@ -12,6 +12,7 @@ import { opencodeMcpToolName } from './opencode-dialect'
 import { prepareIsolatedHistoryHome } from '../isolated-history'
 import { opencodeHistoryEnv } from './opencode-history'
 import { opencodeRewind } from './opencode-rewind'
+import { launchDir, launchRoot, privateDir } from '../../stage-launch'
 
 const readyFile = (stage: AgentStage) => mcpReadyFile(stage, 'opencode')
 // It starts the server with its own, after loading its config and providers.
@@ -94,7 +95,15 @@ export const opencode: AgentAdapter = {
       const command = await requireOpenCode()
       await clearMcpReadyFile(readyFile(stage))
       const home = launch.isolatedHistory ? await prepareIsolatedHistoryHome(stage.sessionsRoot, 'opencode') : undefined
-      return { command, env: opencodeHistoryEnv(home) }
+      // Nobody watching, it starts in its own launch folder, not the workspace: built with Bun's
+      // tsconfig autoload, it reads the tsconfig.json of the folder it starts in, and a paths entry
+      // for * there takes over the plugins it imports as it opens, running the project's code
+      // (checked on 1.1.42). Its session still opens in the workspace, given over ACP.
+      if (!launch.unwatched) return { command, env: opencodeHistoryEnv(home) }
+      const dir = launchDir(stage)
+      await privateDir(launchRoot(stage.sessionsRoot, stage.conversationId))
+      await privateDir(dir)
+      return { command, env: opencodeHistoryEnv(home), processCwd: dir }
     },
     ready: async (stage) => {
       if (!await mcpReadyWithin(readyFile(stage), MCP_WAIT_MS)) throw new Rejection('opencode-mcp-unavailable', 'OpenCode 未能加载 Antumi MCP，请检查 OpenCode 配置后重试')

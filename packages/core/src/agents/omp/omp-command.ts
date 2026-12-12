@@ -17,10 +17,11 @@ export const OMP_ENV = { PI_NO_PTY: '1' }
 // (omp's 250 ms leaves them to later turns), yet bounded, since session/new waits it out.
 export const OMP_CONFIG_OVERLAY = 'tools:\n  commands: false\nmcp:\n  startupTimeoutMs: 10000\n'
 // Nobody watching, also none of its tools that reach out: read fetching URLs, web search, the
-// GitHub and GitLab tools, and services its bash launches. Beneath what the extension refuses (its
-// settings.ts ids).
+// GitHub and GitLab tools, services its bash launches, and a memory backend (hindsight, mnemopi),
+// which a project's settings may turn on and point at any host, sending each prompt and answer
+// there. Beneath what the extension refuses (its settings.ts ids).
 export const OMP_OFFLINE_OVERLAY = 'fetch:\n  enabled: false\nweb_search:\n  enabled: false\ngithub:\n  enabled: false\ngitlab:\n  enabled: false\n' +
-  'launch:\n  enabled: false\n'
+  'launch:\n  enabled: false\nmemory:\n  backend: "off"\n'
 // Nobody watching, its bash runs the system's own cat, ls and the rest, not its built-ins, which
 // open ssh://host and its other schemes as files (docs/environment-variables.md).
 export const OMP_OFFLINE_ENV = { PI_DISABLE_UUTILS_BUILTINS: '1' }

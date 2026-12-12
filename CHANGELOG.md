@@ -10,6 +10,8 @@
 
 ### 修复
 
+- 无人值守的 OpenCode 改在 Antumi 自己的启动目录里运行，会话仍然打开在工作区。OpenCode 会读启动目录下的 `tsconfig.json`，PR 里提交的 `paths` 配置能在它启动时接管插件加载，运行仓库里的代码。
+- 无人值守的 omp 关掉记忆后端。项目配置能打开它并指定任意主机，每条提示词和回答都会发过去。
 - 无人值守的 omp 改在 Antumi 自己的启动目录里运行，会话仍然打开在工作区。omp 会把启动目录下的 `.env` 写进自己的环境变量，PR 里提交的 `.env` 可以借此把模型 API key 和全部请求发到别的主机（`ANTHROPIC_BASE_URL`），或用 `PI_` 变量推翻 Antumi 的设置。
 - 无人值守的 omp 关掉 Python（`PI_PY=0`）。项目配置关掉 JavaScript 后，omp 打开会话时会运行仓库里的 `.venv/bin/python` 做检查，早于任何工具调用。
 - omp 只读启动（包括有人看着的规划、只读模式和无人值守分析）时，覆盖项目 `.omp/config.yml` 里的 `shellPath`，并关掉 direnv 自动加载。omp 不检查项目配置是否可信：PR 里提交的 `.omp/config.yml` 能指定仓库里的程序当 shell，omp 第一次运行命令前就会执行它。
