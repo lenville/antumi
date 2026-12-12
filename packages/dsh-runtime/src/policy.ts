@@ -69,3 +69,19 @@ export function toolRefusal(mode: DshMode, name: string, args: unknown, config: 
   }
   return `Antumi: ${name} is unavailable in ${mode} mode`
 }
+
+// The git config its environment gives, whole: dsh drops from its commands' environment every name
+// with KEY in it, GIT_CONFIG_KEY_0 too, and git then fails on the count left without its key (so
+// read-only runs lose git, and safe.bareRepository, which Antumi sets there, with it).
+export function gitConfigEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const count = /^\d+$/.test(env.GIT_CONFIG_COUNT ?? '') ? Number(env.GIT_CONFIG_COUNT) : 0
+  const given: Record<string, string> = {}
+  for (let index = 0; index < count; index++) {
+    const key = env[`GIT_CONFIG_KEY_${index}`]
+    const value = env[`GIT_CONFIG_VALUE_${index}`]
+    if (key === undefined || value === undefined) return {}
+    given[`GIT_CONFIG_KEY_${index}`] = key
+    given[`GIT_CONFIG_VALUE_${index}`] = value
+  }
+  return count ? { GIT_CONFIG_COUNT: String(count), ...given } : {}
+}

@@ -58,6 +58,9 @@ describe('a Claude whose reads go through unasked', () => {
     expect(args).not.toContain('--settings')
     expect(claudeCommand({ ...launch, unwatched: true, nativeMemory: 'off' }).args).not.toContain('--settings')
     expect(env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' })
+    // Its own tools named, none it adds: SendMessage would put a turn into another Claude session.
+    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,Bash,TodoWrite,ExitPlanMode')
+    expect(claudeCommand(launch).args).not.toContain('--tools')
     const attended = claudeCommand(launch)
     expect(attended.args).not.toContain('--strict-mcp-config')
     expect(attended.args).not.toContain('--setting-sources')

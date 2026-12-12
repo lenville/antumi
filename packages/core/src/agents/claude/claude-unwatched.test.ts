@@ -26,7 +26,7 @@ it('keeps of the user\'s settings only how Claude signs in and its model, in a p
   expect(statSync(file).mode & 0o077).toBe(0)
   expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
     env: { ANTHROPIC_BASE_URL: 'https://gateway.example', CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }, apiKeyHelper: 'helper', model: 'opus',
-    autoMemoryEnabled: false, disableAllHooks: true
+    autoMemoryEnabled: false, disableAllHooks: true, crossSessionInbound: 'refuse'
   })
   expect(await prepareClaudeUnwatched(stage, { ...base, account })).toEqual({})
 })

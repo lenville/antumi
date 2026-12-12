@@ -119,7 +119,7 @@ describe('DSH runs nobody watches', () => {
   })
 
   it('keeps the git config its environment gives, KEY names included', async () => {
-    const { gitConfigEnv } = await import('./shell')
+    const { gitConfigEnv } = await import('./policy')
     expect(gitConfigEnv({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: '1', GIT_CONFIG_KEY_1: 'safe.bareRepository', GIT_CONFIG_VALUE_1: 'explicit' }))
       .toEqual({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: '1', GIT_CONFIG_KEY_1: 'safe.bareRepository', GIT_CONFIG_VALUE_1: 'explicit' })
     expect(gitConfigEnv({ GIT_CONFIG_COUNT: '1' })).toEqual({})

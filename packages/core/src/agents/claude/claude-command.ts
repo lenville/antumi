@@ -35,6 +35,11 @@ export const GIT_READ_TOOLS = ['Bash(git log:*)', 'Bash(git diff:*)', 'Bash(git 
 // A read-only worker reads wherever it needs to without asking, as Codex's read-only sandbox does: in
 // its own folders its edits are denied, elsewhere they still ask, and so do commands that may write.
 export const READ_ANYWHERE_TOOLS = ['Read', 'Glob', 'Grep']
+// Nobody watching, Claude's own tools are these alone, named rather than the rest denied: tools it
+// adds run unasked as they come (SendMessage and ListAgents put a turn into another Claude session on
+// this machine, EnterWorktree writes a worktree, CronCreate starts turns for days). MCP tools,
+// Antumi's among them, are not of this set.
+export const CLAUDE_UNWATCHED_TOOLS = ['Read', 'Glob', 'Grep', 'Bash', 'TodoWrite', 'ExitPlanMode']
 
 // Auto memory off (AgentLaunch.nativeMemory), as flag settings, which neither the user's nor a
 // project's settings.json outranks. Both keys, and the variable here rather than in the process
@@ -133,7 +138,7 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     // rules, a project's or the user's, let commands through before Antumi is asked. What of the
     // user's it keeps, no hook at all among it, comes as a file (prepareClaudeUnwatched). No
     // skills either: one's allowed-tools lets its commands through as well.
-    ...(unwatched ? ['--setting-sources', '', '--disable-slash-commands'] : launch.nativeMemory === 'off' ? NO_AUTO_MEMORY : []),
+    ...(unwatched ? ['--setting-sources', '', '--disable-slash-commands', '--tools', CLAUDE_UNWATCHED_TOOLS.join(',')] : launch.nativeMemory === 'off' ? NO_AUTO_MEMORY : []),
     ...(model ? ['--model', model] : []),
     ...(preferred.effort ? ['--effort', preferred.effort] : []),
     ...(resume && providerSessionId ? ['--resume', providerSessionId, ...(forkAt ? ['--resume-session-at', forkAt, '--fork-session'] : [])] : providerSessionId ? ['--session-id', providerSessionId] : []),

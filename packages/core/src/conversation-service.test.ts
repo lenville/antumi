@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -3070,6 +3070,18 @@ describe('ConversationService', () => {
     ask('ask-3', 'gh issue view 26')
     await settle()
     expect(approval('ask-3')).toMatchObject({ resolution: null })
+  })
+
+  it('does not read a workspace whose .pi links elsewhere with Pi when nobody watches, as Pi renames in it', async () => {
+    const id = randomUUID()
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
+    service.setAutomaticInvestigation({ owns: () => true, takeover: () => {}, unattended: (candidate) => candidate === id ? { mode: 'acceptEdits', permission: 'ask', reads: 'only' } : null })
+    await service.openInvestigation('pi', [], false, { permissionMode: 'ask', readOnly: true }, { source, title: 'Crash', automaticId: id })
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'antumi-pi-outside-'))
+    symlinkSync(outside, path.join(service.get(id).workspacePath, '.pi'))
+    await expect(service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)).rejects.toThrow('.pi')
+    expect(daemon.spawns).toHaveLength(0)
+    rmSync(outside, { recursive: true, force: true })
   })
 
   it('does not read a workspace with a .env with dsh when nobody watches, as dsh loads it', async () => {

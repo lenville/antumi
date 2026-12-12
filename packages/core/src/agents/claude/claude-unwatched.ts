@@ -25,7 +25,9 @@ export async function prepareClaudeUnwatched(stage: AgentStage, launch: AgentLau
   catch (error) { throw new Rejection('claude-settings-unreadable', `读不懂 Claude 的 settings.json，无人值守的运行不启动：${error instanceof Error ? error.message : String(error)}`) }
   const kept: Record<string, unknown> = Object.fromEntries(KEPT.filter((key) => own[key] !== undefined).map((key) => [key, own[key]]))
   const env = { ...(typeof kept.env === 'object' && kept.env ? kept.env : {}), ...(launch.nativeMemory === 'off' ? NO_AUTO_MEMORY_SETTINGS.env : {}) }
-  const settings = { ...kept, ...(launch.nativeMemory === 'off' ? { autoMemoryEnabled: false } : {}), ...(Object.keys(env).length ? { env } : {}), disableAllHooks: true }
+  const settings = { ...kept, ...(launch.nativeMemory === 'off' ? { autoMemoryEnabled: false } : {}), ...(Object.keys(env).length ? { env } : {}), disableAllHooks: true,
+    // Nor a turn another Claude session on this machine sends it, run as the user's own.
+    crossSessionInbound: 'refuse' }
   const dir = launchDir(stage)
   await privateDir(dir)
   const file = path.join(dir, 'claude-settings.json')
