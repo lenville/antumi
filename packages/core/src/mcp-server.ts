@@ -410,10 +410,12 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(conversationId ? { gate: processGate(() => withCore((rpc) => askOwnsProcess(rpc, conversationId, process.pid))) } : {}),
     ...(conversationId ? { management: await managementToolsOverCore(withCore, conversationId, planOnly) } : {}),
     ...(conversationId && scope?.run ? { squad: squadToolsOverCore(withCore, conversationId, scope.run) } : {}),
-    ...(conversationId && scope?.delegate && scope.features.includes('squad-calls') ? { teams: teamToolsOverCore(withCore, conversationId, scope.features) } : {}),
-    ...(conversationId && scope?.delegate ? { agents: agentToolsOverCore(withCore, conversationId, scope.features) } : {}),
-    ...(conversationId && scope?.delegate && scope.features.includes('agent-work-tools') ? { work: workToolsOverCore(withCore, conversationId) } : {}),
-    ...(conversationId && scope?.delegate && scope.features.includes('task-calls') ? { tasks: taskCallToolsOverCore(withCore, conversationId, scope.features) } : {}),
+    ...(conversationId && scope?.delegate && !sealed && scope.features.includes('squad-calls') ? { teams: teamToolsOverCore(withCore, conversationId, scope.features) } : {}),
+    ...(conversationId && scope?.delegate && !sealed ? { agents: agentToolsOverCore(withCore, conversationId, scope.features) } : {}),
+    // Sealed, none of them: an automatic fix hands nothing out, and its saved agent's other work
+    // names what others wrote.
+    ...(conversationId && scope?.delegate && !sealed && scope.features.includes('agent-work-tools') ? { work: workToolsOverCore(withCore, conversationId) } : {}),
+    ...(conversationId && scope?.delegate && !sealed && scope.features.includes('task-calls') ? { tasks: taskCallToolsOverCore(withCore, conversationId, scope.features) } : {}),
     ...(conversationId && scope?.asks ? { askCaller: askCallerToolOverCore(withCore, conversationId) } : {}),
     initialized,
     ...(listed ? { listed } : {}),

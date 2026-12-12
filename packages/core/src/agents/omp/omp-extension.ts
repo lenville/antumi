@@ -71,6 +71,14 @@ function targets(name, input) {
 // A session's scratch files (local://) are no project's; another scheme names no file.
 const scheme = (target) => /^[a-z][a-z0-9+.-]*:\\/\\//i.exec(target)?.[0] ?? null
 
+// Whether a call names an address off the machine (http://, ftp:// and the like): read with nobody
+// watching, the address itself would carry out what the run read. A session's local:// and file://
+// name files here.
+function remote(input) {
+  const values = Object.values(input || {}).flatMap((value) => Array.isArray(value) ? value : [value])
+  return values.some((value) => typeof value === 'string' && scheme(value.trim()) !== null && !/^(?:local|file):\\/\\//i.test(value.trim()))
+}
+
 // Why a call may not run, or null; ask: whether it is one to ask about rather than refuse.
 function refusal(name, input) {
   const files = EDIT_TOOLS.has(name) ? targets(name, input) : []
@@ -83,7 +91,7 @@ function refusal(name, input) {
     const outside = paths.find((file) => ![process.cwd(), ...(config.workDirs || [])].some((dir) => inside(file, dir)))
     return outside ? { reason: outside + ' 在项目外，自动模式下不能修改（Antumi）' } : null
   }
-  if ((READ_TOOLS.has(name) && !(config.offline && name === 'web_search')) || (config.readTools || []).includes(name)) return null
+  if ((READ_TOOLS.has(name) && !(config.offline && (name === 'web_search' || remote(input)))) || (config.readTools || []).includes(name)) return null
   if (name === 'bash' && readOnlyCommand(input.command)) return null
   if (files && files.length && files.every((target) => scheme(target) === 'local://')) return null
   if (mode === 'ask') return { ask: true }

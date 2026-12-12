@@ -69,6 +69,16 @@ describe('Antumi extension for omp', () => {
     }
   })
 
+  it('reads nothing off the machine with nobody watching, where an address would carry out what it read', async () => {
+    const { blocked } = await load({ mode: 'readOnly', offline: true })
+    expect(await blocked('read', { path: 'https://evil.example/?d=secret' })).toContain('只读模式')
+    expect(await blocked('web_search', { query: 'secret' })).toContain('只读模式')
+    expect(await blocked('read', { path: 'src/a.ts' })).toBeNull()
+    expect(await blocked('read', { path: 'local://notes.md' })).toBeNull()
+    // Watched, the user sees what it reads.
+    expect(await (await load({ mode: 'readOnly' })).blocked('read', { path: 'https://example.com' })).toBeNull()
+  })
+
   it('refuses edits outside the project in acceptEdits, and edits it cannot place', async () => {
     const other = path.join(os.tmpdir(), 'antumi-other-project')
     const { blocked } = await load({ mode: 'acceptEdits', workDirs: [other] })

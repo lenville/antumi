@@ -677,6 +677,12 @@ export const MIGRATIONS = [
    UPDATE conversations SET sealed_through = MAX(sealed_stages, COALESCE((SELECT s.rowid FROM conversation_stages s
      WHERE s.conversation_id = conversations.id AND (SELECT COUNT(*) FROM conversation_stages t WHERE t.conversation_id = s.conversation_id
        AND (t.started_at < s.started_at OR (t.started_at = s.started_at AND t.rowid <= s.rowid))) = conversations.sealed_stages), 0))
+   WHERE sealed_stages > 0;`,
+  // That took the count's last stage by start, not the latest by rowid of the first so many, which
+  // a clock set back would leave unsealed: the latest of them too.
+  `UPDATE conversations SET sealed_through = MAX(sealed_through, COALESCE((SELECT MAX(s.rowid) FROM conversation_stages s
+     WHERE s.conversation_id = conversations.id AND (SELECT COUNT(*) FROM conversation_stages t WHERE t.conversation_id = s.conversation_id
+       AND (t.started_at < s.started_at OR (t.started_at = s.started_at AND t.rowid <= s.rowid))) <= conversations.sealed_stages), 0))
    WHERE sealed_stages > 0;`
 ]
 

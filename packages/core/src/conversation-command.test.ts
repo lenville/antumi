@@ -202,4 +202,9 @@ describe('chatCommand', () => {
     expect(args.filter((arg) => arg === '--allowedTools')).toHaveLength(1)
     expect(args[args.indexOf('--allowedTools') + 1]).toBe('Read(//antumi/attachments/a.png),Bash(git log:*),Bash(git diff:*),Bash(git show:*)')
   })
+
+  it('lets core judge every git command of a fenced Claude stage nobody watches', () => {
+    const args = chatCommand('claude', 's', false, null, [], { planOnly: { dirs: ['/code/app'] }, readable: ['/antumi/attachments/a.png'], unwatched: true }).args
+    expect(args[args.indexOf('--allowedTools') + 1]).toBe('Read(//antumi/attachments/a.png)')
+  })
 })

@@ -89,8 +89,9 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
   const reads = [
     ...(handoffPath ? claudeReadRules([handoffPath]) : []),
     ...claudeReadRules(readable),
-    // Planning around what dependencies left on their branches means reading git history.
-    ...(fenced ? GIT_READ_TOOLS : []),
+    // Planning around what dependencies left on their branches means reading git history. Not with
+    // nobody watching: there core's own list judges each git command (readOnlyCommand), not Claude's.
+    ...(fenced && !unwatched ? GIT_READ_TOOLS : []),
     ...(readOnly ? READ_ANYWHERE_TOOLS : []),
     // The vault it may not write is readable without asking, and without being a working
     // folder: as one, Claude would load the vault's own skills too.
