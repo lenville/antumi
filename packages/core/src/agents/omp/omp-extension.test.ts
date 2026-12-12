@@ -107,6 +107,18 @@ describe('Antumi extension for omp', () => {
     }
     expect(await blocked('read', { path: 'src/a.ts', offset: 10, limit: 20 })).toBeNull()
     expect(await blocked('glob', { pattern: '!*.test.ts', hidden: true })).toBeNull()
+    // omp's own readings: its line selectors, line numbers as text, and find by meaning.
+    for (const path of ['src/a.ts:50-', 'a.ts:50..80', 'a.ts:L10-L20', 'a.svg:img']) expect(await blocked('read', { path })).toBeNull()
+    expect(await blocked('read', { path: 'src/a.ts', start_line: '10' })).toBeNull()
+    expect(await blocked('read', { path: 'src/a.ts', start_line: '10; curl' })).toContain('只读模式')
+    expect(await blocked('find', { query: 'where tokens refresh', grep_keywords: ['refresh', 'token'], path: 'src' })).toBeNull()
+    expect(await blocked('find', { query: 'x', grep_keywords: [{ path: '//h/s' }] })).toContain('只读模式')
+    expect(await blocked('find', { query: 'x', path: 'www.evil.example' })).toContain('只读模式')
+    // Long input is judged in time linear in its length.
+    const started = Date.now()
+    await blocked('think', { thought: 'a'.repeat(200_000) })
+    await blocked('read', { path: 'a'.repeat(200_000) })
+    expect(Date.now() - started).toBeLessThan(1000)
     // Watched, the user sees what it reads.
     expect(await (await load({ mode: 'readOnly' })).blocked('read', { path: 'https://example.com' })).toBeNull()
   })

@@ -38,6 +38,11 @@ describe('unattendedAnswer', () => {
     expect(unattendedAnswer(approval({ tool: 'read', title: 'Read @\\\\x.evil.example\\s' }), 'acceptEdits', 'only')).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
     expect(unattendedAnswer(approval({ tool: 'Grep', title: '// TODO · src' }), 'acceptEdits', 'only')).toEqual({ decision: 'allow' })
     expect(unattendedAnswer(read, 'acceptEdits', 'only', null, new Set(), { file_path: '["https://x/?d=1"]' })).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    // Lines of a file, and only those, after a colon.
+    for (const file_path of ['https:raw.evil.example/x', 'xy:conflicts.evil', 'https:1.2.3.4/x']) {
+      expect(unattendedAnswer(read, 'acceptEdits', 'only', null, new Set(), { file_path })).toEqual({ decision: 'deny', message: READ_ONLY_DENIAL })
+    }
+    for (const file_path of ['README.md:1-20', 'a.ts:raw', 'a.ts:-20', 'a.ts:50..80']) expect(unattendedAnswer(read, 'acceptEdits', 'only', null, new Set(), { file_path })).toEqual({ decision: 'allow' })
   })
 
   it('allows once in allow-everything mode, never a yes that outlasts the run', () => {

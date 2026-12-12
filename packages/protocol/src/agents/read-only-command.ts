@@ -479,7 +479,7 @@ function readOffMachine(value) {
   if (!scheme) return false
   const name = scheme[1].toLowerCase()
   if (name === 'local') return false
-  if (name !== 'file') return !/^(?:-?\d|raw\b|conflicts\b)/i.test(text.slice(scheme[0].length))
+  if (name !== 'file') return !/^(?:raw|conflicts|img|-?L?\d[\d,+.L-]*)(?=$|[:;,\s])/i.test(text.slice(scheme[0].length))
   const rest = text.slice(5)
   const slashes = /^[\\/]*/.exec(rest)[0].length
   return slashes >= 4 || (slashes === 2 && !/^[\\/]{2}localhost[\\/]/i.test(rest))
@@ -494,7 +494,7 @@ function readsHere(input) {
     if (depth > 16) return true
     if (typeof value === 'string') {
       if (READ_PLACE_KEY.test(key)) {
-        return readPlaces(value).some(readOffMachine) || /[A-Za-z][A-Za-z0-9+.-]*:[\\/]{2}(?![\\/])/.test(value.replace(/local:\/\//gi, ''))
+        return readPlaces(value).some(readOffMachine) || /[A-Za-z0-9+.-]:[\\/]{2}(?![\\/])/.test(value.replace(/local:\/\//gi, ''))
       }
       return READ_ONLY_WINDOWS && /^pattern$/i.test(key) && readPlaces(value).some((part) => /^[\\/]{2}[^\s\\/]/.test(part))
     }

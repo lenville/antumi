@@ -38,12 +38,15 @@ const OFFLINE_ARGS = {
   read: { path: 'place', rev: /^[A-Za-z0-9._\/@{}~^-]+$/ },
   grep: { pattern: 'text', path: 'place' },
   glob: { pattern: 'place', path: 'place' },
-  find: { pattern: 'place', path: 'place' },
+  // Its find is a search by meaning: a query and keywords, from a folder.
+  find: { query: 'text', grep_keywords: 'texts', path: 'place' },
   ls: { path: 'place' },
   ast_grep: { pat: 'text', path: 'place', lang: /^[A-Za-z0-9_+#-]{1,32}$/ }
 }
-// A colon is a file's lines (README.md:1-20, a.ts:raw:2-4), as omp's selectors read them.
-const OFFLINE_SELECTOR = '(?:raw|conflicts|-?\\d+(?:[-+]\\d+)?(?:,\\d+(?:[-+]\\d+)?)*)'
+// A colon is a file's lines (README.md:1-20, a.ts:50-, 50..80, L10-L20, a.ts:raw:2-4, a.svg:img),
+// as omp's selectors read them (its LINE_RANGE_CHUNK_SOURCE).
+const OFFLINE_RANGE = '-?L?\\d+(?:(?:\\.\\.|[-+])L?\\d*)?'
+const OFFLINE_SELECTOR = '(?:raw|conflicts|img|' + OFFLINE_RANGE + '(?:,' + OFFLINE_RANGE + ')*)'
 const OFFLINE_LINES = new RegExp('^:' + OFFLINE_SELECTOR + '(?::' + OFFLINE_SELECTOR + ')*(?=$|[;,\\s])', 'i')
 const OFFLINE_WINDOWS = process.platform === 'win32'
 
@@ -85,6 +88,9 @@ function offlineArgs(name, input) {
     const kind = Object.prototype.hasOwnProperty.call(known, key) ? known[key] : null
     if (kind === 'place') return offlinePlace(value)
     if (kind === 'text') return typeof value === 'string'
+    if (kind === 'texts') return Array.isArray(value) && value.every((each) => typeof each === 'string')
+    // A line number given as text (omp's intArgument takes "10").
+    if (kind === null) return typeof value === 'string' && /^\s*-?\d+\s*$/.test(value)
     return kind instanceof RegExp && typeof value === 'string' && kind.test(value)
   })
 }
@@ -105,7 +111,7 @@ const READ_TOOLS = new Set(${JSON.stringify(READ_TOOLS)})
 // whatever memory service the user set up, are ways out for what the run read.
 const OFFLINE_REFUSED = new Set(['web_search', 'recall', 'reflect'])
 // Tools whose pattern is a place: glob searches where its pattern starts when given no path.
-const GLOB_TOOLS = new Set(['glob', 'find'])
+const GLOB_TOOLS = new Set(['glob'])
 ${READ_ONLY_COMMAND_SOURCE}
 ${OMP_OFFLINE_SOURCE}
 // Its tools that change files, whose targets the fences check.
@@ -147,7 +153,7 @@ function remote(input, depth = 0) {
   if (depth > 16) return true
   // Anywhere in it: omp reads a value as a list too ([..], a;b), fetches what any part names, and
   // reads \\ as / (ssh:\\\\host).
-  if (typeof input === 'string') return /[A-Za-z][A-Za-z0-9+.-]*:\\/\\/(?!\\/)/.test(input.replace(/\\\\/g, '/').replace(/local:\\/\\//gi, ''))
+  if (typeof input === 'string') return /[A-Za-z0-9+.-]:\\/\\/(?!\\/)/.test(input.replace(/\\\\/g, '/').replace(/local:\\/\\//gi, ''))
   return !!input && typeof input === 'object' && Object.values(input).some((value) => remote(value, depth + 1))
 }
 
