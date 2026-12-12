@@ -88,8 +88,10 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
   // A remembered bypass needs the user's say-so for this start too. Asking is passed too, so a
   // default mode in Claude Code's own settings cannot override it, as default: older versions
   // reject manual, newer ones take both.
-  const chosen = preferred.permissionMode && (preferred.permissionMode !== 'bypass' || allowBypass) ? preferred.permissionMode : undefined
-  const allowed = planOnly ? 'plan' : chosen
+  // Nobody watching, never auto: its classifier, not Antumi, would let commands through.
+  const chosen = preferred.permissionMode && (preferred.permissionMode !== 'bypass' || allowBypass) && !(unwatched && preferred.permissionMode === 'auto') ? preferred.permissionMode : undefined
+  // Nobody watching, always one named: with none, Claude starts in auto where it may.
+  const allowed = planOnly ? 'plan' : chosen ?? (unwatched ? 'ask' : undefined)
   const wanted = allowed ? CLAUDE_MODE_NAMES[allowed] : undefined
   const reads = [
     ...(handoffPath ? claudeReadRules([handoffPath]) : []),

@@ -61,6 +61,11 @@ describe('a Claude whose reads go through unasked', () => {
     // Its own tools named, none it adds: SendMessage would put a turn into another Claude session.
     expect(args[args.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,Bash,TodoWrite,ExitPlanMode')
     expect(claudeCommand(launch).args).not.toContain('--tools')
+    // A mode always named, never auto: with none, or auto, Claude's classifier lets commands through.
+    const mode = (args: string[]) => args[args.indexOf('--permission-mode') + 1]
+    expect(mode(args)).toBe('default')
+    expect(mode(claudeCommand({ ...launch, unwatched: true, preferred: { permissionMode: 'auto' } }).args)).toBe('default')
+    expect(claudeCommand({ ...launch, preferred: { permissionMode: 'auto' } }).args).toContain('auto')
     const attended = claudeCommand(launch)
     expect(attended.args).not.toContain('--strict-mcp-config')
     expect(attended.args).not.toContain('--setting-sources')

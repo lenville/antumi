@@ -12,6 +12,15 @@ import { codexDefaultHome } from './codex-account'
 // hooks: commands it runs of its own, as Claude goes without the user's (--strict-mcp-config).
 const LEFT_OUT = ['projects', 'mcp_servers', 'hooks'] as const
 
+// Nor what of its own reaches past the machine or answers in the user's place: ChatGPT's app
+// connectors (their read-only tools run unasked, 0.130.0), plugins, image generation, the browsers,
+// computer use, tool suggestions, installs a skill's MCP server needs, its own hooks, and the guardian
+// that would weigh an approval instead of the user. Features it does not know it passes over.
+export const CODEX_UNWATCHED_OFF = [
+  'apps', 'plugins', 'remote_plugin', 'image_generation', 'browser_use', 'browser_use_external', 'in_app_browser',
+  'computer_use', 'tool_suggest', 'recommended_plugins', 'skill_mcp_dependency_install', 'hooks', 'guardian_approval'
+]
+
 function missing(error: unknown): undefined {
   if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return
   throw error
@@ -55,6 +64,7 @@ export async function prepareCodexUnwatched(stage: AgentStage, launch: AgentLaun
   return {
     env: { ...earlier.env, CODEX_HOME: home, CODEX_SQLITE_HOME: earlier.env?.CODEX_SQLITE_HOME ?? source },
     // No web search either: a query is a way out for what it read.
-    args: [...(earlier.args ?? ['-c', `sqlite_home=${JSON.stringify(source)}`, '-c', `log_dir=${JSON.stringify(path.join(source, 'log'))}`]), '-c', 'web_search="disabled"']
+    args: [...(earlier.args ?? ['-c', `sqlite_home=${JSON.stringify(source)}`, '-c', `log_dir=${JSON.stringify(path.join(source, 'log'))}`]), '-c', 'web_search="disabled"',
+      ...CODEX_UNWATCHED_OFF.flatMap((feature) => ['-c', `features.${feature}=false`])]
   }
 }

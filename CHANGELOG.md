@@ -10,6 +10,8 @@
 
 ### 修复
 
+- 无人值守的 Claude Code 关掉 auto 模式，规划模式下也关（`useAutoModeDuringPlan`），并且总是指定权限模式，从不用 auto。之前自动分析用规划模式时，Bash 命令由 Claude 自己的分类器判断放行，Antumi 的只读白名单收不到审批请求，issue 里写的 `make test` 之类的命令会直接运行仓库里的代码。
+- 无人值守的 Codex 关掉 ChatGPT 应用连接器、插件、图片生成、浏览器、computer use、工具推荐和自动审批代理。之前连接器里标为只读的工具不经审批就会调用，能联网读取你连到 ChatGPT 的 GitHub、Drive 等数据。
 - 无人值守的 Claude Code 只保留读取、搜索、Bash、待办和退出规划这几个自带工具，不再默认开放 Claude 新增的工具；也不接收本机其他 Claude 会话发来的消息。之前分析可以不经审批，用 `SendMessage` 把指令发进本机其他正在运行的 Claude 会话，由对方以你的身份执行。
 - 工作区根目录的 `.pi` 不是普通目录（例如指向别处的符号链接）时，不再用 Pi 跑无人值守分析。Pi 启动时会在判断信任之前把 `.pi/commands` 改名为 `.pi/prompts`，会跟着链接改到工作区以外。
 - 无人值守的 Pi 总是显式指定会话目录，按你自己的 Pi 设置选择，不再读项目 `.pi/settings.json` 里的 `sessionDir`。Pi 在判断项目是否可信之前就会读这一项，PR 能借此把完整对话记录写到工作区以外的任意目录，Windows 上还能指向攻击者的网络共享。

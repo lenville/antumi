@@ -27,7 +27,11 @@ export async function prepareClaudeUnwatched(stage: AgentStage, launch: AgentLau
   const env = { ...(typeof kept.env === 'object' && kept.env ? kept.env : {}), ...(launch.nativeMemory === 'off' ? NO_AUTO_MEMORY_SETTINGS.env : {}) }
   const settings = { ...kept, ...(launch.nativeMemory === 'off' ? { autoMemoryEnabled: false } : {}), ...(Object.keys(env).length ? { env } : {}), disableAllHooks: true,
     // Nor a turn another Claude session on this machine sends it, run as the user's own.
-    crossSessionInbound: 'refuse' }
+    crossSessionInbound: 'refuse',
+    // Nor auto mode, in plan mode too (useAutoModeDuringPlan is on by default): its classifier lets a
+    // command run without asking, so Antumi, which holds the run to its read-only commands, is never
+    // asked (checked on 2.1.293).
+    useAutoModeDuringPlan: false, permissions: { disableAutoMode: 'disable' } }
   const dir = launchDir(stage)
   await privateDir(dir)
   const file = path.join(dir, 'claude-settings.json')

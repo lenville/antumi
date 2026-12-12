@@ -3,7 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { AgentLaunch, AgentStage } from '../agent-adapter'
-import { prepareCodexUnwatched } from './codex-unwatched'
+import { CODEX_UNWATCHED_OFF, prepareCodexUnwatched } from './codex-unwatched'
+
+// No app connectors, plugins or the rest that reaches out unasked.
+const off = CODEX_UNWATCHED_OFF.flatMap((feature) => ['-c', `features.${feature}=false`])
 
 const base: AgentLaunch = { providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] }
 let root: string
@@ -31,7 +34,7 @@ it('runs on the user\'s config without trusted projects, MCP servers, hooks or w
   expect(lstatSync(path.join(home, 'sessions')).isSymbolicLink()).toBe(true)
   expect(existsSync(path.join(account, 'sessions'))).toBe(true)
   expect(prepared.env?.CODEX_SQLITE_HOME).toBe(account)
-  expect(prepared.args).toEqual(['-c', `sqlite_home=${JSON.stringify(account)}`, '-c', `log_dir=${JSON.stringify(path.join(account, 'log'))}`, '-c', 'web_search="disabled"'])
+  expect(prepared.args).toEqual(['-c', `sqlite_home=${JSON.stringify(account)}`, '-c', `log_dir=${JSON.stringify(path.join(account, 'log'))}`, '-c', 'web_search="disabled"', ...off])
 })
 
 it('builds on the isolated history home, and leaves a watched run as it was', async () => {
@@ -39,7 +42,7 @@ it('builds on the isolated history home, and leaves a watched run as it was', as
   expect(await prepareCodexUnwatched(stage, base, earlier)).toBe(earlier)
   const prepared = await prepareCodexUnwatched(stage, { ...base, unwatched: true }, earlier)
   expect(prepared.env).toMatchObject({ CODEX_SQLITE_HOME: account })
-  expect(prepared.args).toEqual(['-c', 'sqlite_home="h"', '-c', 'web_search="disabled"'])
+  expect(prepared.args).toEqual(['-c', 'sqlite_home="h"', '-c', 'web_search="disabled"', ...off])
 })
 
 it('does not start on a config it cannot read', async () => {
