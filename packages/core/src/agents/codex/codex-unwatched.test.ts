@@ -34,7 +34,17 @@ it('runs on the user\'s config without trusted projects, MCP servers, hooks or w
   expect(lstatSync(path.join(home, 'sessions')).isSymbolicLink()).toBe(true)
   expect(existsSync(path.join(account, 'sessions'))).toBe(true)
   expect(prepared.env?.CODEX_SQLITE_HOME).toBe(account)
-  expect(prepared.args).toEqual(['-c', `sqlite_home=${JSON.stringify(account)}`, '-c', `log_dir=${JSON.stringify(path.join(account, 'log'))}`, '-c', 'web_search="disabled"', ...off])
+  expect(prepared.args).toEqual(['-c', `sqlite_home=${JSON.stringify(account)}`, '-c', `log_dir=${JSON.stringify(path.join(account, 'log'))}`, '-c', 'web_search="disabled"', '-c', 'approvals_reviewer="user"', ...off])
+})
+
+it('leaves out a reviewer answering its approvals, in each profile too', async () => {
+  writeFileSync(path.join(account, 'config.toml'), 'approvals_reviewer = "auto_review"\nprofile = "p"\n[profiles.p]\napprovals_reviewer = "auto_review"\nmodel = "gpt-x"\n')
+  const prepared = await prepareCodexUnwatched(stage, { ...base, unwatched: true, account: { id: 'work', env: { CODEX_HOME: account } } }, {})
+  const home = prepared.env?.CODEX_HOME ?? ''
+  const written = readFileSync(path.join(home, 'config.toml'), 'utf8')
+  expect(written).not.toContain('approvals_reviewer')
+  expect(written).toContain('model = "gpt-x"')
+  expect(prepared.args).toEqual(expect.arrayContaining(['-c', 'approvals_reviewer="user"']))
 })
 
 it('builds on the isolated history home, and leaves a watched run as it was', async () => {
@@ -42,7 +52,7 @@ it('builds on the isolated history home, and leaves a watched run as it was', as
   expect(await prepareCodexUnwatched(stage, base, earlier)).toBe(earlier)
   const prepared = await prepareCodexUnwatched(stage, { ...base, unwatched: true }, earlier)
   expect(prepared.env).toMatchObject({ CODEX_SQLITE_HOME: account })
-  expect(prepared.args).toEqual(['-c', 'sqlite_home="h"', '-c', 'web_search="disabled"', ...off])
+  expect(prepared.args).toEqual(['-c', 'sqlite_home="h"', '-c', 'web_search="disabled"', '-c', 'approvals_reviewer="user"', ...off])
 })
 
 it('does not start on a config it cannot read', async () => {

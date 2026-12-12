@@ -10,12 +10,17 @@ import { codexDefaultHome } from './codex-account'
 // and Codex takes a trusted project's own .codex/config.toml, whose MCP servers it starts unsandboxed
 // as the thread opens (checked on 0.130.0; -c projects=... does not untrust one). mcp_servers and
 // hooks: commands it runs of its own, as Claude goes without the user's (--strict-mcp-config).
-const LEFT_OUT = ['projects', 'mcp_servers', 'hooks'] as const
+// approvals_reviewer: who answers its approvals; set to auto_review (the user's /approvals choice),
+// its own reviewing model does, and Antumi is never asked (checked on 0.130.0, where the
+// guardian_approval feature does not stop it). Left out of each profile too, which -c at the top
+// does not reach.
+const LEFT_OUT = ['projects', 'mcp_servers', 'hooks', 'approvals_reviewer'] as const
 
 // Nor what of its own reaches past the machine or answers in the user's place: ChatGPT's app
 // connectors (their read-only tools run unasked, 0.130.0), plugins, image generation, the browsers,
 // computer use, tool suggestions, installs a skill's MCP server needs, its own hooks, and the guardian
-// that would weigh an approval instead of the user. Features it does not know it passes over.
+// feature for a reviewer weighing approvals (approvals_reviewer itself is left out and pinned to the
+// user). Features it does not know it passes over.
 export const CODEX_UNWATCHED_OFF = [
   'apps', 'plugins', 'remote_plugin', 'image_generation', 'browser_use', 'browser_use_external', 'in_app_browser',
   'computer_use', 'tool_suggest', 'recommended_plugins', 'skill_mcp_dependency_install', 'hooks', 'guardian_approval'
@@ -41,6 +46,11 @@ export async function prepareCodexUnwatched(stage: AgentStage, launch: AgentLaun
     try { config = parse(text) as Record<string, unknown> }
     catch (error) { throw new Rejection('codex-config-unreadable', `读不懂 Codex 的 config.toml，无人值守的运行不启动：${error instanceof Error ? error.message : String(error)}`) }
     for (const key of LEFT_OUT) delete config[key]
+    if (typeof config.profiles === 'object' && config.profiles !== null) {
+      for (const profile of Object.values(config.profiles as Record<string, unknown>)) {
+        if (typeof profile === 'object' && profile !== null) delete (profile as Record<string, unknown>).approvals_reviewer
+      }
+    }
     await writePrivateFile(path.join(home, 'config.toml'), stringify(config))
   }
   for (const name of ['AGENTS.md', 'AGENTS.override.md']) {
@@ -64,7 +74,7 @@ export async function prepareCodexUnwatched(stage: AgentStage, launch: AgentLaun
   return {
     env: { ...earlier.env, CODEX_HOME: home, CODEX_SQLITE_HOME: earlier.env?.CODEX_SQLITE_HOME ?? source },
     // No web search either: a query is a way out for what it read.
-    args: [...(earlier.args ?? ['-c', `sqlite_home=${JSON.stringify(source)}`, '-c', `log_dir=${JSON.stringify(path.join(source, 'log'))}`]), '-c', 'web_search="disabled"',
+    args: [...(earlier.args ?? ['-c', `sqlite_home=${JSON.stringify(source)}`, '-c', `log_dir=${JSON.stringify(path.join(source, 'log'))}`]), '-c', 'web_search="disabled"', '-c', 'approvals_reviewer="user"',
       ...CODEX_UNWATCHED_OFF.flatMap((feature) => ['-c', `features.${feature}=false`])]
   }
 }

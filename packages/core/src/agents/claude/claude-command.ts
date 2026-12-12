@@ -40,6 +40,9 @@ export const READ_ANYWHERE_TOOLS = ['Read', 'Glob', 'Grep']
 // this machine, EnterWorktree writes a worktree, CronCreate starts turns for days). MCP tools,
 // Antumi's among them, are not of this set.
 export const CLAUDE_UNWATCHED_TOOLS = ['Read', 'Glob', 'Grep', 'Bash', 'TodoWrite', 'ExitPlanMode']
+// Commands Claude runs unasked as only reading (its own list, wider than Antumi's) that reach the
+// network: they connect to the remote a repository names.
+export const CLAUDE_UNWATCHED_DENIALS = ['Bash(git ls-remote:*)', 'Bash(git remote show:*)']
 
 // Auto memory off (AgentLaunch.nativeMemory), as flag settings, which neither the user's nor a
 // project's settings.json outranks. Both keys, and the variable here rather than in the process
@@ -111,7 +114,7 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     // gate in core is the only check.)
     ...(mcp ? antumiReadTools(todos, hasStepProgress).map((tool) => `mcp__${RESERVED_MCP_SERVER_NAME}__${tool}`) : [])
   ]
-  const denials = claudeEditDenials([...(fenced?.dirs ?? []), ...references])
+  const denials = [...claudeEditDenials([...(fenced?.dirs ?? []), ...references]), ...(unwatched ? CLAUDE_UNWATCHED_DENIALS : [])]
   const note = startNote({ knowledgeBase, instructions: launch.instructions, stepProgress: hasStepProgress, todos: Boolean(mcp) && todos })
   const servers = {
     ...(mcp ? { [RESERVED_MCP_SERVER_NAME]: { type: 'stdio', command: mcp.command, args: mcp.args, ...(mcp.env ? { env: mcp.env } : {}) } } : {}),

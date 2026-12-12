@@ -66,6 +66,9 @@ describe('a Claude whose reads go through unasked', () => {
     expect(mode(args)).toBe('default')
     expect(mode(claudeCommand({ ...launch, unwatched: true, preferred: { permissionMode: 'auto' } }).args)).toBe('default')
     expect(claudeCommand({ ...launch, preferred: { permissionMode: 'auto' } }).args).toContain('auto')
+    // Nor Claude's own reads that reach the network.
+    expect((args[args.indexOf('--disallowedTools') + 1] ?? '').split(',')).toEqual(expect.arrayContaining(['Bash(git ls-remote:*)', 'Bash(git remote show:*)']))
+    expect(claudeCommand(launch).args).not.toContain('Bash(git ls-remote:*)')
     const attended = claudeCommand(launch)
     expect(attended.args).not.toContain('--strict-mcp-config')
     expect(attended.args).not.toContain('--setting-sources')

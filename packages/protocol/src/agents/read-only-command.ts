@@ -430,7 +430,8 @@ const READ_ONLY_TOOLS = {
 
 // Whether every part of the command only reads; false for what cannot be read as plain words. There
 // is no cd: a later git run in the folder it left (a shell an agent keeps open) could be in a bare
-// repository checked in as files.
+// repository checked in as files. Not the only guard: Claude runs a lone cd unasked as its own, so
+// readOnlyAgentEnv's safe.bareRepository=explicit is what stops git in one.
 //
 // On Windows no word is a cmd switch (sort /O writes a file) or a UNC path (//host/share, which
 // reaches that host and hands it the user's NTLM hash), and PowerShell's own commands get no options.
