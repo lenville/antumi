@@ -43,6 +43,7 @@ import type { Conversation, ModelProviderInput } from '@antumi/protocol'
 import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
+import { claude } from './agents/claude/claude-adapter'
 import { codex } from './agents/codex/codex-adapter'
 import { launchDir } from './stage-launch'
 
@@ -3070,6 +3071,17 @@ describe('ConversationService', () => {
     ask('ask-3', 'gh issue view 26')
     await settle()
     expect(approval('ask-3')).toMatchObject({ resolution: null })
+  })
+
+  it('starts a run nobody watches without its CLI\'s own memory, which what it reads would write into', async () => {
+    const id = randomUUID()
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
+    service.setAutomaticInvestigation({ owns: () => true, takeover: () => {}, unattended: (candidate) => candidate === id ? { mode: 'acceptEdits', permission: 'ask', reads: 'only' } : null })
+    if (claude.launch) vi.spyOn(claude.launch, 'prepare').mockResolvedValue({})
+    const command = vi.spyOn(claude, 'command')
+    await service.openInvestigation('claude', [], false, { permissionMode: 'plan' }, { source, title: 'Crash', automaticId: id })
+    await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)
+    expect(command).toHaveBeenCalledWith(expect.objectContaining({ unwatched: true, nativeMemory: 'off' }))
   })
 
   it('does not read a workspace whose .pi links elsewhere with Pi when nobody watches, as Pi renames in it', async () => {

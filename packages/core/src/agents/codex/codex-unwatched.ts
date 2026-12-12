@@ -51,10 +51,12 @@ function withoutRoleConfigs(config: Record<string, unknown>): void {
 export const CODEX_UNWATCHED_OFF = [
   'apps', 'plugins', 'remote_plugin', 'image_generation', 'browser_use', 'browser_use_external', 'in_app_browser',
   'computer_use', 'tool_suggest', 'recommended_plugins', 'skill_mcp_dependency_install', 'hooks', 'guardian_approval',
-  // Nor its agent tools: resume_agent opens any thread of the user's by id (the session index it
+  // Nor its agent tools (enable_fanout brings them back on its own): resume_agent opens any thread of the user's by id (the session index it
   // reads is theirs, linked here) and send_input writes a turn into it as the user's own, which that
   // thread, full-permission perhaps, takes up when the user goes on with it (checked on 0.130.0).
-  'multi_agent', 'multi_agent_v2'
+  'multi_agent', 'multi_agent_v2', 'enable_fanout',
+  // And, as locked-down runs go without them, code mode and its own permission requests.
+  'code_mode', 'request_permissions_tool'
 ]
 
 function missing(error: unknown): undefined {

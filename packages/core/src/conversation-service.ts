@@ -2215,7 +2215,9 @@ export class ConversationService {
     const agentStage = this.agentStage(id, stage)
     const pastedText = this.attachments.pastedTextDir(id)
     const referencePaths = [...current.referencePaths ?? [], ...(current.discussionId ? [pastedText] : [])]
-    const nativeMemory = this.withoutNativeMemory(current) ? { nativeMemory: 'off' as const } : {}
+    // Nobody watching, nor its CLI's memory either: what it reads (an issue's text) would become what
+    // every later session of the user's recalls as theirs, past Antumi's own review of memories.
+    const nativeMemory = this.withoutNativeMemory(current) || run?.reads ? { nativeMemory: 'off' as const } : {}
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
       instructions: channelPrompt(current.profile, locked.instructions?.(id), !current.channel || channelPlatform(current.channel.platform).features.tasks !== false),
@@ -2561,7 +2563,7 @@ export class ConversationService {
   private readingStage(conversation: Conversation, stage: ConversationStage, chat: ChatStage): ChatStage {
     const run = this.fences(conversation.id)
     if (!userMcpReadOnly(conversation, stage) && !run?.reads) return chat
-    return { ...chat, options: { ...chat.options, commandEnv: readOnlyAgentEnv({}), ...(run?.reads ? { unwatched: true } : {}) } }
+    return { ...chat, options: { ...chat.options, commandEnv: readOnlyAgentEnv({}), ...(run?.reads ? { unwatched: true, nativeMemory: 'off' as const } : {}) } }
   }
 
   // The fences a run nobody watches starts with: an automatic investigation's for as long as it is
