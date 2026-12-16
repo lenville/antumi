@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import { gitGuardsBare, resetGitGuardsBare } from './core-git'
 import { changedFiles, gitOrNull } from './git-changes'
 import { projectHead } from './workspace'
 
@@ -32,4 +33,20 @@ it('runs no command a bare repository committed in the project names, as core re
   await gitOrNull(app, ['status', '--porcelain'])
   // Without CORE_GIT_GUARD, git runs it here (checked on this machine's git).
   expect(existsSync(marker)).toBe(false)
+})
+
+it('tells a git that knows safe.bareRepository from one that passes over it', async () => {
+  const on = async (version: string) => {
+    resetGitGuardsBare()
+    return gitGuardsBare(async () => version)
+  }
+  expect(await on('git version 2.34.1')).toBe(false)
+  expect(await on('git version 2.37.9')).toBe(false)
+  expect(await on('git version 2.38.0')).toBe(true)
+  expect(await on('git version 2.50.1 (Apple Git-155)')).toBe(true)
+  expect(await on('git version 3.0.0')).toBe(true)
+  resetGitGuardsBare()
+  // No git at all runs nothing.
+  expect(await gitGuardsBare(async () => { throw new Error('ENOENT') })).toBe(true)
+  resetGitGuardsBare()
 })

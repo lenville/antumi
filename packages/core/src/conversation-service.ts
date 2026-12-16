@@ -54,6 +54,7 @@ import type { AccountLaunch, AgentAccountStore } from './agent-accounts'
 import type { ProviderLaunch } from './provider-launch'
 import type { QuickProvider } from './quick-request'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
+import { gitGuardsBare } from './core-git'
 
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
@@ -2196,6 +2197,9 @@ export class ConversationService {
     // anything but a folder is not read with it.
     if (run?.reads && agent === 'pi' && await lstat(path.join(current.workspacePath, '.pi')).then((found) => !found.isDirectory(), (error: NodeJS.ErrnoException) => error.code !== 'ENOENT')) {
       throw new Rejection('agent-unwatched-unsupported', `工作区根目录的 .pi 不是普通目录，Pi 启动时会改动它指向的位置，无人值守时不能用它读这个工作区，请改用 ${[...UNWATCHED_AGENTS].filter((kind) => kind !== 'pi').map((kind) => agentDescriptor(kind).label).join('、')}`)
+    }
+    if (run?.reads && !await gitGuardsBare()) {
+      throw new Rejection('git-too-old', '本机的 git 低于 2.38，不支持 safe.bareRepository，工作区里提交的仓库文件能让 Antumi 在沙箱外运行命令。请把 git 升级到 2.38 或更高版本后再使用自动分析')
     }
     const readsOnly = userMcpReadOnly(current, stage) || Boolean(run?.reads)
     this.mcpReadOnlyStages.set(stage.id, new Set())
