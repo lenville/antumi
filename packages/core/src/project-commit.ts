@@ -2,6 +2,7 @@ import type { CommitPushResult, CommitResult, PushResult } from '@antumi/protoco
 import { git, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 import { execFileAsync } from './hidden-exec'
+import { CORE_GIT_GUARD } from './core-git'
 
 
 function errorText(error: unknown): string {
@@ -13,7 +14,7 @@ function errorText(error: unknown): string {
 
 async function writeGit(dir: string, args: readonly string[], reason: string): Promise<void> {
   try {
-    await execFileAsync('git', ['-C', dir, ...args])
+    await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, ...args])
   } catch (error) {
     throw new Rejection(reason, errorText(error))
   }

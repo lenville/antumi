@@ -13,6 +13,7 @@ import { MAX_FEEDBACK, checksPrompt, chosenFeedback, failedJob, reviewsPrompt } 
 import type { PullRequestStore } from './pull-request-store'
 import { Rejection } from './rejection'
 import type { TaskService } from './task-service'
+import { CORE_GIT_GUARD } from './core-git'
 
 const execFileAsync = promisify(execFile)
 // Asking the remote what branches it has can hang on a credential prompt or a dead network.
@@ -79,7 +80,7 @@ export function baseOfStart(start: TaskRepo['start'], remote = 'origin'): string
 
 async function remoteHasBranch(dir: string, remote: string, branch: string): Promise<boolean> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', dir, 'ls-remote', '--heads', '--', remote, `refs/heads/${branch}`], {
+    const { stdout } = await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, 'ls-remote', '--heads', '--', remote, `refs/heads/${branch}`], {
       timeout: REMOTE_TIMEOUT_MS, maxBuffer: 64 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
     })
     return stdout.trim().length > 0
@@ -260,7 +261,7 @@ export class PullRequestService {
     if (!repo?.worktreePath) throw new Rejection('git-no-worktree')
     if (!(await this.remote(repo.worktreePath))) throw new Rejection('pull-request-not-github')
     try {
-      const { stdout } = await execFileAsync('git', ['-C', repo.worktreePath, 'ls-remote', '--heads', '--', 'origin'], {
+      const { stdout } = await execFileAsync('git', [...CORE_GIT_GUARD, '-C', repo.worktreePath, 'ls-remote', '--heads', '--', 'origin'], {
         timeout: REMOTE_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
       })
       return stdout.split('\n').flatMap((line) => {

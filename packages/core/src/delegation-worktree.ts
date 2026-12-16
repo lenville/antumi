@@ -4,6 +4,7 @@ import { shortTaskId, type AgentCallWorktreeOutcome } from '@antumi/protocol'
 import { execFileAsync } from './hidden-exec'
 import { Rejection } from './rejection'
 import { gitTopLevel, prepareConversationWorktrees } from './workspace'
+import { CORE_GIT_GUARD } from './core-git'
 
 // A developing member can work in a worktree of its own instead of the caller's directories: a
 // branch from the caller's commit, laid out like a conversation's worktree, merged by the caller
@@ -13,7 +14,7 @@ import { gitTopLevel, prepareConversationWorktrees } from './workspace'
 // Reads are bounded: the delegation chain waits on them, and a repository that hangs must not
 // hold every other call's start and end.
 const GIT_TIMEOUT_MS = 15_000
-const git = async (dir: string, args: readonly string[]): Promise<string> => (await execFileAsync('git', ['--no-optional-locks', '-C', dir, ...args], { timeout: GIT_TIMEOUT_MS })).stdout.trim()
+const git = async (dir: string, args: readonly string[]): Promise<string> => (await execFileAsync('git', [...CORE_GIT_GUARD, '--no-optional-locks', '-C', dir, ...args], { timeout: GIT_TIMEOUT_MS })).stdout.trim()
 
 // Uncommitted entries, untracked files one by one; -z keeps a path from spanning lines. A rename
 // (type 2) carries its original path as a field of its own, which is not another entry.
@@ -29,7 +30,7 @@ export function countStatusEntries(out: string): number {
   return count
 }
 async function uncommitted(dir: string): Promise<number> {
-  const out = (await execFileAsync('git', ['--no-optional-locks', '-C', dir, 'status', '--porcelain=v2', '-z', '--untracked-files=all'], { timeout: GIT_TIMEOUT_MS })).stdout
+  const out = (await execFileAsync('git', [...CORE_GIT_GUARD, '--no-optional-locks', '-C', dir, 'status', '--porcelain=v2', '-z', '--untracked-files=all'], { timeout: GIT_TIMEOUT_MS })).stdout
   return countStatusEntries(out)
 }
 

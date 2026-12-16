@@ -4,6 +4,7 @@ import { gte } from 'semver'
 import type { GitWorkspace } from '@antumi/protocol'
 import { git } from './git-changes'
 import { execFileAsync } from './hidden-exec'
+import { CORE_GIT_GUARD } from './core-git'
 
 const WORKTREE_NUL_VERSION = '2.36.0'
 
@@ -45,7 +46,7 @@ function gitMissing(error: unknown): boolean {
 export async function mainCheckout(directory: string): Promise<string | null> {
   if (!await access(directory).then(() => true, () => false)) return null
   try {
-    await execFileAsync('git', ['--no-optional-locks', '-C', directory, 'rev-parse', '--git-dir'], { env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' } })
+    await execFileAsync('git', [...CORE_GIT_GUARD, '--no-optional-locks', '-C', directory, 'rev-parse', '--git-dir'], { env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' } })
   } catch (error) {
     if (gitMissing(error) || (error instanceof Error && 'stderr' in error && NO_REPOSITORY.test(String(error.stderr)))) return null
     throw error
@@ -82,7 +83,7 @@ export async function removeGitWorktree(checkout: string): Promise<void> {
   const common = path.resolve(checkout, output.replace(/\r?\n$/, ''))
   // Git cannot remove its own working directory on Windows. The shared Git directory is outside
   // any linked worktree and still knows it; do not override Git's checks with --force.
-  await execFileAsync('git', ['-C', common, '--git-dir=.', 'worktree', 'remove', path.resolve(checkout)])
+  await execFileAsync('git', [...CORE_GIT_GUARD, '-C', common, '--git-dir=.', 'worktree', 'remove', path.resolve(checkout)])
 }
 
 export async function gitWorkspaces(directory: string): Promise<GitWorkspace[]> {

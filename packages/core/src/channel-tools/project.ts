@@ -3,6 +3,7 @@ import { open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import { ChannelToolError, channelTool, type ChannelToolResult, type ChannelToolScope } from './channel-tool'
+import { CORE_GIT_GUARD } from '../core-git'
 
 // The three tools an agent answering from a chat platform reads projects with. A path is always
 // `project/relative/path`, and what it names must be inside that project once links are followed,
@@ -52,7 +53,7 @@ export function projectsOf(scope: ChannelToolScope): Project[] {
 
 function git(root: string, args: readonly string[], input?: string): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve, reject) => {
-    const child = execFile('git', ['--no-optional-locks', '-C', root, '-c', 'core.quotepath=off', ...args], { maxBuffer: GIT_BUFFER, timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' }, (error, stdout) => {
+    const child = execFile('git', [...CORE_GIT_GUARD, '--no-optional-locks', '-C', root, '-c', 'core.quotepath=off', ...args], { maxBuffer: GIT_BUFFER, timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' }, (error, stdout) => {
       if (!error) return resolve({ code: 0, stdout })
       if (typeof error.code === 'number') return resolve({ code: error.code, stdout })
       reject(new ChannelToolError(error.killed ? '用时太长，换个更具体的条件' : '项目读取失败'))

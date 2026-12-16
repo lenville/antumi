@@ -1,5 +1,6 @@
 import { execFileAsync } from './hidden-exec'
 import { readProjectConfig } from './project-config'
+import { CORE_GIT_GUARD } from './core-git'
 
 // What installs, builds and caches leave, made again by setup or the next build: a folder of one of
 // these names anywhere, or a file with one of these endings.
@@ -25,7 +26,7 @@ function remade(entry: string, copied: readonly string[]): boolean {
 export async function keptLeftovers(dir: string, repo: string | null): Promise<string[] | null> {
   let listing: string
   try {
-    listing = (await execFileAsync('git', ['-C', dir, 'status', '--porcelain=v1', '-z', '--ignored=matching'])).stdout
+    listing = (await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, 'status', '--porcelain=v1', '-z', '--ignored=matching'])).stdout
   } catch {
     return null
   }

@@ -2,6 +2,7 @@ import { START_HEAD, type RepoStartOptions, type StartNote, type TaskStart } fro
 import { gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 import { execFileAsync } from './hidden-exec'
+import { CORE_GIT_GUARD } from './core-git'
 
 
 // A fetch stuck on the network or a credential prompt must not hold a task's start for long.
@@ -43,7 +44,7 @@ async function fetched(dir: string, ref: string): Promise<boolean> {
   const remotes = (await gitOrNull(dir, ['remote']))?.split('\n') ?? []
   if (!remote || !branch || !remotes.includes(remote)) return false
   try {
-    await execFileAsync('git', ['-C', dir, 'fetch', '--no-tags', '--quiet', '--', remote, `+refs/heads/${branch}:${ref}`], {
+    await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, 'fetch', '--no-tags', '--quiet', '--', remote, `+refs/heads/${branch}:${ref}`], {
       timeout: FETCH_TIMEOUT_MS,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
     })

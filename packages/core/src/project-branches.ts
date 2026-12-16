@@ -5,6 +5,7 @@ import { Rejection } from './rejection'
 import { execFileAsync } from './hidden-exec'
 import { worktreeOwner } from './worktree-owner'
 import { gitWorktreeFields, worktreeFieldPath } from './git-workspaces'
+import { CORE_GIT_GUARD } from './core-git'
 
 
 const MAX_REFS = 300
@@ -71,7 +72,7 @@ async function exists(dir: string, ref: string): Promise<boolean> {
 
 async function gitSwitch(dir: string, args: readonly string[]): Promise<void> {
   try {
-    await execFileAsync('git', ['-C', dir, 'switch', '--quiet', ...args])
+    await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, 'switch', '--quiet', ...args])
   } catch (error) {
     const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : ''
     throw new Rejection('branch-switch-failed', stderr || 'git switch failed')
@@ -98,7 +99,7 @@ export async function switchProjectBranch(dir: string, ref: string): Promise<str
 
 // A new branch at HEAD, checked out: uncommitted changes stay in the folder and go with it.
 export async function createProjectBranch(dir: string, name: string): Promise<string> {
-  const valid = await execFileAsync('git', ['-C', dir, 'check-ref-format', '--branch', name]).then(() => !name.startsWith('-'), () => false)
+  const valid = await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, 'check-ref-format', '--branch', name]).then(() => !name.startsWith('-'), () => false)
   if (!valid) throw new Rejection('invalid-branch-name', `${name} is not a branch name`)
   if (await exists(dir, `refs/heads/${name}`)) throw new Rejection('branch-name-taken', `${name} already exists`)
   await gitSwitch(dir, ['-c', name])

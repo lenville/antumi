@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type { ChangedFile, Commit, FileDiff } from '@antumi/protocol'
 import { execFileAsync, execFileBufferAsync } from './hidden-exec'
+import { CORE_GIT_GUARD } from './core-git'
 
 
 const MAX_COMMITS = 50
@@ -47,7 +48,7 @@ async function readSlot<T>(run: () => Promise<T>): Promise<T> {
 
 // --no-optional-locks keeps every read off index.lock, which the agent's own git would trip on.
 export async function git(dir: string, args: readonly string[]): Promise<string> {
-  const { stdout } = await readSlot(() => execFileAsync('git', ['--no-optional-locks', '-C', dir, ...args], { maxBuffer: MAX_BUFFER }))
+  const { stdout } = await readSlot(() => execFileAsync('git', [...CORE_GIT_GUARD, '--no-optional-locks', '-C', dir, ...args], { maxBuffer: MAX_BUFFER }))
   return stdout
 }
 
@@ -61,7 +62,7 @@ export async function gitOrNull(dir: string, args: readonly string[]): Promise<s
 
 export async function gitBytesOrNull(dir: string, args: readonly string[], maxBuffer: number): Promise<Buffer | null> {
   try {
-    const { stdout } = await readSlot(() => execFileBufferAsync('git', ['--no-optional-locks', '-C', dir, ...args], { maxBuffer, timeout: 30_000 }))
+    const { stdout } = await readSlot(() => execFileBufferAsync('git', [...CORE_GIT_GUARD, '--no-optional-locks', '-C', dir, ...args], { maxBuffer, timeout: 30_000 }))
     return stdout
   } catch {
     return null
@@ -152,12 +153,12 @@ export async function diffOf(root: string, base: string | null, file: ChangedFil
   let diff: string
   if (file.kind === 'untracked' || !base) {
     // --no-index exits 1 whenever the files differ, which for a new file is always.
-    diff = await git(root, ['diff', '--no-index', '--', '/dev/null', file.path]).catch((error: unknown) => {
+    diff = await git(root, ['diff', '--no-ext-diff', '--no-index', '--', '/dev/null', file.path]).catch((error: unknown) => {
       if (error instanceof Error && 'stdout' in error && typeof error.stdout === 'string' && error.stdout) return error.stdout
       throw error
     })
   } else {
-    diff = await git(root, ['diff', '-M', base, '--', ...(file.oldPath ? [file.oldPath] : []), file.path])
+    diff = await git(root, ['diff', '--no-ext-diff', '-M', base, '--', ...(file.oldPath ? [file.oldPath] : []), file.path])
   }
   return diff.length > MAX_DIFF_CHARS ? { diff: diff.slice(0, MAX_DIFF_CHARS), truncated: true } : { diff, truncated: false }
 }

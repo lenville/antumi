@@ -6,6 +6,7 @@ import { Rejection } from './rejection'
 import { repoStartOptions, resolveStart } from './task-start'
 import { execFileAsync } from './hidden-exec'
 import { removeGitWorktree } from './git-workspaces'
+import { CORE_GIT_GUARD } from './core-git'
 
 
 export type WorkspaceEntry = {
@@ -74,7 +75,7 @@ async function isDirectory(dir: string): Promise<boolean> {
 
 export async function gitTopLevel(dir: string): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', dir, 'rev-parse', '--show-toplevel'])
+    const { stdout } = await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, 'rev-parse', '--show-toplevel'])
     return path.normalize(stdout.trim())
   } catch {
     return null
@@ -97,7 +98,7 @@ const NOT_A_REPO: ProjectStatus = { branch: null, detached: false, upstream: nul
 export async function projectHead(dir: string): Promise<ProjectStatus> {
   let stdout: string
   try {
-    ({ stdout } = await execFileAsync('git', ['--no-optional-locks', '-C', dir, 'status', '--porcelain=v2', '--branch']))
+    ({ stdout } = await execFileAsync('git', [...CORE_GIT_GUARD, '--no-optional-locks', '-C', dir, 'status', '--porcelain=v2', '--branch']))
   } catch {
     return NOT_A_REPO
   }
@@ -118,7 +119,7 @@ export async function projectHead(dir: string): Promise<ProjectStatus> {
 
 async function branchExists(repo: string, branch: string): Promise<boolean> {
   try {
-    await execFileAsync('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+    await execFileAsync('git', [...CORE_GIT_GUARD, '-C', repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
     return true
   } catch {
     return false
@@ -148,7 +149,7 @@ async function dependencyBranches(dependencies: readonly Pick<Task, 'repos'>[]):
 
 async function worktreeGit(dir: string, args: readonly string[]): Promise<void> {
   try {
-    await execFileAsync('git', ['-C', dir, ...args])
+    await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, ...args])
   } catch (error) {
     const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : ''
     throw new Rejection('worktree-failed', stderr || `git ${args.join(' ')} failed`)
@@ -161,7 +162,7 @@ async function addWorktree(topLevel: string, worktreePath: string, args: readonl
   // A folder deleted by hand leaves git's record of it, which refuses the path. Only that record
   // goes, not every lost one as prune would, and without force, so a locked worktree stays.
   try {
-    await execFileAsync('git', ['-C', topLevel, 'worktree', 'remove', worktreePath])
+    await execFileAsync('git', [...CORE_GIT_GUARD, '-C', topLevel, 'worktree', 'remove', worktreePath])
   } catch {
     // Never recorded, or locked: adding says why if it still cannot.
   }
@@ -316,8 +317,8 @@ export async function prepareConversationWorktrees(conversationId: string, proje
     // What this start laid out holds nothing yet, and goes without force; a leftover it picked up stays.
     for (const { topLevel, dir, branched } of made) {
       if (!branched) continue
-      await execFileAsync('git', ['-C', topLevel, 'worktree', 'remove', dir]).catch(() => {})
-      await execFileAsync('git', ['-C', topLevel, 'branch', '-d', branch]).catch(() => {})
+      await execFileAsync('git', [...CORE_GIT_GUARD, '-C', topLevel, 'worktree', 'remove', dir]).catch(() => {})
+      await execFileAsync('git', [...CORE_GIT_GUARD, '-C', topLevel, 'branch', '-d', branch]).catch(() => {})
     }
     await rmdir(path.join(worktreesRoot, shortId)).catch(() => {})
     throw error
@@ -327,7 +328,7 @@ export async function prepareConversationWorktrees(conversationId: string, proje
 
 async function worktreeOutput(dir: string, args: readonly string[]): Promise<string> {
   try {
-    return (await execFileAsync('git', ['-C', dir, ...args])).stdout.trim()
+    return (await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, ...args])).stdout.trim()
   } catch (error) {
     const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : ''
     throw new Rejection('worktree-failed', stderr || `git ${args.join(' ')} failed`)
@@ -357,7 +358,7 @@ async function keepAttemptWork(topLevel: string, repo: TaskRepo & { branch: stri
 
 async function gitConfig(dir: string, key: string): Promise<string | null> {
   try {
-    return (await execFileAsync('git', ['-C', dir, 'config', key])).stdout.trim() || null
+    return (await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, 'config', key])).stdout.trim() || null
   } catch {
     return null
   }
@@ -431,7 +432,7 @@ function planningRoot(worktreesRoot: string, taskId: string): string {
 
 async function isAncestor(dir: string, branch: string): Promise<boolean> {
   try {
-    await execFileAsync('git', ['-C', dir, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'])
+    await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, 'merge-base', '--is-ancestor', `refs/heads/${branch}`, 'HEAD'])
     return true
   } catch {
     return false
@@ -511,7 +512,7 @@ export async function removePlanningCheckouts(taskId: string, worktreesRoot: str
   const names = await readdir(root).catch(() => [])
   for (const name of names) {
     const checkout = path.join(root, name)
-    const kept = await execFileAsync('git', ['-C', checkout, 'for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)'])
+    const kept = await execFileAsync('git', [...CORE_GIT_GUARD, '-C', checkout, 'for-each-ref', '--contains', 'HEAD', '--count=1', '--format=%(refname)'])
       .then(({ stdout }) => stdout.trim() !== '', () => false)
     if (kept) await removeGitWorktree(checkout).catch(() => {})
   }

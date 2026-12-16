@@ -4,6 +4,7 @@ import type { GitCommit, ChangedFile, FileDiff } from '@antumi/protocol'
 import { git, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 import { execFileAsync } from './hidden-exec'
+import { CORE_GIT_GUARD } from './core-git'
 
 
 export async function repositoryKey(dir: string): Promise<string | null> {
@@ -51,7 +52,7 @@ export async function checkoutKeys(paths: Iterable<string>): Promise<Map<string,
 
 export async function writeGit(dir: string, args: string[]): Promise<string> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', dir, ...args], {
+    const { stdout } = await execFileAsync('git', [...CORE_GIT_GUARD, '-C', dir, ...args], {
       timeout: 120_000, maxBuffer: 16 * 1024 * 1024,
       // Git's editor.c treats ':' as a no-op on every platform: no shell or 'true' on PATH.
       // Override inherited editors and config (including VISUAL/EDITOR) for non-interactive writes.

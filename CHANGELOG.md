@@ -10,6 +10,7 @@
 
 ### 修复
 
+- Antumi core 自己运行的 git 也加上和 Agent 一样的防护：不把工作区里的目录当作裸仓库，不运行仓库配置的 fsmonitor，查看改动时不调用外部 diff 程序。之前项目是某个仓库的子目录时，PR 可以在这个目录里提交几个普通文件拼成一个假的裸仓库，Antumi 一显示这次分析的改动或分支，就会在沙箱外运行这个仓库配置里写的命令。
 - 从源码运行 Antumi 时，Agent 启动的 Antumi MCP 服务、Gemini 中转和 CodeArts 桥接都固定使用 Antumi 自己的 `tsconfig.json`。之前它们在工作区里启动，tsx 会读取工作区里提交的 `tsconfig.json`，借 `paths` 把 Antumi 引用的库换成 PR 里的文件，在 Antumi 自己的进程里运行，不受任何沙箱限制。打包版不受影响。
 - 无人值守的分析要求 Pi 1.3.0 及以上，和 lockdown 一样，这是它所用参数验证过的版本。更早的 Pi 会把 `builtin:mcp` 当成工作区里的路径，加载 PR 提交的同名扩展。
 - 无人值守的分析启动你的 MCP 服务器时，没有指定目录的服务器改在 Antumi 的一个空目录里启动，不再在工作区里启动。之前用 `npx -y @modelcontextprotocol/server-github` 这类常见写法配置的服务器，会执行 PR 提交进工作区 `node_modules` 的同名包，在沙箱外运行攻击者的代码。有人看着的会话不变。
