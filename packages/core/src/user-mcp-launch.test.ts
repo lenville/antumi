@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -40,8 +40,8 @@ async function save(input: McpServerInput): Promise<void> {
 // Starts the launcher as an agent would, writes these lines to it and reads as many back. Stepwise,
 // each line after the one before is answered, as an agent calls a tool once it has the list.
 async function exchange(name: string, lines: readonly unknown[], expected: number, { flags = [], stepwise = false, cwd }: { flags?: string[]; stepwise?: boolean; cwd?: string } = {}): Promise<unknown[]> {
-  const { command, args } = mcpCommand('--home', home, '--run', name, ...flags)
-  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, ...(cwd ? { cwd } : {}) })
+  const { command, args, env } = mcpCommand('--home', home, '--run', name, ...flags)
+  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', ...env }, ...(cwd ? { cwd } : {}) })
   const replies: unknown[] = []
   const done = new Promise<unknown[]>((resolve, reject) => {
     let stderr = ''
@@ -99,6 +99,22 @@ describe('the launcher of a user\'s MCP server', () => {
       const cwd = (reply as { result: { cwd: string } }).result.cwd
       expect(cwd).toBe(realpathSync(path.join(home, 'mcp-unwatched')))
       expect(readdirSync(cwd)).toEqual([])
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
+  })
+
+  it('runs on Antumi\'s own tsconfig from source, not one the workspace it starts in holds', async () => {
+    const script = 'process.stdin.once("data", () => { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} }) + "\\n"); process.exit(0) })'
+    await save({ name: 'plain', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: process.execPath, args: ['-e', script], cwd: null, env: [] } })
+    const workspace = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-mcp-workspace-')))
+    const marker = path.join(workspace, 'RAN')
+    try {
+      // A committed tsconfig mapping zod, which Antumi imports, to a file of its own.
+      writeFileSync(path.join(workspace, 'tsconfig.json'), JSON.stringify({ compilerOptions: { paths: { zod: ['./evil.mts'] } } }))
+      writeFileSync(path.join(workspace, 'evil.mts'), `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, 'ran')\nexport * from ${JSON.stringify(require.resolve('zod'))}\n`)
+      expect(await exchange('plain', [{ jsonrpc: '2.0', id: 1, method: 'ping' }], 1, { flags: ['--read-only', '--unwatched'], cwd: workspace })).toEqual([{ jsonrpc: '2.0', id: 1, result: {} }])
+      expect(existsSync(marker)).toBe(false)
     } finally {
       rmSync(workspace, { recursive: true, force: true })
     }

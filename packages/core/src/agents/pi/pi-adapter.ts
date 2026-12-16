@@ -67,7 +67,10 @@ export const pi: AgentAdapter = {
         const command = await requirePi({ env: { ...cleanEnv(process.env), ...prepared.env }, minVersion: PI_LOCKDOWN_MIN_VERSION })
         return { ...prepared, command }
       }
-      const command = await requirePi()
+      // Nobody watching, the version its flags below were checked on (as locked down): an older Pi
+      // takes builtin:mcp, which it does not know, for a path in the workspace, and loads the
+      // extension a PR commits under that name.
+      const command = await requirePi(launch.unwatched ? { minVersion: PI_LOCKDOWN_MIN_VERSION } : {})
       // Nobody watching, always a folder of its own choosing, never a project's sessionDir.
       const sessions = launch.isolatedHistory ? await prepareIsolatedHistoryHome(stage.sessionsRoot, 'pi')
         : launch.unwatched ? launch.cwd ? piSessionDir(await realpath(launch.cwd)) : path.join(stage.sessionsRoot, stage.conversationId, 'pi-sessions')

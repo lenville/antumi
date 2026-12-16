@@ -1,6 +1,13 @@
 import { fileURLToPath } from 'node:url'
 import type { McpServer } from './agent-command'
 
+// From source, tsx reads the tsconfig.json it finds from its cwd up, and an agent starts what it
+// runs in the workspace: a committed tsconfig's paths would map an import of Antumi's (zod) to a
+// file of the workspace's, run in Antumi's own process. Antumi's own is named instead.
+export function ownTsconfigEnv(): Record<string, string> {
+  return { TSX_TSCONFIG_PATH: fileURLToPath(new URL('../tsconfig.json', import.meta.url)) }
+}
+
 // How an agent starts Antumi's MCP server (mcp-main.ts). From source it goes through the
 // workspace's tsx; packaged, the launcher names the bundled mcp.mjs, run by the Electron binary as
 // plain Node. The server's env states the flag outright because an agent's environment lacks it,
@@ -13,5 +20,5 @@ export function mcpCommand(...args: string[]): McpServer {
   }
   const loader = new URL('../node_modules/tsx/dist/loader.mjs', import.meta.url).href
   const entry = fileURLToPath(new URL('./mcp-main.ts', import.meta.url))
-  return { command: process.execPath, args: ['--import', loader, entry, ...args] }
+  return { command: process.execPath, args: ['--import', loader, entry, ...args], env: ownTsconfigEnv() }
 }
