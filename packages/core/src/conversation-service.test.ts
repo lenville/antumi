@@ -45,8 +45,10 @@ import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
 import { claude } from './agents/claude/claude-adapter'
 import { codex } from './agents/codex/codex-adapter'
-import { gitGuardsBare, resetGitGuardsBare } from './core-git'
+import { gitGuardsBare } from './core-git'
 import { launchDir } from './stage-launch'
+
+vi.mock('./core-git', async (original) => ({ ...await original<typeof import('./core-git')>(), gitGuardsBare: vi.fn(async () => true) }))
 
 // The store an image a message names is looked up in; made on the way in.
 function attachmentsAt(root: string): AttachmentStore {
@@ -3094,14 +3096,9 @@ describe('ConversationService', () => {
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
     service.setAutomaticInvestigation({ owns: () => true, takeover: () => {}, unattended: (candidate) => candidate === id ? { mode: 'acceptEdits', permission: 'ask', reads: 'only' } : null })
     await service.openInvestigation('claude', [], false, { permissionMode: 'plan' }, { source, title: 'Crash', automaticId: id })
-    resetGitGuardsBare()
-    await gitGuardsBare(async () => 'git version 2.34.1')
-    try {
-      await expect(service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)).rejects.toMatchObject({ reason: 'git-too-old' })
-      expect(daemon.spawns).toHaveLength(0)
-    } finally {
-      resetGitGuardsBare()
-    }
+    vi.mocked(gitGuardsBare).mockResolvedValueOnce(false)
+    await expect(service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)).rejects.toMatchObject({ reason: 'git-too-old' })
+    expect(daemon.spawns).toHaveLength(0)
   })
 
   it('does not read a workspace whose .pi links elsewhere with Pi when nobody watches, as Pi renames in it', async () => {

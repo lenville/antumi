@@ -8,14 +8,17 @@ export const CORE_GIT_GUARD: readonly string[] = ['-c', 'safe.bareRepository=exp
 // Whether the git core runs knows safe.bareRepository (2.38 and later). An older one passes over it
 // in silence and takes a committed bare repository for the one it is in, running the filter and
 // textconv commands its config names as core shows a change: a run nobody watches does not start on
-// it. No git at all runs none.
+// it. No git at all runs none; a git that does not say its version, or a check that fails (a timeout
+// on a busy machine), is taken for an old one, and asked again next time rather than kept.
 let bareGuarded: Promise<boolean> | null = null
 export function gitGuardsBare(run: (args: readonly string[]) => Promise<string> = defaultRun): Promise<boolean> {
   bareGuarded ??= run(['--version']).then((out) => {
-    const found = /(\d+)\.(\d+)/.exec(out)
-    return !found || Number(found[1]) > 2 || (Number(found[1]) === 2 && Number(found[2]) >= 38)
-  }, () => true)
-  return bareGuarded
+    const found = /^git version (\d+)\.(\d+)/m.exec(out)
+    return found !== null && (Number(found[1]) > 2 || (Number(found[1]) === 2 && Number(found[2]) >= 38))
+  }, (error: NodeJS.ErrnoException) => error?.code === 'ENOENT')
+  const answer = bareGuarded
+  void answer.then((guarded) => { if (!guarded && bareGuarded === answer) bareGuarded = null })
+  return answer
 }
 
 export function resetGitGuardsBare(): void {

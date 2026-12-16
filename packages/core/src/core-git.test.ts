@@ -45,8 +45,24 @@ it('tells a git that knows safe.bareRepository from one that passes over it', as
   expect(await on('git version 2.38.0')).toBe(true)
   expect(await on('git version 2.50.1 (Apple Git-155)')).toBe(true)
   expect(await on('git version 3.0.0')).toBe(true)
+  expect(await on('git version 2.38.0.windows.1')).toBe(true)
+  expect(await on('git version 2.34.1.vfs.0.0')).toBe(false)
+  // A wrapper that does not say which git it is.
+  expect(await on('usage: git-wrapper')).toBe(false)
+  expect(await on('')).toBe(false)
   resetGitGuardsBare()
   // No git at all runs nothing.
-  expect(await gitGuardsBare(async () => { throw new Error('ENOENT') })).toBe(true)
+  expect(await gitGuardsBare(async () => { throw Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' }) })).toBe(true)
+  resetGitGuardsBare()
+})
+
+it('takes a check that fails for an old git, and asks again next time', async () => {
+  resetGitGuardsBare()
+  // A timeout on a busy machine, or no process slot to start it in.
+  expect(await gitGuardsBare(async () => { throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }) })).toBe(false)
+  await Promise.resolve()
+  expect(await gitGuardsBare(async () => 'git version 2.50.1')).toBe(true)
+  // A yes is kept.
+  expect(await gitGuardsBare(async () => 'git version 2.34.1')).toBe(true)
   resetGitGuardsBare()
 })
