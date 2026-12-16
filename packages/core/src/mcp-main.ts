@@ -24,7 +24,9 @@ const { values } = parseArgs({
     run: { type: 'string' },
     // channel: for a conversation opened for a chat platform's asker, only the tools it may have.
     'tool-set': { type: 'string' },
-    'read-only': { type: 'boolean' }
+    'read-only': { type: 'boolean' },
+    // With --run, a run nobody watches: the server starts outside the workspace.
+    unwatched: { type: 'boolean' }
   }
 })
 
@@ -37,7 +39,7 @@ const channelConversation = values['tool-set'] === 'channel' ? values.conversati
 const served = values['tool-set'] !== undefined
   ? channelConversation ? serveChannelMcp(values.home, channelConversation, ready) : Promise.reject(new Error(`unknown tool set ${values['tool-set']}`))
   : values.run
-  ? runUserMcp(values.home ?? antumiHome(), values.run, values['read-only'])
+  ? runUserMcp(values.home ?? antumiHome(), values.run, values['read-only'], values.unwatched)
   : serveMcp(values.home, values.conversation, values['plan-only'], onList ? undefined : ready, values.history, !values['no-todos'], onList ? ready : undefined, values.sealed)
 served.catch((error: unknown) => {
   const reason = error instanceof RpcError && error.reason ? ` (${error.reason})` : ''

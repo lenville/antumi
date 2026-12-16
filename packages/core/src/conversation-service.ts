@@ -500,11 +500,11 @@ export class ConversationService {
   private skillsFor: ((agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<{ dir: string } | null>) | null = null
   // The user's MCP servers an agent's start gets beside Antumi's; asked at each start, like skills.
   // readOnly: for a group chat member, which gets only the servers' read-only tools.
-  private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]) | null = null
+  private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null, unwatched?: boolean) => AgentMcpServer[]) | null = null
   // Each stage launched here, and the user MCP servers it was given that show only their read-only
   // tools: the only servers whose tools a run nobody watches lets through unasked.
   private readonly mcpReadOnlyStages = new Map<string, ReadonlySet<string>>()
-  setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
+  setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null, unwatched?: boolean) => AgentMcpServer[]): void {
     this.userMcpFor = provider
   }
   setSkillsProvider(provider: (agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<{ dir: string } | null>): void {
@@ -2200,7 +2200,7 @@ export class ConversationService {
     const readsOnly = userMcpReadOnly(current, stage) || Boolean(run?.reads)
     this.mcpReadOnlyStages.set(stage.id, new Set())
     try {
-      userMcp = locked ? [] : this.userMcpFor?.(agent, readsOnly, current.profile?.mcpServers) ?? []
+      userMcp = locked ? [] : this.userMcpFor?.(agent, readsOnly, current.profile?.mcpServers, Boolean(run?.reads)) ?? []
       if (readsOnly) this.mcpReadOnlyStages.set(stage.id, new Set(userMcp.map((server) => server.name)))
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])

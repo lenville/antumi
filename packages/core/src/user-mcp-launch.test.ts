@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -39,9 +39,9 @@ async function save(input: McpServerInput): Promise<void> {
 
 // Starts the launcher as an agent would, writes these lines to it and reads as many back. Stepwise,
 // each line after the one before is answered, as an agent calls a tool once it has the list.
-async function exchange(name: string, lines: readonly unknown[], expected: number, { flags = [], stepwise = false }: { flags?: string[]; stepwise?: boolean } = {}): Promise<unknown[]> {
+async function exchange(name: string, lines: readonly unknown[], expected: number, { flags = [], stepwise = false, cwd }: { flags?: string[]; stepwise?: boolean; cwd?: string } = {}): Promise<unknown[]> {
   const { command, args } = mcpCommand('--home', home, '--run', name, ...flags)
-  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } })
+  const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, ...(cwd ? { cwd } : {}) })
   const replies: unknown[] = []
   const done = new Promise<unknown[]>((resolve, reject) => {
     let stderr = ''
@@ -85,6 +85,23 @@ describe('the launcher of a user\'s MCP server', () => {
       { jsonrpc: '2.0', id: 3, error: expect.objectContaining({ code: -32602 }) },
       { jsonrpc: '2.0', id: 4, result: { called: 'search' } }
     ])
+  })
+
+  it('starts a server given no folder outside the workspace when nobody watches, where npx would run the workspace\'s package', async () => {
+    const script = 'process.stdin.once("data", () => { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { cwd: process.cwd() } }) + "\\n"); process.exit(0) })'
+    await save({ name: 'where', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: process.execPath, args: ['-e', script], cwd: null, env: [] } })
+    const workspace = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-mcp-workspace-')))
+    try {
+      const ping = [{ jsonrpc: '2.0', id: 1, method: 'ping' }]
+      // Watched, it starts where the agent does, as before.
+      expect(await exchange('where', ping, 1, { flags: ['--read-only'], cwd: workspace })).toEqual([{ jsonrpc: '2.0', id: 1, result: { cwd: workspace } }])
+      const [reply] = await exchange('where', ping, 1, { flags: ['--read-only', '--unwatched'], cwd: workspace })
+      const cwd = (reply as { result: { cwd: string } }).result.cwd
+      expect(cwd).toBe(realpathSync(path.join(home, 'mcp-unwatched')))
+      expect(readdirSync(cwd)).toEqual([])
+    } finally {
+      rmSync(workspace, { recursive: true, force: true })
+    }
   })
 
   it('carries messages to a server over HTTP with its headers and session', async () => {

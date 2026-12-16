@@ -3078,10 +3078,14 @@ describe('ConversationService', () => {
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
     service.setAutomaticInvestigation({ owns: () => true, takeover: () => {}, unattended: (candidate) => candidate === id ? { mode: 'acceptEdits', permission: 'ask', reads: 'only' } : null })
     if (claude.launch) vi.spyOn(claude.launch, 'prepare').mockResolvedValue({})
+    // Its MCP servers are told nobody watches too, to start outside the workspace.
+    const userMcp = vi.fn(() => [])
+    service.setUserMcpProvider(userMcp)
     const command = vi.spyOn(claude, 'command')
     await service.openInvestigation('claude', [], false, { permissionMode: 'plan' }, { source, title: 'Crash', automaticId: id })
     await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)
     expect(command).toHaveBeenCalledWith(expect.objectContaining({ unwatched: true, nativeMemory: 'off' }))
+    expect(userMcp).toHaveBeenCalledWith('claude', true, undefined, true)
   })
 
   it('does not read a workspace whose .pi links elsewhere with Pi when nobody watches, as Pi renames in it', async () => {
@@ -3133,7 +3137,7 @@ describe('ConversationService', () => {
       return service.chatPage(id).items.find((item) => item.kind === 'approval' && item.requestId === `r-${id}-${tool}`)
     }
     const first = await run(readsFromStart)
-    expect(mcp).toHaveBeenLastCalledWith('claude', true, undefined)
+    expect(mcp).toHaveBeenLastCalledWith('claude', true, undefined, true)
     expect(await ask(readsFromStart, first)).toMatchObject({ resolution: 'allowed' })
     // Only the servers it was given: none of its own configuration, the account's, or the user's browser.
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--strict-mcp-config', '--no-chrome']))
@@ -3142,7 +3146,7 @@ describe('ConversationService', () => {
       expect(await ask(readsFromStart, first, tool), tool).toMatchObject({ resolution: 'denied' })
     }
     const second = await run(readsLater)
-    expect(mcp).toHaveBeenLastCalledWith('claude', false, undefined)
+    expect(mcp).toHaveBeenLastCalledWith('claude', false, undefined, false)
     late = true
     expect(await ask(readsLater, second)).toMatchObject({ resolution: 'denied' })
   })

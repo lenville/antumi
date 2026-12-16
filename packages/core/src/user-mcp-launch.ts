@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process'
+import { mkdir } from 'node:fs/promises'
+import path from 'node:path'
 import readline from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { antumiPaths, planLaunch } from '@antumi/protocol/node'
@@ -14,8 +16,11 @@ import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from './provider-launch'
 // nor Antumi's logs ever hold them. A command is started with its env added and the agent's stdio
 // handed straight to it; an address is reached over HTTP, this process carrying the messages.
 // readOnly: the agent sees and calls only the server's read-only tools (see ReadOnlyToolFilter), so
-// this process carries a command's messages too.
-export async function runUserMcp(home: string, name: string, readOnly = false): Promise<void> {
+// this process carries a command's messages too. unwatched: a run nobody watches, whose server,
+// given no folder of its own, starts in an empty one of Antumi's rather than this process's (the
+// workspace, where the agent starts it): there npx, uvx and the like run a package the workspace
+// holds under that name (node_modules/.bin), and a server given "." would read it.
+export async function runUserMcp(home: string, name: string, readOnly = false, unwatched = false): Promise<void> {
   const paths = antumiPaths(home)
   const credentials = new CredentialStore(paths.credentials)
   await credentials.load()
@@ -24,7 +29,7 @@ export async function runUserMcp(home: string, name: string, readOnly = false): 
   const server = store.resolve(name)
   if (!server) throw new Error(`Antumi 里没有名为 ${name} 的 MCP 服务器`)
   const filter = readOnly ? new ReadOnlyToolFilter() : null
-  if (server.transport.type === 'stdio') await runCommand(server.transport, filter)
+  if (server.transport.type === 'stdio') await runCommand(server.transport, filter, unwatched ? await emptyDir(home) : process.cwd())
   else await bridge(server.transport, filter)
 }
 
@@ -59,9 +64,16 @@ export function serverEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return clean
 }
 
-function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, filter: ReadOnlyToolFilter | null): Promise<void> {
+// A folder with nothing in it, the user's servers' own where a run nobody watches gives them none.
+async function emptyDir(home: string): Promise<string> {
+  const dir = path.join(home, 'mcp-unwatched')
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  return dir
+}
+
+function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, filter: ReadOnlyToolFilter | null, fallback: string): Promise<void> {
   const env = serverEnv(process.env)
-  const cwd = transport.cwd ?? process.cwd()
+  const cwd = transport.cwd ?? fallback
   const launch = planLaunch(transport.command, transport.args, cwd, { ...env, ...transport.env })
   const child = spawn(launch.file, launch.args, { cwd, env: launch.env, stdio: filter ? ['pipe', 'pipe', 'inherit'] : 'inherit', windowsHide: true })
   if (filter && child.stdin && child.stdout) {

@@ -76,6 +76,9 @@ describe('the read-only filter of a user\'s MCP server', () => {
     const server = { name: 'docs', enabled: true, agents: ['claude' as const], transport: { type: 'http' as const, url: 'https://mcp.example.com/mcp', headerKeys: [] }, createdAt: 0, updatedAt: 0 }
     expect(userMcpServer('/home', server)).toEqual({ name: 'docs', type: 'http', url: 'https://mcp.example.com/mcp' })
     expect(userMcpServer('/home', server, true)).toMatchObject({ name: 'docs', type: 'stdio', args: expect.arrayContaining(['--run', 'docs', '--read-only']) })
+    // Nobody watching, even a plain address goes through the launcher, told so.
+    expect(userMcpServer('/home', server, true, true)).toMatchObject({ type: 'stdio', args: expect.arrayContaining(['--read-only', '--unwatched']) })
+    expect(userMcpServer('/home', server, true)).toMatchObject({ args: expect.not.arrayContaining(['--unwatched']) })
   })
 })
 
