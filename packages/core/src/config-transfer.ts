@@ -13,6 +13,7 @@ import {
   RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
   SquadFields,
+  agentDescriptor,
   compareVersions,
   configTransferCommandKey,
   configTransferNameKey,
@@ -100,7 +101,7 @@ export class ConfigImportStore {
 }
 
 export type ConfigTransferDeps = {
-  profiles: Pick<AgentProfileService, 'list' | 'save' | 'saved' | 'groups' | 'saveGroup'>
+  profiles: Pick<AgentProfileService, 'list' | 'save' | 'saved' | 'groups' | 'saveGroup' | 'channelRefusal'>
   squads: Pick<SquadService, 'list' | 'create' | 'update'>
   presets: Pick<DiscussionPresetService, 'list' | 'save'>
   chatCommands: Pick<ChatCommandStore, 'list' | 'save' | 'batch'>
@@ -122,7 +123,9 @@ type Matches = {
   presets: Map<string, Match<DiscussionPreset>>
   mcp: Map<string, Match<McpServer>>
 }
-type Pending = { at: number; bundle: Bundle; signature: string; mappings: ReadonlyMap<string, string> }
+// What the user is told of each agent of the file whose save this home would refuse, by its id there.
+type Refusals = ReadonlyMap<string, string>
+type Pending = { at: number; bundle: Bundle; signature: string; refusals: Refusals; mappings: ReadonlyMap<string, string> }
 // What the file's entries become in this home (ConfigTransferService.landing).
 type Landing = {
   agent(fields: ConfigTransferAgentFields, previous: AgentProfile | null): ConfigTransferAgentFields
@@ -316,7 +319,8 @@ export class ConfigTransferService {
     const matches = this.resolveMatches(bundle)
     const commands = this.planCommands(bundle, mappings)
     const mcpPlans = this.planMcpServers(bundle, matches, mappings)
-    const landing = this.landing(bundle, matches, mappings)
+    const refusals = this.refusals(bundle, matches)
+    const landing = this.landing(bundle, matches, mappings, refusals)
     const items: ConfigTransferPreviewItem[] = []
     for (const category of ['modelProviders', 'mcpServers', 'agents', 'squads', 'discussionPresets', 'chatCommands'] as const) {
       if (category === 'chatCommands') {
@@ -349,14 +353,14 @@ export class ConfigTransferService {
           name: item.name,
           action: match.action,
           targetId: match.targetId,
-          notes: this.itemNotes(category, bundle, item.sourceId, matches, match, mcpPlans.get(item.sourceId) ?? null, landing)
+          notes: this.itemNotes(category, bundle, item.sourceId, matches, match, mcpPlans.get(item.sourceId) ?? null, landing, refusals)
         })
       }
     }
     const paths = this.pathsOf(bundle, matches)
     this.prune()
     const token = randomUUID()
-    this.pending.set(token, { at: this.now(), bundle, signature: this.signature(), mappings })
+    this.pending.set(token, { at: this.now(), bundle, signature: this.signature(), mappings, refusals })
     return {
       token, schemaVersion: bundle.schemaVersion, createdAt: bundle.createdAt, source: bundle.source, items, paths,
       // A file's own notes are free text; only what this home derives from its structure is shown.
@@ -385,6 +389,8 @@ export class ConfigTransferService {
       throw new Rejection('config-transfer-preview-stale', '目录映射在预览后改过了，请重新预览再导入')
     }
     const matches = this.resolveMatches(bundle)
+    // The rest was compared as though these stay out: a chat platform taken off since would let one in.
+    if (JSON.stringify([...this.refusals(bundle, matches)]) !== JSON.stringify([...pending.refusals])) throw new Rejection('config-transfer-preview-stale', '本机配置在预览后改过了，请重新预览再导入')
     const commands = this.planCommands(bundle, mappings)
     if ([...commands.values()].some((plan) => plan.collision)) throw new Rejection('config-transfer-path-conflict', '聊天命令映射后有冲突，请调整路径映射或在本机处理重名')
     // Only destinations explicitly selected on this machine reach the filesystem.
@@ -405,12 +411,12 @@ export class ConfigTransferService {
     const agentTargets = new Map<string, string>()
     const squadTargets = new Map<string, string>()
     const mcpNames = new Set(this.deps.mcp.list().map((server) => server.name))
-    // Agents of the file that could not be saved. A team or group chat with one is not either: its
-    // member would be left without the mode the agent was held to, or be the agent as it still is
-    // here, which is not what the user was told it runs as.
+    // Agents of the file that could not be saved, by their ids there and here. A team or group chat
+    // with one is not either: its member would be left without the mode the agent was held to, or be
+    // the agent as it still is here, which is not what the user was told it runs as.
     const missingAgents = new Set<string>()
     const whole = (name: string, members: ReadonlyArray<{ profileId?: string | null | undefined }>) => {
-      if (members.some(({ profileId }) => profileId && missingAgents.has(profileId))) {
+      if (this.usesAny(members, missingAgents, local)) {
         note('dependency-missing', noteText('成员用到的智能体没有导入成功，所以这个团队或群聊配置也没有导入：', name))
         throw new Rejection('config-transfer-member-missing', '成员用到的智能体没有导入成功')
       }
@@ -487,6 +493,7 @@ export class ConfigTransferService {
         importedAgents.push({ source: agent, targetId: saved.id, fields })
       } catch (error) {
         missingAgents.add(agent.sourceId)
+        if (match.targetId) missingAgents.add(match.targetId)
         result.failed.push({ category: 'agents', sourceId: agent.sourceId, name: agent.fields.name, error: failure(error) })
       }
     }
@@ -760,22 +767,32 @@ export class ConfigTransferService {
     return { transport, incomplete, enabled, moved }
   }
 
-  private itemNotes(category: ConfigTransferCategory, bundle: Bundle, sourceId: string, matches: Matches, match: Match<unknown>, mcp: McpPlan | null, landing: Landing): ConfigTransferNote[] {
+  private itemNotes(category: ConfigTransferCategory, bundle: Bundle, sourceId: string, matches: Matches, match: Match<unknown>, mcp: McpPlan | null, landing: Landing, refusals: Refusals): ConfigTransferNote[] {
     const notes: ConfigTransferNote[] = []
+    const refusedIds = (certain: boolean) => new Set([...refusals.keys()].flatMap((id) => {
+      const { action, targetId } = this.matchOf(matches, 'agents', id)
+      return certain && action === 'conflict' ? [] : targetId ? [id, targetId] : [id]
+    }))
     if (category === 'agents') {
       const agent = bundle.agents.find((entry) => entry.sourceId === sourceId)
       if (!agent) return notes
+      // Nothing of it comes in, so nothing else is said of it.
+      const refusal = refusals.get(sourceId)
+      if (refusal) return [{ code: 'conflict', message: `${match.action === 'conflict' ? '如果选择覆盖：' : ''}${refusal}` }]
       const saved = match.targetId ? this.deps.profiles.list().find((entry) => entry.id === match.targetId) : undefined
       notes.push(...agentNotes(landing.agent(agent.fields, saved ?? null), saved && agentExportFields(saved), landing.referred))
       if (match.targetId) {
-        // One the file replaces for certain is compared as its own entry.
-        const settled = (matched: Match<{ id: string }> | undefined) => matched?.action === 'update' ? matched.targetId : null
-        const squads = new Set(bundle.squads.map((entry) => settled(matches.squads.get(entry.sourceId))))
-        const presets = new Set(bundle.discussionPresets.map((entry) => settled(matches.presets.get(entry.sourceId))))
+        // One the file replaces for certain is compared as its own entry: not one with an agent that
+        // may stay out, which leaves it as it is here.
+        const local = this.localIds()
+        const out = refusedIds(false)
+        const settled = (matched: Match<{ id: string }> | undefined, { fields }: ConfigTransferSquad | ConfigTransferDiscussionPreset) =>
+          matched?.action === 'update' && !this.usesAny(fields.members, out, local) ? matched.targetId : null
+        const squads = new Set(bundle.squads.map((entry) => settled(matches.squads.get(entry.sourceId), entry)))
+        const presets = new Set(bundle.discussionPresets.map((entry) => settled(matches.presets.get(entry.sourceId), entry)))
         notes.push(...joinedNotes(match.targetId, this.deps.squads.list().filter((each) => !squads.has(each.id) && each.archivedAt === null).map(squadExportFields),
           this.deps.presets.list().filter((each) => !presets.has(each.id)).map((each) => DiscussionPresetFields.parse(each)), landing.agents))
       }
-      if (this.nameTaken(bundle, matches, sourceId)) notes.push({ code: 'conflict', message: '这台电脑上另一个智能体已经用了这个名字：它不会导入成功，用到它的团队和群聊配置也不会导入。请先给其中一个改名。' })
       notes.push({ code: 'unsupported', message: '技能引用不会随智能体导入，需要在这台电脑上重新选择。' })
       if (agent.fields.projectPaths?.length) notes.push({ code: 'path-missing', message: '项目目录可以在这台电脑上重新选择；没有映射也没有本机目录时会去掉项目目录。' })
     }
@@ -810,6 +827,8 @@ export class ConfigTransferService {
       if (server.transport.type === 'stdio' && server.transport.cwd) notes.push({ code: 'path-missing', message: '工作目录可以在这台电脑上重新选择；没有映射时会沿用本机已有的目录，否则改为不指定并先停用。' })
     }
     if (category === 'squads' || category === 'discussionPresets') {
+      const entry = [...bundle.squads, ...bundle.discussionPresets].find((each) => each.sourceId === sourceId)
+      if (entry && this.usesAny(entry.fields.members, refusedIds(true), this.localIds())) return [{ code: 'dependency-missing', message: '成员用到的智能体不会导入成功，所以它也不会导入。' }]
       if (category === 'squads') {
         const squad = bundle.squads.find((entry) => entry.sourceId === sourceId)
         const saved = match.targetId ? this.deps.squads.list().find((entry) => entry.id === match.targetId) : undefined
@@ -824,24 +843,36 @@ export class ConfigTransferService {
     return notes
   }
 
-  // Whether an agent's new name is another's here by the time it is saved, which the save refuses.
-  // The file's are saved in its order, so one renamed before it leaves its old name free.
-  private nameTaken(bundle: Bundle, matches: Matches, sourceId: string): boolean {
+  // The agents of the file this home would refuse to save, and why (AgentProfileService.save): a name
+  // that is another's here by then, or a chat platform the agent answers on. The file's are saved in
+  // its order, so one renamed before it leaves its old name free. One the user has yet to choose about
+  // (a conflict) is refused only if they take the file's, and has the name it has either way.
+  private refusals(bundle: Bundle, matches: Matches): Refusals {
     const names = new Map(this.deps.profiles.list().map((entry) => [entry.id, entry.name]))
-    for (const agent of bundle.agents) {
-      const match = matches.agents.get(agent.sourceId)
-      if (match?.action !== 'update' || !match.targetId) continue
-      const taken = [...names].some(([id, name]) => id !== match.targetId && sameName(name, agent.fields.name))
-      if (agent.sourceId === sourceId) return taken
-      if (!taken) names.set(match.targetId, agent.fields.name)
+    const refused = new Map<string, string>()
+    const out = '它不会导入成功，用到它的团队和群聊配置也不会导入。'
+    for (const { sourceId, fields } of bundle.agents) {
+      const match = this.matchOf(matches, 'agents', sourceId)
+      const target = match.targetId ?? sourceId
+      const channel = this.deps.profiles.channelRefusal(fields, match.targetId ?? undefined)
+      if ([...names].some(([id, name]) => id !== target && sameName(name, fields.name))) refused.set(sourceId, `这台电脑上另一个智能体已经用了这个名字：${out}请先给其中一个改名。`)
+      else if (channel === 'profile-has-channels') refused.set(sourceId, `这台电脑上的它接入了聊天平台，而文件里的它只给你自己用：${out}请先移除它的聊天平台接入。`)
+      else if (channel) refused.set(sourceId, `文件里的它要接入聊天平台，但所用的 Agent「${agentDescriptor(fields.agent).label}」不能这样接入：${out}`)
+      else if (match.action !== 'conflict') names.set(target, fields.name)
     }
-    return false
+    return refused
+  }
+
+  // Whether a team or group chat of the file has one of these agents, by its id there or here.
+  private usesAny(members: ReadonlyArray<{ profileId?: string | null | undefined }>, agents: ReadonlySet<string>, local: LocalIds): boolean {
+    return members.some(({ profileId }) => profileId && (agents.has(profileId) || agents.has(this.dependencyId('agents', new Map(), local, profileId) ?? '')))
   }
 
   // The file's entries as an import saves them here, so what is compared with this home's is what it
   // becomes and an id that only stands for the same entry is no change. An entry the user has yet to
   // choose about (a conflict) counts as the one here.
-  private landing(bundle: Bundle, matches: Matches, mappings: Map<string, string>): Landing {
+  // An agent whose save is refused stays as it is here.
+  private landing(bundle: Bundle, matches: Matches, mappings: Map<string, string>, refusals: Refusals): Landing {
     const local = this.localIds()
     const localPaths = this.projectPaths()
     const targets = (category: ConfigTransferCategory, items: ReadonlyArray<{ sourceId: string }>) =>
@@ -856,7 +887,7 @@ export class ConfigTransferService {
     const arriving = (id: string) => bundle.agents.find((entry) => agents.get(entry.sourceId) === id)
     const asSaved = (id: string): SavedAgent | null => {
       const file = arriving(id)
-      if (!file) return profile(id) ?? null
+      if (!file || refusals.has(file.sourceId)) return profile(id) ?? null
       const previous = profile(id) ?? null
       return { ...this.agentFields(file.fields, previous, providers, local, mcpNames, move, quiet), agent: file.fields.agent, ...savedPermissions(previous, file.fields) }
     }

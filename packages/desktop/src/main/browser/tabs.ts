@@ -23,6 +23,8 @@ export type TabAttachment = {
   // Gives up a page whose site has yet to answer, for another to be loaded in its place.
   leaveAwaited?(): Promise<void>
   cancelCapture?(): Promise<void>
+  // Where the tab is, as the app has it, for while DevTools has taken the page from Playwright.
+  address?(): string
 }
 
 export type Tab = {
@@ -41,6 +43,8 @@ export type Tab = {
   toCome: boolean
   attachment: TabAttachment
   title: string
+  // How many documents it has had: a title read is only of the one there when it was asked for.
+  documents: number
   loading: boolean
   // What the page's dialogs said that were answered without the user, the latest few, and how many
   // there have been.
@@ -95,6 +99,7 @@ export class TabRegistry {
       toCome: toCome.has(page),
       attachment,
       title: '',
+      documents: 0,
       loading: false,
       dialogs: [],
       dialogCount: 0,
@@ -125,6 +130,7 @@ export class TabRegistry {
       tab.navigationMark = { messages: tab.messages.length, errors: tab.errors.length, failedRequests: tab.failedRequests.length }
       this.changed()
     })
+    page.on('domcontentloaded', () => { void this.refreshTitle(tab) })
     page.on('load', () => {
       tab.loading = false
       void this.refreshTitle(tab)
@@ -250,7 +256,7 @@ export class TabRegistry {
       userOwned: tab.userOwned,
       debugging: tab.debugging,
       ...(tab.permissionRefused ? { permissionRefused: true } : {}),
-      url: tab.page.url().slice(0, 4096),
+      url: ((tab.debugging ? tab.attachment.address?.() : undefined) ?? tab.page.url()).slice(0, 4096),
       title: tab.title.slice(0, 500),
       loading: tab.loading,
       ...(waitingFor ? { waitingFor: waitingFor.slice(0, 4096) } : {}),
@@ -260,14 +266,26 @@ export class TabRegistry {
     }
   }
 
-  // The title is read, not pushed by the page, so it is refreshed after loads and actions.
+  // Another document is in the tab: the last one's title is not to stand over its address.
+  moved(tab: Tab): void {
+    tab.documents++
+    tab.title = ''
+    this.changed()
+    void this.refreshTitle(tab)
+  }
+
+  titled(tab: Tab, title: string): void {
+    if (title === tab.title) return
+    tab.title = title
+    this.changed()
+  }
+
+  // Read as well as told of (titled), as going back to a page tells of nothing.
   async refreshTitle(tab: Tab): Promise<void> {
+    const { documents } = tab
     try {
       const title = await tab.page.title()
-      if (title !== tab.title) {
-        tab.title = title
-        this.changed()
-      }
+      if (tab.documents === documents) this.titled(tab, title)
     } catch {
       // The page went away under us; its close event has the rest.
     }

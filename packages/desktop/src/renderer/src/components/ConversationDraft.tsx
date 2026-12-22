@@ -3,7 +3,7 @@ import { mergeComposerImages } from '../browser-context'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { accountsSupported, activeAccount, agentDescriptor, isAuthoritativeCatalog, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, quotaVerdict, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
+import { accountsSupported, activeAccount, agentDescriptor, isAuthoritativeCatalog, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldStartMode, needsCatalogForMode, quotaVerdict, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
 import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, setSettingsOpen, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
@@ -130,7 +130,7 @@ export function resolveDraftPermissionMode(input: {
     }
   }
   // An agent the user holds to a mode starts in it, ahead of the mode last used with its engine.
-  const held = profile ? heldMode(profile, offeredModes) : null
+  const held = profile ? heldStartMode(profile, offeredModes) : null
   if (held) return { mode: held, fallbackFrom: null }
   // One that only reads starts in its agent's read-only mode where it has one, which the user may change.
   if (readOnly) {
@@ -344,7 +344,7 @@ export function ConversationDraft() {
   const chatSettingsStatus = useCore((s) => s.chatSettingsStatus)
   const explicitMode = agent ? modes[agent] : undefined
   const usesDefaultPermission = optionsSupported && !issue && !initial && explicitMode === undefined &&
-    profile?.capability !== 'readOnly' && !(profile && heldMode(profile, offeredModes))
+    profile?.capability !== 'readOnly' && !(profile && agentMode(profile))
   const waitingForPermission = Boolean(agent && usesDefaultPermission &&
     (chatSettingsStatus === 'loading' || chatSettingsStatus === 'failed'))
   const environmentLoaded = useCore((s) => s.environment !== null)

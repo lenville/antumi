@@ -42,7 +42,8 @@ export const browserHostMethods = {
   capture: { params: TabRef.extend(BrowserCaptureOptions.shape), result: BrowserPageContext.omit({ image: true }).extend({ jpeg: z.string().optional() }).nullable() },
   'capture.cancel': { params: TabRef, result: Ok },
   devtools: { params: TabRef, result: Ok },
-  navigate: { params: TabRef.extend({ to: BrowserNavigateTo, viewport: BrowserViewport.nullable().optional() }), result: NavigationResult },
+  // agent: it is an agent that goes there; without it the user does, or a core from before this.
+  navigate: { params: TabRef.extend({ to: BrowserNavigateTo, viewport: BrowserViewport.nullable().optional(), agent: z.boolean().optional() }), result: NavigationResult },
   // Holds the tab at a size, or lets it follow the panel again (null).
   viewport: { params: TabRef.extend({ viewport: BrowserViewport.nullable() }), result: Ok },
   snapshot: { params: TabRef, result: ActionResult },

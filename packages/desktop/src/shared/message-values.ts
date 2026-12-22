@@ -5229,6 +5229,7 @@ export interface MessageValues {
   "SquadWorkPanel.completed": { done: unknown }
   "SquadWorkPanel.grant": NoValues
   "SquadWorkPanel.confirmGrant": { name: unknown }
+  "SquadWorkPanel.memberWider": { value1: unknown; value2: unknown; value3: unknown; value4: unknown }
   "SquadWorkPanel.memberKeepsMode": { value1: unknown; value2: unknown }
   "SquadWorkPanel.pastRuns": NoValues
   "SquadWorkPanel.teamPaused": NoValues

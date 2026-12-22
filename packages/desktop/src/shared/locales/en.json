@@ -5688,6 +5688,7 @@
     "completed": "{done} completed",
     "grant": "Allow for this run",
     "confirmGrant": "Allow {name} to run commands and edit files without individual approvals for this run? Stricter member settings, read-only roles and plan approval still apply. Sessions that cannot switch now will use the new mode on restart. Paused teams stay paused.",
+    "memberWider": "{value1} runs on {value2}, which has no “{value3}”, so it works in its strictest mode, “{value4}”. Stop the team if that is too much",
     "memberKeepsMode": "{value1} finishes the work in hand in “{value2}”; development work after it uses the new permissions",
     "pastRuns": "Past runs",
     "teamPaused": "Team paused",

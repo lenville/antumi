@@ -1,4 +1,4 @@
-import { agentMode, delegatesUnattended } from './agent-permissions'
+import { agentMode, delegatesUnattended, type Permitted } from './agent-permissions'
 import { agentDescriptor } from './agents'
 import type { AgentCall, AgentCallModeSource, AgentProfile, DelegationMode } from './agent-profile'
 import { isLocked } from './channel'
@@ -68,6 +68,29 @@ export function handedOutMode({ user = null, picked = null, caller, allowsBypass
   }
   return 'ask'
 }
+
+// The mode a conversation or a task the user opens with an agent starts in where they hold it to one:
+// that, or the next one down its agent has. An agent with none as narrow starts by planning, else in
+// the mode it asks most in, never in a wider default. Null where the user set none.
+export function heldStartMode<T extends string>(profile: Permitted, offered: readonly T[]): T | null {
+  const user = agentMode(profile)
+  if (!user) return null
+  const mode = handedOutMode({ user, caller: null, allowsBypass: false, offered })
+  return offered.find((each) => each === mode) ?? offered.find((each) => each === 'plan') ?? mostAskingMode(offered)
+}
+
+// Of the modes offered, the one that asks most, leaving out those that only read; null where there
+// is none.
+export function mostAskingMode<T extends string>(offered: readonly T[]): T | null {
+  for (const level of [...WIDEST_FIRST].reverse()) {
+    const available = offered.find((each) => permissionCategory(each) === level)
+    if (available) return available
+  }
+  return null
+}
+
+// Whether one mode lets more through unasked than another does.
+export function widerMode(mode: string, than: string): boolean { return breadth(mode) < breadth(than) }
 
 // Whether a member works in less than its caller does now, so asks the user more than it would.
 export function narrowerThanCaller(mode: string, caller: string | null | undefined): boolean {

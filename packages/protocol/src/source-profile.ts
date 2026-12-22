@@ -1,5 +1,6 @@
 import { agentDescriptor } from './agents'
 import { agentMode, heldMode, type Permitted } from './agent-permissions'
+import { heldStartMode } from './delegation-policy'
 import { forChannels, DelegationMode, type AgentProfile } from './agent-profile'
 import type { ChatPermissionMode } from './chat'
 import type { AutoInvestigationConfig } from './source'
@@ -110,8 +111,9 @@ export type SourceStartMode = { mode: ChatPermissionMode; from: 'agent' | 'hub' 
 export function sourceStartMode(
   profile: Permitted | null | undefined, hubMode: string | null | undefined, offered: readonly ChatPermissionMode[], fallback: ChatPermissionMode | null
 ): SourceStartMode | null {
-  const held = profile ? heldMode(profile, offered) : null
-  if (held) return { mode: held, from: 'agent' }
+  const held = profile ? heldStartMode(profile, offered) : null
+  // Only planning, for want of a mode as narrow as the agent's, is not what the user set on it.
+  if (held) return { mode: held, from: held === 'plan' ? 'default' : 'agent' }
   const hub = DelegationMode.safeParse(hubMode)
   const inherited = hub.success ? heldMode({ capability: 'develop', permissions: { mode: hub.data } }, offered) : null
   if (inherited) return { mode: inherited, from: 'hub' }

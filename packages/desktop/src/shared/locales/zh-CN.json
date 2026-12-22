@@ -5688,6 +5688,7 @@
     "completed": "完成 {done} 项",
     "grant": "本次全部放行",
     "confirmGrant": "允许「{name}」在本次运行中无需逐项确认即可执行命令和修改文件？保留成员单独设置的更严格权限、只读职责和计划审批。无法立即切换的会话将在下次启动时使用新权限。此操作不会恢复已暂停的团队。",
+    "memberWider": "{value1} 用的 {value2} 没有「{value3}」，现在用它最严的「{value4}」。不想这样就先停止团队",
     "memberKeepsMode": "{value1} 仍按「{value2}」做完手上这项工作，之后的开发工作再用新权限",
     "pastRuns": "历史运行",
     "teamPaused": "团队已暂停",

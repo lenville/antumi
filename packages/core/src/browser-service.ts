@@ -514,7 +514,7 @@ export class BrowserService {
           return { tab, outcome, snapshot: null }
         }
       }
-      return this.hostAction(link, 'navigate', { tabId, to, ...(viewport !== undefined ? { viewport } : {}) })
+      return this.hostAction(link, 'navigate', { tabId, to, agent: true, ...(viewport !== undefined ? { viewport } : {}) })
     }, (result) => {
       // A site the user did not let it open shows it nothing.
       if (result.outcome === 'done' || result.snapshot !== null) this.served?.(conversationId)

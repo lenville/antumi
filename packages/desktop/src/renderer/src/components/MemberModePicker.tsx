@@ -26,14 +26,15 @@ type Props = {
 // a mode.
 export function MemberModePicker({ agent, model, onProvider, loading, value, disabled, placement, size, onChange, offer, settle, held, warning }: Props & {
   offer?: (modes: ChatPermissionMode[]) => ChatPermissionMode[]
-  settle: (offered: readonly ChatPermissionMode[]) => ChatPermissionMode
+  // modes: all its agent has there, those not offered included.
+  settle: (offered: readonly ChatPermissionMode[], modes: readonly ChatPermissionMode[]) => ChatPermissionMode
   held?: ((mode: ChatPermissionMode) => string) | null
   warning?: (mode: string) => string | undefined
 }) {
   const backend = useAgentBackend(agent, onProvider)
   const modes = startModes(agent, model, backend, onProvider)
   const offered = offer ? offer(modes) : modes
-  const mode = settle(offered)
+  const mode = settle(offered, modes)
   useEffect(() => {
     if (!loading && !held && value !== mode) onChange(mode)
   }, [loading, held, value, mode, onChange])

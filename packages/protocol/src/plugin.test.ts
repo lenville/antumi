@@ -242,7 +242,7 @@ it('checks `@` and context answers by their limits, and a handshake\'s events', 
 it('lists a plugin\'s themes and palettes as contributions, and leaves out a kind it does not know', () => {
   const manifest = PluginManifest.parse({ ...pack, contributes: { markdownThemes: [{ path: 'themes/a.json' }], palettes: [{ path: 'palettes/a.json' }] } })
   expect(pluginContributions(manifest)).toEqual([{ kind: 'markdownTheme', name: 'themes/a.json' }, { kind: 'palette', name: 'palettes/a.json' }])
-  expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', code: false, sources: [], pages: [], contributions: [{ kind: 'palette', name: 'a' }, { kind: 'someday', name: 'b' }] }).contributions).toEqual([{ kind: 'palette', name: 'a' }])
+  expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', code: false, sources: [], pages: [], contributions: [{ kind: 'palette', name: 'a' }, { kind: 'someday', name: 'b' }] }).contributions).toEqual([{ kind: 'palette', name: 'a' }, null])
 })
 
 it('lists a plugin whose contributions include a kind this version does not know, without it', () => {
@@ -258,8 +258,13 @@ it('lists a plugin whose contributions include a kind this version does not know
 
 it('keeps the list of a newer core whose entries it cannot all read, counting them where the user is asked', () => {
   const lists = { events: ['turn.ended', 'moon.rose'], schedules: [{ id: 'a', every: 5 }, { id: 'b', moon: 'full' }], commands: [{ id: 'run', title: 'Run' }, 7], views: [{ id: 'side', slot: 'panel', title: 'Side', render: 'declarative' }, { id: 'x', slot: 'ceiling', title: 'X', render: 'declarative' }] }
-  const inspected = PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [], pages: [], contributions: [], ...lists })
+  const page = { id: 'home', label: 'Home', entry: 'home.html' }
+  const field = { key: 'token', label: 'Token', type: 'text', required: false }
+  const inspected = PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [source, { id: 9 }], pages: [page, { ...page, placement: 'moon' }], contributions: [], ...lists, promptContext: { label: 'A', match: 'moon' } })
+  expect(inspected).toMatchObject({ sources: [{ id: source.id }, null], pages: [{ id: 'home' }, null], promptContext: null })
+  expect(PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [], pages: [], contributions: [] }).promptContext).toBeUndefined()
   expect(inspected).toMatchObject({ events: ['turn.ended', null], schedules: [{ id: 'a' }, null], commands: [{ id: 'run' }, null], views: [{ id: 'side' }, null] })
-  const listed = PluginInfo.parse({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null, ...lists })
+  const listed = PluginInfo.parse({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [source, { id: 9 }], pages: [page, { ...page, placement: 'moon' }], settings: [field, { ...field, type: 'moon' }], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null, ...lists })
+  expect(listed).toMatchObject({ sources: [{ id: source.id }], pages: [{ id: 'home' }], settings: [{ key: 'token' }] })
   expect(listed).toMatchObject({ events: ['turn.ended'], schedules: [{ id: 'a' }], commands: [{ id: 'run' }], views: [{ id: 'side' }] })
 })

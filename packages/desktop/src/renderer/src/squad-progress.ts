@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import { squadTeamModes, squadWorkActive, squadWorkOpen, type ChatPermissionMode, type Conversation, type ConversationDoing, type SquadMember, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { squadMemberOwnMode, squadTeamModes, squadWorkActive, widerMode, squadWorkOpen, type ChatPermissionMode, type Conversation, type ConversationDoing, type SquadMember, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { toolLabel } from './chat-tools'
 
 // How a squad's run reads at a glance: who works now and at what, and its work in the order the
@@ -75,6 +75,17 @@ export function membersOffMode(run: SquadRun, conversations: Readonly<Record<str
     const mode = modes.find((each) => each === conversations[work.conversationId ?? '']?.chatOptions?.permissionMode)
     const member = run.squad.members.find((each) => each.id === work.memberId)
     return mode && member && mode !== (run.memberModes?.[member.id] ?? run.permissionMode) ? [{ member, mode }] : []
+  })
+}
+
+// Develop members whose agent has nothing as narrow as they are to be held to, their own mode or
+// else the run's, and so go on in the one of its that asks most. One the user switched by hand is
+// where they put it.
+export function membersWider(run: SquadRun): { member: SquadMember; mode: ChatPermissionMode }[] {
+  if (run.state !== 'running' && run.state !== 'paused') return []
+  return run.squad.members.flatMap((member) => {
+    const mode = member.id !== run.squad.leaderId && member.capability === 'develop' && !run.manualMemberIds?.includes(member.id) ? run.memberModes?.[member.id] : undefined
+    return mode && widerMode(mode, squadMemberOwnMode(member) ?? run.permissionMode) ? [{ member, mode }] : []
   })
 }
 

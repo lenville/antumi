@@ -39,6 +39,9 @@ export const SourceSnapshot = z.object({
   markdown: z.string().max(MAX_SNAPSHOT_LENGTH),
   fetchedAt: z.number(),
   imagesFetchedAt: z.number().optional(),
+  // How many of the issue's images could not be stored, which the text's last line then says; absent
+  // from one kept before this was counted.
+  lostImages: z.number().int().nonnegative().optional(),
   commentState: SourceCommentState.optional(),
   // The issue's own images, stored by core; untrusted like the text.
   images: z.array(TaskImage).default([])

@@ -775,6 +775,10 @@ describe('default permission mode in ConversationDraft', () => {
     expect(resolveDraftPermissionMode({ ...base, profile: readOnlyProfile, explicitMode: 'bypass', readsByInstruction: true })).toEqual({ mode: 'bypass', fallbackFrom: null })
     const geminiReader = AgentProfile.parse({ ...readOnlyProfile, agent: 'gemini' })
     expect(resolveDraftPermissionMode({ ...base, agent: 'gemini', offeredModes: ['ask', 'acceptEdits', 'plan'], profile: geminiReader, readsByInstruction: true })).toEqual({ mode: 'ask', fallbackFrom: null })
+    // Held to a mode its agent has none as narrow as, it plans; one its agent names otherwise is that one.
+    const held = (agent: 'trae' | 'dsh', mode: 'ask' | 'bypass') => AgentProfile.parse({ ...readOnlyProfile, agent, capability: 'develop', permissions: { mode } })
+    expect(resolveDraftPermissionMode({ ...base, agent: 'trae', offeredModes: ['acceptEdits', 'plan', 'auto', 'bypass'], profile: held('trae', 'ask'), globalDefault: 'bypass' })).toEqual({ mode: 'plan', fallbackFrom: null })
+    expect(resolveDraftPermissionMode({ ...base, agent: 'dsh', offeredModes: ['workspace-write', 'read-only', 'plan', 'danger-full-access'], profile: held('dsh', 'ask'), globalDefault: 'bypass' })).toEqual({ mode: 'workspace-write', fallbackFrom: null })
   })
 
   it('preselects the global default, explains fallback clearly, and highlights auto/bypass descriptions', () => {

@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, agentCallModeSource, callerFenced, callerMode, checkCallerMode, handedOutMode, handedOutModeSource, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentBypassMode, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DelegationWriter, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, agentCallModeSource, callerFenced, callerMode, checkCallerMode, handedOutMode, handedOutModeSource, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentBypassMode, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, type ChannelProfileBlocker, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DelegationWriter, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { backgroundWork } from './background-work'
@@ -84,6 +84,12 @@ export class AgentProfileService {
   // Each connection's open says what its agent kind must be able to do there (checkChannelConnections).
   private connections: (id: string) => readonly boolean[] = () => []
   private onChannel(id: string): boolean { return this.connections(id).length > 0 }
+  // Why these fields cannot be saved for this agent (none for a new one), by the chat platforms it is
+  // to answer on: each connection as that is set.
+  channelRefusal(fields: Pick<AgentProfileFields, 'agent' | 'audience' | 'capability'>, id?: string): ChannelProfileBlocker | 'profile-has-channels' | null {
+    if (allowsChannels(fields)) return checkChannelConnections(fields, id ? this.connections(id) : [])
+    return id && this.onChannel(id) ? 'profile-has-channels' : null
+  }
   setChannelGuard(connections: (id: string) => readonly boolean[]): void { this.connections = connections }
   // What else a conversation has handed out and not ended (its tasks), counted against the same limit.
   private openElsewhere: (id: string) => number = () => 0
@@ -109,7 +115,6 @@ export class AgentProfileService {
       if (target === id) throw new Rejection('profile-self-call', '不能调用自己')
       this.get(target)
     }
-    const channels = allowsChannels(fields)
     const existing = id ? this.store.find(id) : null
     const coordinator = savedCoordinator(existing, fields)
     const inheritCodingRules = fields.inheritCodingRules !== undefined ? fields.inheritCodingRules : existing?.inheritCodingRules
@@ -119,10 +124,8 @@ export class AgentProfileService {
       ...(coordinator === undefined ? {} : { coordinator }),
       ...(inheritCodingRules === undefined ? {} : { inheritCodingRules })
     }
-    // As it will be saved, on each connection as that is set.
-    const unfit = channels ? checkChannelConnections(permitted, id ? this.connections(id) : []) : null
-    if (unfit) throw new Rejection(unfit, `${agentDescriptor(fields.agent).label} 不能接入聊天平台`)
-    if (id && this.onChannel(id) && !channels) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
+    const refusal = this.channelRefusal(fields, id)
+    if (refusal) throw new Rejection(refusal, refusal === 'profile-has-channels' ? '先移除这个智能体的聊天平台接入' : `${agentDescriptor(fields.agent).label} 不能接入聊天平台`)
     // A profile being created files into its group, including one an import names an id for. An
     // existing one keeps the group it is in.
     if (!existing && groupId) this.store.group(groupId)

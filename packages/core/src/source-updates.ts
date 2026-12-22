@@ -23,13 +23,17 @@ const key = (target: SourceUpdateTarget) => `${target.kind}:${target.id}`
 // the issue may be older than what was just read (a task held to the text the user approved).
 function readUpTo(kept: SourceSnapshot | null, now: SourceSnapshot): CommentCheckpoint | null {
   const latest = now.commentState?.checkpoint ?? null
-  if (!kept || !latest || kept.fetchedAt >= now.fetchedAt) return latest
+  if (!kept || !latest) return latest
   if (kept.commentState) return kept.commentState.checkpoint
-  const from = Math.max(0, kept.fetchedAt - CLOCK_MARGIN_MS)
+  // Kept well after it was read again: this computer's clock was put back between the two, and when
+  // it was kept there is no telling.
+  const from = kept.fetchedAt > now.fetchedAt + CLOCK_MARGIN_MS ? 0 : Math.max(0, Math.min(kept.fetchedAt, now.fetchedAt) - CLOCK_MARGIN_MS)
   return from < latest.createdAt ? { createdAt: from, ids: [] } : latest
 }
 // This computer's clock against the tracker's: a comment shown again is better than one never shown.
-const CLOCK_MARGIN_MS = 5 * 60_000
+const CLOCK_MARGIN_MS = 15 * 60_000
+// As they were made: one read late, from before others, is stored after them.
+const byTime = (one: StoredComment, other: StoredComment) => one.createdAt - other.createdAt || one.sequence - other.sequence
 const earlier = (one: CommentCheckpoint, other: CommentCheckpoint | null) => !!other && other.createdAt < one.createdAt ? other : one
 const newer = (comment: StoredComment, baseline: CommentCheckpoint | null) => !!baseline && (comment.createdAt > baseline.createdAt || (comment.createdAt === baseline.createdAt && !baseline.ids.includes(comment.id)))
 const POLL_MS = 15 * 60_000
@@ -136,16 +140,29 @@ export class SourceUpdates {
     const binding = connection?.binding ?? ''
     const id = createHash('sha256').update(JSON.stringify([owner.source.provider, owner.source.instance, binding, owner.source.key])).digest('hex')
     const initial = owner.snapshot?.commentState
-    if (!this.store.item(id)) this.store.saveItem({ id, source: owner.source, binding, snapshot: owner.snapshot, checkpoint: initial?.checkpoint ?? null, continuation: null, refreshedAt: null, attemptedAt: 0, failures: 0, retryAt: 0, blocked: false, problem: null })
-    if (initial) this.store.saveComments(id, initial.comments)
+    const item = this.store.item(id)
     const record: SourceTargetRecord = { target: owner.target, itemId: id, watching: true, baseline: initial?.checkpoint ?? null, seen: 0, generation: owner.generation ?? '' }
-    this.store.saveTarget(record)
+    this.store.together(() => {
+      if (!item) this.store.saveItem({ id, source: owner.source, binding, snapshot: owner.snapshot, checkpoint: initial?.checkpoint ?? null, continuation: null, refreshedAt: null, attemptedAt: 0, failures: 0, retryAt: 0, blocked: false, problem: null })
+      if (initial) this.store.saveComments(id, initial.comments)
+      this.store.saveTarget(record)
+      // Others on the issue may have it read further than this one's text goes.
+      if (item && initial) this.readFrom(item, initial.checkpoint)
+    })
     return record
+  }
+  // Has the issue read again from there, if it has been read past it.
+  private readFrom(item: SourceItem, from: CommentCheckpoint): void {
+    if (item.checkpoint && earlier(item.checkpoint, from) !== item.checkpoint) this.store.saveItem({ ...item, checkpoint: from, continuation: null })
   }
   initial(target: SourceUpdateTarget, source: TaskSource, snapshot: SourceSnapshot): void {
     const owner = this.hooks.owners().find((owner) => key(owner.target) === key(target))
     if (!owner) return
-    const known = this.store.target(target)?.baseline
+    this.store.together(() => this.begin(owner, source, snapshot))
+    this.emit()
+  }
+  private begin(owner: SourceUpdateOwner, source: TaskSource, snapshot: SourceSnapshot): void {
+    const known = this.store.target(owner.target)?.baseline
     const record = this.ensure({ ...owner, source, snapshot })
     const from = !known && snapshot.commentState ? readUpTo(owner.snapshot ?? null, snapshot) : null
     if (from) this.store.saveTarget({ ...record, baseline: from })
@@ -154,7 +171,7 @@ export class SourceUpdates {
     if (item && !item.checkpoint && snapshot.commentState) {
       this.store.saveComments(item.id, snapshot.commentState.comments)
       this.store.saveItem({ ...item, snapshot, checkpoint: earlier(this.baseline(item.id, snapshot), from) })
-    } else if (item?.checkpoint && earlier(item.checkpoint, from) !== item.checkpoint) this.store.saveItem({ ...item, checkpoint: from, continuation: null })
+    } else if (item && from) this.readFrom(item, from)
     const current = this.store.item(record.itemId)
     if (current) {
       if (snapshot.commentState) this.store.saveComments(current.id, snapshot.commentState.comments)
@@ -163,13 +180,12 @@ export class SourceUpdates {
         : snapshot
       this.store.saveItem({ ...current, snapshot: merged })
     }
-    this.emit()
   }
   // Whether the issue, as last read, says something else than the text a task keeps of it.
-  issueMoved(target: SourceUpdateTarget, kept: string): boolean {
+  issueMoved(target: SourceUpdateTarget, kept: Pick<SourceSnapshot, 'markdown' | 'lostImages'>): boolean {
     const record = this.store.target(target)
     const now = record ? this.store.item(record.itemId)?.snapshot : null
-    return !!now && !sameIssueText(now.markdown, kept)
+    return !!now && !sameIssueText(now, kept)
   }
   // Where each target that had none begins, and so the earliest comment an item is to be read from.
   private baseline(itemId: string, snapshot: SourceSnapshot): CommentCheckpoint {
@@ -202,7 +218,7 @@ export class SourceUpdates {
     const connection = this.sources.updateConnection(owner.source)
     const { item, comments, reserved } = this.records(owner)
     const synced = !connection?.supported || (item.problem === null && (item.refreshedAt ?? 0) >= since)
-    const kept = comments.filter((comment) => !reserved.has(comment.id))
+    const kept = comments.filter((comment) => !reserved.has(comment.id)).sort(byTime)
     return { synced, comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
   }
   // Whether every comment the user let go that is still there says what it did when they did.
@@ -276,9 +292,12 @@ export class SourceUpdates {
     this.reconcile(owners)
     const owner = this.owner(target, owners)
     const { comments, deliveries, reserved } = this.records(owner)
-    const selected = comments.filter((comment) => before === undefined || comment.sequence < before).slice(-50)
+    const ordered = [...comments].sort(byTime)
+    // before: the first comment of the page last shown.
+    const at = before === undefined ? ordered.length : ordered.findIndex((comment) => comment.sequence === before)
+    const selected = (at < 0 ? ordered.filter((comment) => comment.sequence < before!) : ordered.slice(0, at)).slice(-50)
     return { summary: this.summaryOf(owner), comments: selected.map((comment) => ({ ...comment, pending: !reserved.has(comment.id) })),
-      next: comments.some((comment) => comment.sequence < (selected[0]?.sequence ?? 0)) ? selected[0]!.sequence : null,
+      next: selected[0] && selected[0] !== ordered[0] ? selected[0].sequence : null,
       deliveries: deliveries.slice(-20).map((delivery) => SourceDeliveryInfo.parse(delivery)) }
   }
   watching(target: SourceUpdateTarget, watching: boolean): SourceUpdateSummary {
@@ -370,10 +389,19 @@ export class SourceUpdates {
       const currentConnection = this.sources.updateConnection(item.source)
       if (this.stopped || !currentConnection || currentConnection.binding !== connection.binding) return
       if (!item.binding) item.binding = connection.binding
-      if (!item.checkpoint) this.store.saveComments(item.id, snapshot.commentState.comments)
-      const from = this.baseline(item.id, snapshot)
-      const checkpointed = item.checkpoint
-      if (!checkpointed || earlier(checkpointed, from) !== checkpointed) item = { ...item, checkpoint: from, continuation: null }
+      // Where its targets begin and where it is read from are kept as one: with the first alone, a
+      // quit before the end would leave the comments between never read.
+      const { commentState } = snapshot
+      item = this.store.together(() => {
+        const checkpointed = this.store.item(item.id)?.checkpoint ?? null
+        if (!checkpointed) this.store.saveComments(item.id, commentState.comments)
+        const from = this.baseline(item.id, snapshot)
+        const next = checkpointed && earlier(checkpointed, from) === checkpointed
+          ? { ...item, checkpoint: checkpointed, continuation: JSON.stringify(checkpointed) === JSON.stringify(item.checkpoint) ? item.continuation : null }
+          : { ...item, checkpoint: from, continuation: null }
+        this.store.saveItem(next)
+        return next
+      })
       const before = this.arrivals?.listening() ? this.store.lastSequence(item.id) : null
       const checkpoint = CommentCheckpoint.parse(item.checkpoint)
       this.store.saveComments(item.id, snapshot.commentState.comments)
@@ -389,10 +417,13 @@ export class SourceUpdates {
         item = { ...item, continuation }
         if (!continuation) { item.checkpoint = result.checkpoint; break }
       }
-      const previousImages = item.snapshot?.images ?? []
-      const latest: SourceSnapshot = { ...snapshot, images: previousImages, imagesFetchedAt: item.snapshot?.imagesFetchedAt ?? item.snapshot?.fetchedAt }
+      const stored = this.store.item(item.id)
+      const had = stored?.snapshot ?? item.snapshot
+      const latest: SourceSnapshot = { ...snapshot, images: had?.images ?? [], imagesFetchedAt: had?.imagesFetchedAt ?? had?.fetchedAt }
       item = { ...item, snapshot: latest, refreshedAt: this.now(), failures: 0, retryAt: 0, blocked: false, problem: null }
-      this.store.saveItem(item)
+      // A target that came while the pages were read may begin before where they did.
+      const back = stored?.checkpoint && earlier(checkpoint, stored.checkpoint) !== checkpoint ? stored.checkpoint : null
+      this.store.saveItem(back ? { ...item, checkpoint: back, continuation: null, attemptedAt: 0 } : item)
       if (before !== null) {
         const own = this.own(item.source)
         if (this.store.comments(item.id).some((comment) => comment.sequence > before && !own.has(comment.id))) this.arrivals?.arrived(item.source)
@@ -402,11 +433,11 @@ export class SourceUpdates {
         if (owner.target.kind === 'task' && owner.active && owner.snapshot?.markdown !== latest.markdown) this.hooks.snapshot(owner.target, latest)
       }
       // Only once paging is through: a reply on a later page is not there yet.
-      if (!continuation) {
+      if (!continuation && !back) {
         try { this.questions?.synced(owners.map((owner) => owner.target), item.attemptedAt) }
         catch (error) { console.error('[antumi-core] looking at replies to a question failed:', error) }
       }
-      if (continuation && !this.stopped) {
+      if ((continuation || back) && !this.stopped) {
         const timer = setTimeout(() => {
           this.continuations.delete(item.id)
           const owner = this.hooks.owners().find((owner) => owner.active && this.store.target(owner.target)?.itemId === item.id && this.store.target(owner.target)?.watching)
@@ -418,7 +449,8 @@ export class SourceUpdates {
     } catch (error) {
       const code = error instanceof Rejection ? error.reason.replace(/^source-/, '') : error && typeof error === 'object' && 'code' in error ? error.code : null
       const failures = item.failures + 1
-      this.store.saveItem({ ...item, continuation: null, failures, retryAt: this.now() + Math.min(60, 15 * 2 ** Math.min(failures - 1, 2)) * 60_000,
+      const reached = this.store.item(item.id)?.checkpoint ?? item.checkpoint
+      this.store.saveItem({ ...item, checkpoint: reached, continuation: null, failures, retryAt: this.now() + Math.min(60, 15 * 2 ** Math.min(failures - 1, 2)) * 60_000,
         blocked: ['auth-failed', 'forbidden', 'not-found'].includes(String(code)), problem: error instanceof Error ? error.message : String(error) })
     }
   }

@@ -1,11 +1,12 @@
 import { localized, t, tr } from '../i18n'
 import { askConfirm } from '../confirm-dialog'
 import { useState } from 'react'
-import { ChatPermissionMode, restorePermissionMode, squadModes, squadReaderMode, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { ChatPermissionMode, restorePermissionMode, squadModes, squadMemberOwnMode, squadReaderMode, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, useProviderCatalogState, type ModelChoice } from '../agent-models'
 import { rememberSquadMode, squadModeLabel } from '../squads'
-import { clockText, memberProgress, membersOffMode, orderedWorks, workHeadline, type MemberProgress, type MemberState } from '../squad-progress'
+import { clockText, memberProgress, membersOffMode, membersWider, orderedWorks, workHeadline, type MemberProgress, type MemberState } from '../squad-progress'
+import { agentLabel } from '../labels'
 import { durationText } from '../stat-format'
 import { useNow } from '../usage-format'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -159,6 +160,11 @@ export async function grantBypass(run: SquadRun) {
   await perform((rpc) => rpc.call('squads.grantBypass', { id: run.id }))
 }
 
+// Who of a team works in more than the mode it was turned down to.
+export function WiderMembers({ run, className }: { run: SquadRun; className: string }) {
+  return membersWider(run).map(({ member, mode }) => <p key={member.id} className={className} role="status">{t('SquadWorkPanel.memberWider', { value1: member.name, value2: agentLabel(member.agent), value3: squadModeLabel(squadMemberOwnMode(member) ?? run.permissionMode), value4: modeLabel(member.agent, restorePermissionMode(member.agent, mode)) })}</p>)
+}
+
 function RunSection({ run, current, now, onConversation }: { run: SquadRun; current: boolean; now: number; onConversation(id: string): void }) {
   const conversations = useCore((state) => state.conversations)
   const memberModels = useCore((state) => state.rpc?.features.includes('squad-member-model-switch'))
@@ -195,6 +201,7 @@ function RunSection({ run, current, now, onConversation }: { run: SquadRun; curr
           return mode.success ? [member.name + ' · ' + modeLabel(member.agent, restorePermissionMode(member.agent, mode.data))] : []
         }).join(' / ')}</p>
       )}
+      {live && <WiderMembers run={run} className="squad-run-note" />}
       {offMode.map(({ member, mode }) => <p key={member.id} className="squad-run-note muted">{t('SquadWorkPanel.memberKeepsMode', { value1: member.name, value2: modeLabel(member.agent, restorePermissionMode(member.agent, mode)) })}</p>)}
       {current && (
         <ul className="squad-members" aria-label={t('DiscussionDraft.members')}>

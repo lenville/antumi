@@ -5,6 +5,7 @@ import { useTeamCalls } from '../team-calls'
 import { t } from '../i18n'
 import { SquadIcon } from './icons'
 import { Spinner } from './Spinner'
+import { WiderMembers } from './SquadWorkPanel'
 import { DelegationDelivery } from './DelegationDelivery'
 import './agent-calls.css'
 import './chat-delegation.css'
@@ -13,6 +14,12 @@ const STATE = {
   completed: 'AgentProfiles.callState.completed', queued: 'TeamCalls.queued', starting: 'TeamCalls.starting', running: 'TeamCalls.running', awaiting: 'TeamCalls.awaiting',
   paused: 'TeamCalls.paused', review: 'TeamCalls.review', failed: 'TeamCalls.failed', cancelled: 'TeamCalls.cancelled'
 } as const
+
+// The team follows this conversation's mode, so whoever cannot is said here, where it is changed.
+function Wider({ call }: { call: SquadCall }) {
+  const run = useCore((state) => Object.values(state.squadRuns).find((each) => each.id === call.runId))
+  return run && squadCallOpen(call) ? <WiderMembers run={run} className="chat-delegation-error" /> : null
+}
 
 export function TeamCallCard({ call, detail = false }: { call: SquadCall; detail?: boolean }) {
   const [cancelling, setCancelling] = useState(false)
@@ -35,6 +42,7 @@ export function TeamCallCard({ call, detail = false }: { call: SquadCall; detail
     <div className="chat-delegation-recipient"><span className="chat-delegation-avatar"><SquadIcon /></span><strong>{call.squad.name}</strong></div>
     <p className="chat-delegation-goal" title={call.instruction}>{call.instruction}</p>
     {call.error && <p className="chat-delegation-error">{call.error}</p>}
+    <Wider call={call} />
     {call.result && <div className="chat-delegation-preview"><SquadIcon /><p>{call.result}</p></div>}
     <DelegationDelivery id={call.parentId} callId={call.id} />
     <footer className="chat-delegation-footer"><div className="chat-delegation-actions">{actions}</div></footer>
@@ -44,6 +52,7 @@ export function TeamCallCard({ call, detail = false }: { call: SquadCall; detail
     <details className="delegation-instruction"><summary>{call.instruction}</summary><p>{call.instruction}</p></details>
     {detail && call.result && <details className="delegation-result" open={focused || undefined}><summary>{t('AgentProfiles.result')}</summary><p>{call.result}</p></details>}
     {call.error && <p className="modal-error" role="status">{call.error}</p>}
+    <Wider call={call} />
     <DelegationDelivery id={call.parentId} callId={call.id} />
     <footer className="delegation-record-actions">{actions}</footer>
   </article>

@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { agentDescriptor, agentSupportsReadOnly, squadMemberMode, squadMemberOwnMode, squadReadOnlyIssues, startModes, type AgentKind, type ChatPermissionMode, type AgentProfile, type Squad, type SquadFields, type SquadMember, type SquadReadOnlyIssue, type SquadRun } from '@antumi/protocol'
+import { agentDescriptor, permissionCategory, agentSupportsReadOnly, squadMemberMode, squadMemberOwnMode, squadReadOnlyIssues, startModes, type AgentKind, type ChatPermissionMode, type AgentProfile, type Squad, type SquadFields, type SquadMember, type SquadReadOnlyIssue, type SquadRun } from '@antumi/protocol'
 import { perform, selectSquad, useCore } from './core-store'
 import { isPluginPanel } from './utility-panel-order'
 import { setPreference, usePreferences } from './preferences'
@@ -55,7 +55,8 @@ export function squadMemberModes(squad: Pick<Squad, 'members' | 'leaderId'>, pro
 }
 
 export function squadModeLabel(mode: ChatPermissionMode): string {
-  return mode === 'ask' ? t('ChatPlan.askEachTime') : mode === 'acceptEdits' ? t('ChatPlan.acceptEditsAutomatically') : mode === 'bypass' ? t('ChatPlan.allowEverything') : t('SquadLaunchDialog.automatic')
+  const common = permissionCategory(mode)
+  return common === 'ask' ? t('ChatPlan.askEachTime') : common === 'acceptEdits' ? t('ChatPlan.acceptEditsAutomatically') : common === 'bypass' ? t('ChatPlan.allowEverything') : t('SquadLaunchDialog.automatic')
 }
 
 // Tracks explicit per-squad permission writes (including same-value writes) so a slow launch

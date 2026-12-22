@@ -308,7 +308,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
                 agent={effectiveAgent} model={resolveModel(catalog, resolveEffectiveModelChoice({ model: effectiveModel ?? undefined }, agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog))).model} onProvider={Boolean(provider)} loading={catalog === undefined}
                 value={member.permissionMode ?? undefined} size="field" placement="below" disabled={disabled}
                 offer={(modes) => modes.filter((mode) => squadTeamModes(true).includes(mode))}
-                settle={(offered) => squadMemberMode({ agent: effectiveAgent, profile: profile ?? undefined, permissionMode: member.permissionMode && offered.includes(member.permissionMode) ? member.permissionMode : null }, offered)}
+                settle={(offered, modes) => squadMemberMode({ agent: effectiveAgent, profile: profile ?? undefined, permissionMode: member.permissionMode && offered.includes(member.permissionMode) ? member.permissionMode : null }, profile && agentMode(profile) ? modes : offered)}
                 held={profile && agentMode(profile) ? (mode) => t('Squads.followsAgent', { mode: squadModeLabel(mode) }) : null}
                 onChange={(permissionMode) => onChange({ ...member, permissionMode })} /> })}</div>}
           </div>

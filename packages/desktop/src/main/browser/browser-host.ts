@@ -94,6 +94,13 @@ function followSiteUserAgent(contents: WebContents, heldAtSize: () => boolean): 
   })
 }
 
+// Whether two addresses are of one site; one with no origin of its own is only of itself.
+function sameSite(one: string, other: string): boolean {
+  if (!URL.canParse(one) || !URL.canParse(other)) return one === other
+  const { origin } = new URL(one)
+  return origin === 'null' ? one === other : origin === new URL(other).origin
+}
+
 export type BrowserHost = {
   server: HostServer
   viewOf(tabId: string): WebContentsView | null
@@ -156,11 +163,11 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   takeDownloads(tabSession)
   const tabDialogs = new TabDialogs((state) => slot.sendToRenderer('antumi:browser-dialog', state))
   // Tabs whose page the user chose to stay on when last asked: a page that keeps trying to leave is
-  // held there unasked, until they, or Antumi, do something with it.
+  // held there unasked, until they do something with it.
   const stayed = new Set<string>()
   // Tabs being opened, not yet in the registry: what closes their conversation's tabs, their
   // plugin's or all of them closes these too.
-  type Opening = { conversationId: string | null; userOwned: boolean; partition: string; dropped: boolean }
+  type Opening = { openerId: string | null; conversationId: string | null; userOwned: boolean; partition: string; dropped: boolean }
   const opening = new Set<Opening>()
   const drop = (which: (each: Opening) => boolean) => { for (const each of opening) if (which(each)) each.dropped = true }
   // Asked only in a tab the user opened and has never shared, and granted only if it still is one
@@ -200,6 +207,22 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // while any of the agent's calls is on it, it lays out, paints and runs its frames. A call past
   // its deadline lets the tab rest again even though its input may still be pending.
   const awake = new Map<string, number>()
+  // What is done to a tab from outside its page, and has to be done whatever the page asks: a dialog
+  // waiting for the user holds the page still, and with it whatever Playwright is asked of it.
+  const handled = new Map<string, number>()
+  const unasked = async <T>(tabId: string, run: () => Promise<T>): Promise<T> => {
+    handled.set(tabId, (handled.get(tabId) ?? 0) + 1)
+    tabDialogs.dismiss(tabId)
+    try { return await run() }
+    finally {
+      const left = (handled.get(tabId) ?? 1) - 1
+      if (left > 0) handled.set(tabId, left)
+      else handled.delete(tabId)
+    }
+  }
+  const asksUser = (tabId: string) => !closing && slot.shownTabId() === tabId && !awake.has(tabId) && !handled.has(tabId)
+  // Tabs the user did something in since their page last changed: where they go next is their doing.
+  const touched = new Set<string>()
   const keepAwake = async <T>(tabId: string, run: () => Promise<T>): Promise<T> => {
     const view = views.get(tabId)
     const contents = view?.webContents
@@ -231,6 +254,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     awake.delete(tab.id)
     captures.delete(tab.id)
     stayed.delete(tab.id)
+    touched.delete(tab.id)
     tabDialogs.forget(tab.id)
     slot.tabClosed(tab.id)
     registry.remove(tab.id)
@@ -242,7 +266,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // another site's frame are: 'input-event' tells only of the page's own.
   const watchInput = (tab: Tab, contents: WebContents) => {
     const heard = (type: string) => {
-      if (USER_INPUT.has(type) && !agentActing.has(tab.id)) stayed.delete(tab.id)
+      if (USER_INPUT.has(type) && !agentActing.has(tab.id)) { stayed.delete(tab.id); touched.add(tab.id) }
       if (userInputs.note(tab.id, type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })
     }
     contents.on('before-mouse-event', (_event, mouse) => heard(mouse.type))
@@ -374,9 +398,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     return { action: 'deny' }
   }
 
-  const open = async (conversationId: string | null, viewport: BrowserViewport | null, userOwned = conversationId === null, partition = PARTITION, made: MadePage | null = null): Promise<Tab> => {
+  const open = async (conversationId: string | null, viewport: BrowserViewport | null, userOwned = conversationId === null, partition = PARTITION, made: MadePage | null = null, openerId: string | null = null): Promise<Tab> => {
     if (closing) throw new HostError('browser-unavailable', '内置浏览器正在关闭')
-    const coming: Opening = { conversationId, userOwned, partition, dropped: false }
+    const coming: Opening = { openerId, conversationId, userOwned, partition, dropped: false }
     // Off the panel a tab rests as a hidden page does (see WindowSlot), its frames and timers held
     // back, so a video or an animation left open costs nothing; keepAwake lifts that for the agent.
     const view = new WebContentsView(made ? { webContents: made.contents, webPreferences: PAGE_DIALOGS } : { webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, ...PAGE_DIALOGS } })
@@ -432,6 +456,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       }
     }
     let tab: Tab
+    // Of the document that is open, not one on its way.
+    let address = made ? '' : 'about:blank'
     const capture = new BrowserCapture(() => tab.page)
     let restoring: Promise<void> | null = null
     const restore = (timeout?: number) => {
@@ -442,8 +468,11 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         if (!views.has(tab.id)) { await unlink(); return }
         // A size chosen before there was a page to hold to it. Not loaded again for its device: that
         // would send the form a second time.
-        if (tab.toCome && tab.viewport) {
-          await applyViewport(contents, tab.viewport, tab.viewport).catch(async (error: unknown) => { await unlink(); throw error })
+        // Again if another was chosen meanwhile.
+        let held: BrowserViewport | null = null
+        while (tab.toCome && tab.viewport !== held) {
+          held = tab.viewport
+          await applyViewport(contents, held, held).catch(async (error: unknown) => { await unlink(); throw error })
           if (!views.has(tab.id)) { await unlink(); return }
         }
         registry.replacePage(tab, resumed, contents.isLoading())
@@ -465,7 +494,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (contents.isDevToolsOpened()) { contents.closeDevTools(); return }
       await ready(true)
       if (tab.debugging) { await restore(); return }
-      await capture.cancel()
+      await unasked(tab.id, () => capture.cancel())
       // Electron DevTools takes the debugger transport. Keep the page, then reconnect on close.
       registry.setDebugging(tab, true)
       await unlink()
@@ -475,7 +504,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     }
     const close = async () => {
       if (!views.has(tab.id)) return
-      await capture.cancel()
+      await unasked(tab.id, () => capture.cancel())
       forget(tab)
       await unlink()
       if (!contents.isDestroyed()) contents.close()
@@ -489,12 +518,13 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         givenUp = true
         await contents.loadURL('about:blank').catch(() => {})
       },
-      cancelCapture: () => capture.cancel(),
-      setViewport: async (next) => {
+      cancelCapture: () => unasked(tab.id, () => capture.cancel()),
+      setViewport: (next) => unasked(tab.id, async () => {
         if (!tab.toCome) await applyViewport(contents, next, tab.viewport)
         registry.setViewport(tab, next)
         slot.setViewport(tab.id, next)
-      }
+      }),
+      address: () => address
     }, viewport, userOwned)
     captures.set(tab.id, capture)
     views.set(tab.id, view)
@@ -522,6 +552,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         copyText: (text) => clipboard.writeText(text),
         navigate: (step) => {
           stayed.delete(tab.id)
+          touched.add(tab.id)
           if (step === 'back') contents.navigationHistory.goBack()
           else if (step === 'forward') contents.navigationHistory.goForward()
           else contents.reload()
@@ -551,12 +582,24 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // The user is asked what the page asks while they look at it; otherwise, and while anything drives
     // the tab, which could not go on, the answer is no, and both they and the agent are told.
     takePageDialogs(contents, async (said, signal) => {
-      const asks = slot.shownTabId() === tab.id && !awake.has(tab.id)
+      const asks = asksUser(tab.id)
       const ok = await tabDialogs.answer(tab.id, said, asks, signal)
-      registry.noteDialog(tab, said, ok, asks && !awake.has(tab.id))
+      registry.noteDialog(tab, said, ok, asks && asksUser(tab.id))
       return ok
     })
-    contents.on('did-navigate', () => tabDialogs.moved(tab.id))
+    contents.on('did-navigate', (_event, url) => {
+      const byItself = !touched.delete(tab.id) && sameSite(address, url)
+      address = url
+      tabDialogs.moved(tab.id, byItself)
+      registry.moved(tab)
+    })
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (!isMainFrame) return
+      address = url
+      if (tab.debugging) registry.moved(tab)
+    })
+    // One it makes up from the address is not the page's.
+    contents.on('page-title-updated', (_event, title, explicit) => { if (explicit) registry.titled(tab, title) })
     contents.on('focus', () => slot.sendToRenderer('antumi:browser-focused', { tabId: tab.id, focused: true }))
     contents.on('blur', () => slot.sendToRenderer('antumi:browser-focused', { tabId: tab.id, focused: false }))
     if (made) {
@@ -586,10 +629,14 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     if (overdue(since)) throw new HostError('browser-action-timeout', '等待页面超时，操作没有执行')
   }
 
-  const goto = async (tab: Tab, to: BrowserNavigateTo): Promise<Navigation> => {
+  // byAgent: a page the user chose to stay on stays, unasked, however often it is told to go.
+  const goto = async (tab: Tab, to: BrowserNavigateTo, byAgent = false): Promise<Navigation> => {
     const since = Date.now()
     const dialogsBefore = tab.dialogCount
-    stayed.delete(tab.id)
+    if (!byAgent) {
+      stayed.delete(tab.id)
+      touched.add(tab.id)
+    }
     // A page still to come has no history; going elsewhere gives it up.
     if (tab.toCome && 'history' in to && views.get(tab.id)?.webContents.getURL() === '') return { tab: registry.describe(tab), outcome: 'done', snapshot: null }
     if ('url' in to) await tab.attachment.leaveAwaited?.()
@@ -604,6 +651,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     } catch (error) {
       const outcome = gate.takeOutcome(tab.id)
       if (outcome !== 'done') return { tab: registry.describe(tab), outcome, snapshot: null }
+      if (stayed.has(tab.id)) throw new HostError('browser-navigation-failed', '页面在离开前要求确认，用户选择了留在原页')
       const message = error instanceof Error ? error.message : String(error)
       // A slow page still shows what it has; anything else is a failure the agent should know,
       // in Chromium's words (net::ERR_NAME_NOT_RESOLVED at https://…), without Playwright's.
@@ -619,7 +667,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // already, on its way to url by itself; it is a tab before anything of it can run.
   const openLinkTab = (opener: Tab, url: string, taken: TakenOpen | null, made: WebContents | null = null) => {
     const byUser = taken?.byUser ?? true
-    void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION, made && { contents: made, url }).then(async (opened) => {
+    void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION, made && { contents: made, url }, opener.id).then(async (opened) => {
       if (taken && views.has(opened.id)) pageOpens.opened(taken.place, opened.id)
       else if (taken) pageOpens.forget(taken.place)
       // A tab that was shared passes that on: the page that opens it may be one the agent left.
@@ -746,7 +794,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     'tabs.share': async ({ tabId, conversationId }) => {
       const tab = registry.get(tabId)
       await tab.attachment.cancelCapture?.()
-      return registry.share(tab, conversationId)
+      const shared = registry.share(tab, conversationId)
+      // What its page is only now opening goes with it.
+      for (const each of opening) if (each.openerId === tabId && each.userOwned) each.conversationId = conversationId
+      return shared
     },
     capture: async ({ tabId, mode, accent }) => {
       const tab = registry.get(tabId)
@@ -754,15 +805,17 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (tab.debugging) throw new HostError('browser-debugging', '关闭开发者工具后再选取页面')
       const capture = captures.get(tabId)
       if (!capture) throw new HostError('browser-tab-not-found', '标签页不存在')
-      return capture.capture(mode, accent)
+      return unasked(tabId, async () => {}).then(() => capture.capture(mode, accent))
     },
     'capture.cancel': async ({ tabId }) => { await registry.get(tabId).attachment.cancelCapture?.(); return { ok: true } },
     devtools: async ({ tabId }) => { await registry.get(tabId).attachment.devtools?.(); return { ok: true } },
-    navigate: async ({ tabId, to, viewport }) => {
+    navigate: ({ tabId, to, viewport, agent }) => {
       const tab = registry.get(tabId)
       registry.touch(tab)
-      if (viewport !== undefined && JSON.stringify(viewport) !== JSON.stringify(tab.viewport)) await tab.attachment.setViewport(viewport)
-      return keepAwake(tabId, () => goto(tab, to))
+      return keepAwake(tabId, async () => {
+        if (viewport !== undefined && JSON.stringify(viewport) !== JSON.stringify(tab.viewport)) await tab.attachment.setViewport(viewport)
+        return goto(tab, to, agent)
+      })
     },
     viewport: async ({ tabId, viewport }) => {
       await registry.get(tabId).attachment.setViewport(viewport)

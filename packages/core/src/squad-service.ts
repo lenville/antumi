@@ -1,6 +1,6 @@
 import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, squadReaderMode, agentBypassMode, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
+import { agentDescriptor, mostAskingMode, squadReaderMode, agentBypassMode, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { backgroundWork } from './background-work'
 import type { ConversationService } from './conversation-service'
 import { midTurn } from './delegation-delivery-service'
@@ -169,12 +169,7 @@ export class SquadService {
       for (const policy of this.runPolicies) await policy.beforeStart(task.id)
       const requested = options.permissionMode
       if (requested && !squadTeamModes(allowBypass).includes(requested)) throw new Rejection('chat-option-invalid', '团队不能以此权限模式开始')
-      const memberModes = await this.developModes(squad, requested, allowBypass)
-      const mode = requested ?? squadTeamMode(Object.values(memberModes))
-      for (const member of squad.members) await this.chats.validateStartOptions(member.agent, {
-        model: member.model, effort: member.effort,
-        permissionMode: memberModes[member.id] ?? squadReaderMode(member.agent, mode, allowBypass)
-      }, providerOf(member))
+      const { mode, memberModes } = await this.startingModes(squad, requested, allowBypass)
       const leader = squad.members.find((member) => member.id === squad.leaderId)!
       if (!this.chats.capacityAvailable(leader.agent, this.tasks.capacityConversationId(task.id))) throw new Rejection('agent-capacity')
       const transferred = plan && task.conversationId ? this.chats.planForTransfer(task.conversationId, plan.stageId, plan.requestId) : null
@@ -260,6 +255,8 @@ export class SquadService {
       if (squad.archivedAt !== null) throw new Rejection('squad-archived')
       const mode = options.permissionMode
       if (mode && !squadTeamModes(allowBypass).includes(mode)) throw new Rejection('chat-option-invalid', '团队不能以此权限模式开始')
+      // What would keep it from starting is said now, not once its plan is approved.
+      await this.startingModes(squad, mode, allowBypass)
       const leader = squad.members.find((member) => member.id === squad.leaderId)!
       if (!agentSupportsSquadPlanning(leader.agent)) throw new Rejection('squad-plan-unsupported', '当前队长不支持团队计划审批，请选择「直接开始」。')
       await this.chats.validateStartOptions(leader.agent, { model: leader.model, effort: leader.effort, permissionMode: 'plan' }, leader.modelProvider ?? leader.profile?.modelProvider ?? undefined)
@@ -460,13 +457,12 @@ export class SquadService {
       const allowBypass = run.allowBypass || grant !== null
       if (!squadTeamModes(allowBypass).includes(mode)) throw new Rejection('chat-option-invalid', '团队不能切换到此权限模式')
       if (run.permissionMode === mode && run.allowBypass === allowBypass) return run
-      const memberModes = await this.developModes(run.squad, mode, allowBypass)
       const keep = grant === 'user' ? manualMembers(run)
         : run.squad.members.filter((member) => member.capability === 'develop' && squadMemberOwnMode(member)).map((member) => member.id)
-      for (const key of keep) {
-        const previous = run.memberModes?.[key]
-        if (previous) memberModes[key] = previous
-      }
+      const kept = Object.fromEntries(keep.flatMap((key) => { const previous = run.memberModes?.[key]; return previous ? [[key, previous]] : [] }))
+      // One whose agent has nothing that narrow goes as far down as it can rather than hold up the
+      // others: the work is under way, and the panel says who that is (membersWider).
+      const { modes: memberModes } = await this.developModes(run.squad, mode, allowBypass, kept)
       const updated = this.store.patchRun(id, { permissionMode: mode, allowBypass, memberModes })
       for (const work of run.works.filter((each) => each.conversationId && squadWorkActive(each))) {
         const member = run.squad.members.find((entry) => entry.id === work.memberId)
@@ -558,19 +554,39 @@ export class SquadService {
   }
 
   // What each developer works in (squadMemberMode), by member id. Its model's catalog is read only
-  // where auto is what it would take, as auto alone hangs on the model.
-  private async developModes(squad: Squad, team: ChatPermissionMode | undefined, allowBypass: boolean): Promise<Record<string, ChatPermissionMode>> {
-    const modes: Record<string, ChatPermissionMode> = {}
+  // where auto is what it would take, as auto alone hangs on the model. kept: the modes some have
+  // already, whatever they would take now. tooWide: who has nothing as narrow as it is to be held to;
+  // it gets the mode of its agent's that asks most.
+  private async developModes(squad: Squad, team: ChatPermissionMode | undefined, allowBypass: boolean, kept: Readonly<Record<string, ChatPermissionMode>> = {}): Promise<{ modes: Record<string, ChatPermissionMode>; tooWide: Member[] }> {
+    const modes: Record<string, ChatPermissionMode> = { ...kept }
+    const tooWide: Member[] = []
     const allowed = (agent: AgentKind, offered: readonly ChatPermissionMode[]) => offered.filter((mode) => allowBypass || mode !== agentBypassMode(agent))
     for (const member of squad.members) {
-      if (member.id === squad.leaderId || member.capability !== 'develop') continue
+      if (member.id === squad.leaderId || member.capability !== 'develop' || kept[member.id]) continue
       const offered = allowed(member.agent, await this.chats.startModesFor(member.agent, providerOf(member)))
       const mode = squadMemberMode(member, offered.includes('auto') ? offered : [...offered, 'auto'], team)
       modes[member.id] = mode !== 'auto' || offered.includes('auto') ? mode
         : squadMemberMode(member, allowed(member.agent, await this.chats.startModesFor(member.agent, providerOf(member), member.model)), team)
-      if (!offered.includes(modes[member.id]!) && modes[member.id] !== 'auto') throw new Rejection('chat-option-invalid', `「${member.name}」限定为逐次询问，但 ${agentDescriptor(member.agent).label} 没有这个权限模式；请给它换一个权限模式或 Agent`)
+      if (offered.includes(modes[member.id]!) || modes[member.id] === 'auto') continue
+      tooWide.push(member)
+      modes[member.id] = mostAskingMode(offered) ?? modes[member.id]!
     }
-    return modes
+    return { modes, tooWide }
+  }
+
+  // What a team starts in, refused where a member cannot start so.
+  private async startingModes(squad: Squad, requested: ChatPermissionMode | undefined, allowBypass: boolean): Promise<{ mode: ChatPermissionMode; memberModes: Record<string, ChatPermissionMode> }> {
+    const { modes: memberModes, tooWide: [member] } = await this.developModes(squad, requested, allowBypass)
+    if (member) {
+      const held = squadMemberOwnMode(member) ? `「${member.name}」限定为逐次询问` : `团队要以逐次询问开始`
+      throw new Rejection('chat-option-invalid', `${held}，但「${member.name}」用的 ${agentDescriptor(member.agent).label} 没有这个权限模式；请给它换一个权限模式或 Agent`)
+    }
+    const mode = requested ?? squadTeamMode(Object.values(memberModes))
+    for (const each of squad.members) await this.chats.validateStartOptions(each.agent, {
+      model: each.model, effort: each.effort,
+      permissionMode: memberModes[each.id] ?? squadReaderMode(each.agent, mode, allowBypass)
+    }, providerOf(each))
+    return { mode, memberModes }
   }
 
   // Resume from the run's snapshot, even if the task was started with a different model.

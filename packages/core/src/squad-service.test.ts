@@ -947,6 +947,18 @@ describe('squad execution', () => {
       squads.setProfiles(() => profile)
       store.update(squad.id, developers({ agent: 'trae', profileId: profile.id }))
       await expect(squads.start(taskId, true, {}, squad.id)).rejects.toMatchObject({ reason: 'chat-option-invalid', message: expect.stringContaining('没有这个权限模式') as string })
+      await expect(squads.start(taskId, true, {}, squad.id, undefined, true)).rejects.toMatchObject({ message: expect.stringContaining('没有这个权限模式') as string })
+      expect(current()).toBeUndefined()
+    })
+
+    it('turns a running team down with a developer that has nothing that narrow, and leaves those with a mode of their own', async () => {
+      await start()
+      const patch = (member: object, mode: string) => store.patchRun(current().id, { squad: developers({ agent: 'trae', ...member }), permissionMode: 'bypass', memberModes: { [id(2)]: mode as 'auto', [id(3)]: 'bypass' }, allowBypass: true })
+      patch({}, 'bypass')
+      expect(await squads.setPermissionMode(current().id, 'ask')).toMatchObject({ permissionMode: 'ask', memberModes: { [id(2)]: 'acceptEdits', [id(3)]: 'ask' } })
+      // One from before such a member was refused: it keeps what it has, and the others follow.
+      patch({ permissionMode: 'ask' }, 'acceptEdits')
+      expect(await squads.setPermissionMode(current().id, 'ask')).toMatchObject({ memberModes: { [id(2)]: 'acceptEdits', [id(3)]: 'ask' } })
     })
 
     it('lets the user switch a member\'s mode in its conversation for the rest of the run, and nothing else', async () => {

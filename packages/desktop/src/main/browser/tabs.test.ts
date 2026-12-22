@@ -108,6 +108,33 @@ describe('TabRegistry', () => {
     expect(() => registry.get(lost.id)).toThrow('标签页不存在')
   })
 
+  it('never leaves one document\'s title over the address of the next', async () => {
+    const registry = new TabRegistry(() => {})
+    let answer: (title: string) => void = () => {}
+    const page = new FakePage('https://evil.example/', 'Call this number')
+    const tab = registry.add(null, page.asPage(), attachment)
+    await registry.refreshTitle(tab)
+    expect(registry.describe(tab).title).toBe('Call this number')
+    page.title = () => new Promise((resolve) => { answer = resolve })
+    const late = registry.refreshTitle(tab)
+    const stale = answer
+    registry.moved(tab)
+    expect(registry.describe(tab).title).toBe('')
+    stale('Call this number')
+    await late
+    expect(registry.describe(tab).title).toBe('')
+    registry.titled(tab, 'Bank')
+    expect(registry.describe(tab).title).toBe('Bank')
+  })
+
+  it('goes by the app\'s own word for where it is while DevTools has the page', () => {
+    const registry = new TabRegistry(() => {})
+    const tab = registry.add(null, new FakePage('https://one.example/').asPage(), { ...attachment, address: () => 'https://two.example/' })
+    expect(registry.describe(tab).url).toBe('https://one.example/')
+    registry.setDebugging(tab, true)
+    expect(registry.describe(tab).url).toBe('https://two.example/')
+  })
+
   it('keeps what the page\'s dialogs said, those nobody saw for the agent', () => {
     const registry = new TabRegistry(() => {})
     const tab = registry.add(null, new FakePage().asPage(), attachment)

@@ -14,8 +14,9 @@ describe('page dialogs', () => {
     takePageDialogs(contents as unknown as WebContents, answer)
     const raise = (dialogType: string, messageText: string, origin: string | null = 'https://shop.example') => {
       const reply = vi.fn()
-      contents.emit('-run-dialog', { frame: origin === null ? null : { origin }, dialogType, messageText }, reply)
-      return reply
+      const frame = { origin, processId: 1, routingId: 1, detached: false, gone: false, isDestroyed: () => frame.gone }
+      contents.emit('-run-dialog', { frame: origin === null ? null : frame, dialogType, messageText }, reply)
+      return Object.assign(reply, { frame })
     }
     return { contents, raise, electrons }
   }
@@ -26,7 +27,23 @@ describe('page dialogs', () => {
     const replies = [raise('confirm', 'Delete it?'), raise('alert', 'x'.repeat(5000), 'null'), raise('alert', 'gone', null)]
     await expect.poll(() => replies.map((reply) => reply.mock.calls)).toEqual([[[true, '']], [[false, '']], [[false, '']]])
     expect(electrons).not.toHaveBeenCalled()
-    expect(seen).toEqual([confirm, { kind: 'alert', site: '', text: 'x'.repeat(2000) }, { kind: 'alert', site: '', text: 'gone' }])
+    expect(seen).toEqual([confirm, { kind: 'alert', site: '', text: 'x'.repeat(2000) }])
+  })
+
+  it('never answers a frame that is gone, which would take the app down', async () => {
+    vi.useFakeTimers()
+    try {
+      let answered = 0
+      const { raise } = page((_dialog, signal) => new Promise((resolve) => signal.addEventListener('abort', () => { answered++; resolve(true) }, { once: true })))
+      const replies = [raise('alert', 'removed'), raise('alert', 'destroyed'), raise('alert', 'moved on')]
+      replies[0]!.frame.detached = true
+      replies[1]!.frame.gone = true
+      replies[2]!.frame.routingId = 2
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(answered).toBe(3)
+      for (const reply of replies) expect(reply).not.toHaveBeenCalled()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { vi.useRealTimers() }
   })
 
   it('asks one at a time, and answers no those called off, asked yet or not', async () => {
@@ -71,7 +88,9 @@ describe('a tab\'s dialogs', () => {
     dialogs.reply('t', 2, false, true)
     expect(await second).toBe(false)
     expect(dialogs.answer('t', confirm, true, never)).toBe(false)
-    dialogs.moved('t')
+    dialogs.moved('t', true)
+    expect(dialogs.answer('t', confirm, true, never)).toBe(false)
+    dialogs.moved('t', false)
     void dialogs.answer('t', confirm, true, never)
     expect(told.at(-1)!.asked).toMatchObject({ again: false })
   })
@@ -83,7 +102,7 @@ describe('a tab\'s dialogs', () => {
     later(1000)
     void dialogs.answer('t', { ...confirm, text: 'later' }, false, never)
     expect(told.at(-1)!.missed!.text).toBe('later')
-    dialogs.moved('t')
+    dialogs.moved('t', true)
     expect(told.at(-1)).toEqual({ tabId: 't', asked: null, missed: null })
   })
 

@@ -1,7 +1,7 @@
-import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginContributionKind, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { t, translation } from '../i18n'
-import { pluginName } from '../plugin-name'
+import { known, pluginName } from '../plugin-name'
 import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
 import { pluginRunsLines } from '../plugin-events-view'
 import { PluginAccessList, PluginContributionList, PluginRunsList } from './PluginAccessList'
@@ -9,19 +9,19 @@ import { shownName } from './shown-text'
 
 const listsAll = (rpc: RpcConnection) => rpc.features.includes('plugin-brings')
 
-const LOOKS: ReadonlyArray<PluginInspection['contributions'][number]['kind']> = ['pet', 'markdownTheme', 'palette']
-const looksOf = (inspection: PluginInspection) => inspection.contributions.filter((item) => LOOKS.includes(item.kind))
-const known = <Item,>(items: ReadonlyArray<Item | null> | undefined): Item[] => (items ?? []).filter((item): item is Item => item !== null)
+const LOOKS: readonly PluginContributionKind[] = ['pet', 'markdownTheme', 'palette']
+const looksOf = (inspection: PluginInspection) => known(inspection.contributions).filter((item) => LOOKS.includes(item.kind))
 const VIEW_TEXT = { panel: 'PluginAccess.addsPanel', overview: 'PluginAccess.addsOverview' } as const
 // What a newer core lists that this version cannot read, by number: it cannot say more.
-const unknownOf = ({ events, schedules, commands, views, mentions }: PluginInspection) => [events, schedules, commands, views, mentions].reduce((sum, items) => sum + (items ?? []).filter((item) => item === null).length, 0)
+const unknownOf = ({ sources, pages, contributions, events, schedules, commands, views, mentions, promptContext }: PluginInspection) =>
+  [sources, pages, contributions, events, schedules, commands, views, mentions, [promptContext]].reduce((sum, items) => sum + (items ?? []).filter((item) => item === null).length, 0)
 const placesOf = (inspection: PluginInspection) => [
-  ...inspection.sources.map((source) => t('PluginAccess.addsSource', { name: shownName(source.name) })),
-  ...inspection.pages.map((page) => t('PluginAccess.addsPage', { name: shownName(translation(page.translations)?.label ?? page.label) })),
+  ...known(inspection.sources).map((source) => t('PluginAccess.addsSource', { name: shownName(source.name) })),
+  ...known(inspection.pages).map((page) => t('PluginAccess.addsPage', { name: shownName(translation(page.translations)?.label ?? page.label) })),
   ...known(inspection.views).map((view) => t(VIEW_TEXT[view.slot], { name: shownName(translation(view.translations)?.title ?? view.title) })),
   ...known(inspection.commands).map((command) => t('PluginAccess.addsCommand', { name: shownName(translation(command.translations)?.title ?? command.title) }))
 ]
-const runsOf = (inspection: PluginInspection) => pluginRunsLines({ events: known(inspection.events), schedules: known(inspection.schedules), mentions: known(inspection.mentions), promptContext: inspection.promptContext })
+const runsOf = (inspection: PluginInspection) => pluginRunsLines({ events: known(inspection.events), schedules: known(inspection.schedules), mentions: known(inspection.mentions), promptContext: inspection.promptContext ?? undefined })
 const otherCount = (inspection: PluginInspection) => looksOf(inspection).length + placesOf(inspection).length + runsOf(inspection).length + unknownOf(inspection)
 
 const OlderBackend = () => <p className="plugin-access-empty">{t('PluginAccess.olderBackend')}</p>
@@ -33,7 +33,7 @@ function Unlisted({ rpc, inspection }: { rpc: RpcConnection; inspection: PluginI
   const all = listsAll(rpc)
   const unknown = unknownOf(inspection)
   return <>
-    <PluginContributionList contributions={all ? looksOf(inspection) : inspection.contributions} others={placesOf(inspection)} />
+    <PluginContributionList contributions={all ? looksOf(inspection) : known(inspection.contributions)} others={placesOf(inspection)} />
     <PluginRunsList lines={runsOf(inspection)} />
     {unknown > 0 && <p className="plugin-access-empty">{t('PluginAccess.unknownItems', { count: unknown })}</p>}
     {!all && <OlderBackend />}

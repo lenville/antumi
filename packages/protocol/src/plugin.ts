@@ -168,12 +168,7 @@ export type PluginManifest = z.infer<typeof PluginManifest>
 // The contributions a manifest declares that run no code, by the name a list shows them under.
 export const PluginContribution = z.object({ kind: PluginContributionKind, name: z.string().min(1).max(240) })
 export type PluginContribution = z.infer<typeof PluginContribution>
-// A kind a newer core adds is left out of a client's listing rather than failing the whole answer.
-const readableContributions = z.array(z.unknown()).transform((items) => items.flatMap((item) => {
-  const parsed = PluginContribution.safeParse(item)
-  return parsed.success ? [parsed.data] : []
-}))
-// A list a newer core may put an entry this version cannot read into. In a listing such an entry is
+// A list a newer core may put an entry this version cannot read into (a kind it adds). In a listing such an entry is
 // left out; where the user is asked about a package it stays as null, to be counted.
 const read = <Schema extends z.ZodType>(schema: Schema, items: unknown[]) => items.map((item): z.output<Schema> | null => {
   const parsed = schema.safeParse(item)
@@ -234,9 +229,13 @@ export const PluginUpdate = z.object({
 })
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
+const PluginPromptContextInfo = z.object({
+  label: PluginPromptContextDeclaration.shape.label, translations: PluginPromptContextDeclaration.shape.translations,
+  match: z.object({ keywords: z.array(z.string()).optional(), pattern: z.string().optional() })
+})
 export const PluginInfo = z.object({
   id: PluginId, version: PluginVersion, enabled: z.boolean(),
-  sources: z.array(PluginSource), pages: z.array(PluginPage).default([]), versions: z.array(PluginVersion),
+  sources: readable(PluginSource), pages: readable(PluginPage).default([]), versions: z.array(PluginVersion),
   origin: z.union([PluginInstallSource, z.object({ kind: z.literal('bundled') })]),
   problem: z.string().nullable(),
   update: PluginUpdate.optional(),
@@ -247,7 +246,7 @@ export const PluginInfo = z.object({
   // Whether the package holds code (pluginHasCode): a backend, or an MCP script an agent runs. A
   // package of data alone has none, and Antumi starts no process for it.
   code: z.boolean().optional(),
-  contributions: readableContributions.optional(),
+  contributions: readable(PluginContribution).optional(),
   skipped: z.array(z.unknown()).transform((items) => items.flatMap((item) => {
     const parsed = PluginSkipped.safeParse(item)
     return parsed.success ? [parsed.data] : []
@@ -261,7 +260,7 @@ export const PluginInfo = z.object({
   // versions or updates, and it reloads when the directory changes.
   dev: z.literal(true).optional(),
   // What the manifest declares to run in its backend, each absent when it declares none.
-  settings: z.array(PluginSettingField).optional(),
+  settings: readable(PluginSettingField).optional(),
   events: readable(PluginEventName).optional(),
   schedules: readable(PluginSchedule).optional(),
   commands: readable(PluginCommand).optional(),
@@ -280,10 +279,7 @@ export const PluginInfo = z.object({
   mentions: readable(PluginMentionSource).optional(),
   // What messages it adds context to (feature plugin-prompt-context), for the interface to say so.
   // Read loosely: a newer core may accept a pattern this version's checker would not.
-  promptContext: z.object({
-    label: PluginPromptContextDeclaration.shape.label, translations: PluginPromptContextDeclaration.shape.translations,
-    match: z.object({ keywords: z.array(z.string()).optional(), pattern: z.string().optional() })
-  }).optional().catch(undefined),
+  promptContext: PluginPromptContextInfo.optional().catch(undefined),
   // Its prompt context failed too many times in a row, so core stopped asking it, as eventsPaused
   // says of events; plugins.resumePromptContext asks it again.
   promptContextPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
@@ -296,7 +292,7 @@ export const PluginInspection = z.object({
   // A bad one from a newer core costs the icon, never the plugin's row.
   icon: PluginDisplayIcon.optional().catch(undefined),
   access: PluginAccess.optional(), code: z.boolean(),
-  sources: z.array(PluginSource), pages: z.array(PluginPage), contributions: readableContributions,
+  sources: counted(PluginSource), pages: counted(PluginPage), contributions: counted(PluginContribution),
   // The package's hash, from a ZIP (a folder has none), for the install to name in its approval.
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   // What it adds over the version of the same plugin installed now, when one is.
@@ -304,13 +300,14 @@ export const PluginInspection = z.object({
   // What it brings that access and code do not say (its MCP servers and their addresses among them).
   brings: PluginAccessAdded.optional(),
   // When it runs by itself, what it adds to the interface and which messages it adds to, as
-  // PluginInfo has them, but null for each one this version cannot read: the dialog says how many.
+  // PluginInfo has them, but null for each one this version cannot read, as in the lists above: the
+  // dialog says how many.
   events: counted(PluginEventName).optional(),
   schedules: counted(PluginSchedule).optional(),
   commands: counted(PluginCommand).optional(),
   views: counted(PluginViewDeclaration).optional(),
   mentions: counted(PluginMentionSource).optional(),
-  promptContext: PluginInfo.shape.promptContext,
+  promptContext: PluginPromptContextInfo.nullable().optional().catch(null),
   // The version installed from other files of the user's, which this package would take over from,
   // with its settings, sign-ins and data.
   takesOver: PluginVersion.optional()

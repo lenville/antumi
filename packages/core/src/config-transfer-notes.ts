@@ -5,6 +5,7 @@ import {
   answersAttended,
   delegatesUnattended,
   handedOutMode,
+  heldStartMode,
   invisibleShown,
   leastAskingMode,
   permissionCategory,
@@ -93,13 +94,15 @@ const providerLead = ({ hasKey, moves }: ReferredProvider) => !hasKey ? '通过�
 // How much a saved agent is left to do, as it runs and not as its mode is called, since the same name
 // is wider under one kind of agent than another: in conversations of its own, in a team or a group
 // chat, and in a run nobody watches. One held to no mode asks in the first, asks as little as it can
-// in the second, and has Antumi answer for it in the third.
+// in the second, and has Antumi answer for it in the third. One held to a mode narrower than any its
+// agent has starts the first as heldStartMode has it.
 type Widths = { own: number; joined: number; unattended: number }
 function widthsOf(agent: SavedAgent, autoKnown: boolean): Widths {
   const mode = agentMode(agent)
   const offered = offeredModes(agent.agent, Boolean(agent.modelProvider), autoKnown)
   const joined = widthOf(agent, mode ? nativeMode(agent.agent, mode, offered) : leastAskingMode(agent.agent, offered) ?? 'ask', offered)
-  return { own: mode ? joined : 0, joined, unattended: mode && mode !== 'bypass' ? joined : WIDTH.bypass }
+  const own = heldStartMode(agent, offered)
+  return { own: own ? widthOf(agent, own, offered) : 0, joined, unattended: mode && mode !== 'bypass' ? joined : WIDTH.bypass }
 }
 const sameEngine = (one: SavedAgent, other: SavedAgent) => one.agent === other.agent && (one.model ?? null) === (other.model ?? null) && (one.modelProvider ?? null) === (other.modelProvider ?? null)
 

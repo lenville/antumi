@@ -31,6 +31,8 @@ type Options = {
 export class SquadCallService {
   private chain: Promise<unknown> = Promise.resolve()
   private readonly starting = new Set<string>()
+  // The mode each call's team is being switched to, until it is.
+  private readonly following = new Map<string, string>()
   private scheduled = false
   private closed = false
   // Who of each open call's team was last said to wait on the user, so a change that leaves the
@@ -296,10 +298,16 @@ export class SquadCallService {
     const parentAllowsBypass = this.chats.allowsBypass(parent.id)
     const mode = ChatPermissionMode.parse(handedOutMode({ picked: call.pickedMode, caller: parent.chatOptions?.permissionMode, allowsBypass: parentAllowsBypass, offered: squadTeamModes(parentAllowsBypass) }))
     const allowBypass = parentAllowsBypass && bypassing(run.squad, mode)
-    if (mode === call.permissionMode && allowBypass === call.allowBypass) return
-    this.patch(call.id, { permissionMode: mode, allowBypass })
-    // Not awaited: the run's chain may be busy starting a member, and calls must not wait on it.
-    void this.squads.setPermissionMode(run.id, mode, allowBypass).catch((error: unknown) => console.error('[antumi-core] following the calling conversation\'s mode failed', error))
+    const wanted = `${mode} ${allowBypass}`
+    if (wanted === (this.following.get(call.id) ?? `${call.permissionMode} ${call.allowBypass}`)) return
+    this.following.set(call.id, wanted)
+    // Not awaited: the run's chain may be busy starting a member, and calls must not wait on it. The
+    // call keeps the mode its team has: one that did not switch is tried again.
+    void this.squads.setPermissionMode(run.id, mode, allowBypass).then(() => {
+      if (!this.closed) this.patch(call.id, { permissionMode: mode, allowBypass })
+    }).catch((error: unknown) => console.error('[antumi-core] following the calling conversation\'s mode failed', error)).finally(() => {
+      if (this.following.get(call.id) === wanted) this.following.delete(call.id)
+    })
   }
   private patch(id: string, fields: Partial<SquadCall>): SquadCall {
     // Only a hand-back can be accepted: any other state drops the mark.

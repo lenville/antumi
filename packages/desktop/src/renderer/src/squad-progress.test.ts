@@ -1,7 +1,7 @@
 import { noticesBetween } from './attention'
 import { describe, expect, it } from 'vitest'
 import { Squad, SquadRun, type Conversation } from '@antumi/protocol'
-import { clockText, memberProgress, membersOffMode, orderedWorks, workHeadline } from './squad-progress'
+import { clockText, memberProgress, membersOffMode, membersWider, orderedWorks, workHeadline } from './squad-progress'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const squad = Squad.parse({ id: id(1), name: 'Delivery', leaderId: id(2), archivedAt: null, createdAt: 0, updatedAt: 0, members: [
@@ -56,6 +56,14 @@ describe('a squad run at a glance', () => {
     const own = { ...run, memberModes: { [id(3)]: 'acceptEdits' as const } }
     expect(membersOffMode(own, { [id(22)]: options(22, 'acceptEdits') })).toEqual([])
     expect(membersOffMode(own, { [id(22)]: options(22, 'ask') })).toEqual([{ member: squad.members[1], mode: 'ask' }])
+  })
+  it('names the developers that work in more than they are to be held to', () => {
+    const wider = { ...run, memberModes: { [id(3)]: 'acceptEdits' as const } }
+    expect(membersWider(wider)).toEqual([{ member: squad.members[1], mode: 'acceptEdits' }])
+    expect(membersWider({ ...wider, manualMemberIds: [id(3)] })).toEqual([])
+    expect(membersWider({ ...wider, permissionMode: 'auto' })).toEqual([])
+    expect(membersWider({ ...wider, state: 'review' })).toEqual([])
+    expect(membersWider(run)).toEqual([])
   })
   it('puts what goes on first, then what ended, the latest first', () => {
     const { open, ended } = orderedWorks(run.works)

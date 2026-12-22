@@ -40,6 +40,19 @@ export class SourceUpdateStore {
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000')
   }
   close(): void { this.db.close() }
+  // What run writes here is kept whole or not at all, whenever Antumi quits.
+  private joined = false
+  together<T>(run: () => T): T {
+    if (this.joined) return run()
+    this.db.exec('BEGIN IMMEDIATE')
+    this.joined = true
+    try {
+      const result = run()
+      this.db.exec('COMMIT')
+      return result
+    } catch (error) { this.db.exec('ROLLBACK'); throw error }
+    finally { this.joined = false }
+  }
   private read<T>(table: string, schema: z.ZodType<T>): T[] {
     return this.db.prepare(`SELECT data FROM ${table}`).all().map((row) => schema.parse(JSON.parse(JsonRow.parse(row).data)))
   }
@@ -55,12 +68,10 @@ export class SourceUpdateStore {
     this.db.prepare('INSERT INTO source_targets(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(targetKey(target.target), JSON.stringify(SourceTargetRecord.parse(target)))
   }
   saveDelivery(delivery: SourceDelivery): void {
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
+    this.together(() => {
       this.db.prepare('INSERT INTO source_deliveries(id,data) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data').run(delivery.id, JSON.stringify(SourceDelivery.parse(delivery)))
       for (const id of delivery.commentIds) this.db.prepare('INSERT OR IGNORE INTO source_delivery_comments(delivery_id,comment_id) VALUES (?,?)').run(delivery.id, id)
-      this.db.exec('COMMIT')
-    } catch (error) { this.db.exec('ROLLBACK'); throw error }
+    })
   }
   comments(itemId: string): StoredComment[] {
     return this.db.prepare('SELECT sequence,data FROM source_comments WHERE item_id=? ORDER BY sequence').all(itemId)
@@ -72,11 +83,9 @@ export class SourceUpdateStore {
     return row.last ?? 0
   }
   saveComments(itemId: string, comments: readonly SourceComment[]): void {
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
+    this.together(() => {
       const insert = this.db.prepare('INSERT INTO source_comments(item_id,external_id,data) VALUES (?,?,?) ON CONFLICT(item_id,external_id) DO UPDATE SET data=excluded.data')
       for (const comment of comments) insert.run(itemId, comment.id, JSON.stringify(SourceComment.parse(comment)))
-      this.db.exec('COMMIT')
-    } catch (error) { this.db.exec('ROLLBACK'); throw error }
+    })
   }
 }

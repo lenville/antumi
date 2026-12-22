@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { teamCallsWaitingOnUser, type Squad, type SquadCall } from '@antumi/protocol'
 import { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryStore } from './agent-memory-store'
@@ -206,6 +206,20 @@ describe('a chat invoking a team', () => {
     calls.tick()
     await calls.reconcile()
     expect(squads.runs(call.taskId)[0]?.permissionMode).toBe('acceptEdits')
+  })
+  it('tries again to take its team along when the switch failed', async () => {
+    const call = await dispatch()
+    await waitFor(() => store.get(call.id).state === 'running')
+    const run = () => squads.runs(call.taskId)[0]!
+    vi.spyOn(console, 'error').mockImplementationOnce(() => {})
+    const failing = vi.spyOn(squads, 'setPermissionMode').mockRejectedValueOnce(new Error('busy'))
+    await chats.setOption(parentId, 'permissionMode', 'ask')
+    await waitFor(() => failing.mock.calls.length === 1)
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(store.get(call.id).permissionMode).not.toBe('ask')
+    calls.tick()
+    await waitFor(() => run().permissionMode === 'ask')
+    await waitFor(() => store.get(call.id).permissionMode === 'ask')
   })
   it('leaves a developer with a mode of its own in it as the calling conversation switches', async () => {
     squad = await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.capability === 'develop' ? { ...member, permissionMode: 'ask' } : member) })

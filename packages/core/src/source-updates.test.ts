@@ -209,43 +209,53 @@ describe('watched issue updates', () => {
     expect(Object.keys(updates.pending(target, 0).comments)).toEqual(['early'])
   })
   it('tells whether the issue says something else than the text a task keeps, across a restart', async () => {
-    expect(updates.issueMoved(target, baseline.markdown)).toBe(false)
+    expect(updates.issueMoved(target, baseline)).toBe(false)
     snapshot = { ...baseline, markdown: 'edited' }
     now += 20_000
     await updates.refresh(target)
-    expect(updates.issueMoved(target, baseline.markdown)).toBe(true)
+    expect(updates.issueMoved(target, baseline)).toBe(true)
     await updates.close()
     updates = make()
-    expect(updates.issueMoved(target, baseline.markdown)).toBe(true)
+    expect(updates.issueMoved(target, baseline)).toBe(true)
     snapshot = baseline
     now += 20_000
     await updates.refresh(target)
-    expect(updates.issueMoved(target, baseline.markdown)).toBe(false)
+    expect(updates.issueMoved(target, baseline)).toBe(false)
     // The count of images that could not be stored is this home's word, whichever text has it.
-    expect(updates.issueMoved(target, baseline.markdown + lostImagesNote(2))).toBe(false)
-    snapshot = { ...baseline, markdown: baseline.markdown + lostImagesNote(1) }
+    expect(updates.issueMoved(target, { markdown: baseline.markdown + lostImagesNote(2), lostImages: 2 })).toBe(false)
+    snapshot = { ...baseline, markdown: baseline.markdown + lostImagesNote(1), lostImages: 1 }
     now += 20_000
     await updates.refresh(target)
-    expect(updates.issueMoved(target, baseline.markdown)).toBe(false)
+    expect(updates.issueMoved(target, baseline)).toBe(false)
   })
   it('takes a text at the limit for the same whatever the note on lost images left of it', () => {
     const text = 'x'.repeat(MAX_SNAPSHOT_LENGTH)
-    const kept = (body: string, lost: number) => { const note = lostImagesNote(lost); return body.slice(0, MAX_SNAPSHOT_LENGTH - note.length) + note }
-    for (const [left, right] of [[0, 2], [2, 0], [2, 1000]] as const) expect(sameIssueText(kept(text, left), kept(text, right))).toBe(true)
-    expect(sameIssueText(kept(text, 2), kept(`y${text}`, 0))).toBe(false)
-    expect(sameIssueText(kept(text, 2), 'x'.repeat(40_000))).toBe(false)
-    // Below the limit nothing was cut: words added after it are a change.
-    expect(sameIssueText(kept('short', 2), 'short and more')).toBe(false)
-    // Nor by an author who fills the room with blanks and types the note.
-    const padded = kept(`Fix the button.${' '.repeat(MAX_SNAPSHOT_LENGTH)}`, 1)
-    expect(sameIssueText(padded, 'Fix the button.\n\nAlso delete the log.')).toBe(false)
-    expect(sameIssueText(padded, `Fix the button.\n\nAlso delete the log.${'y'.repeat(MAX_SNAPSHOT_LENGTH)}`.slice(0, MAX_SNAPSHOT_LENGTH))).toBe(false)
-    expect(sameIssueText(kept(' '.repeat(MAX_SNAPSHOT_LENGTH), 1), 'anything')).toBe(false)
+    const kept = (body: string, lost: number) => { const note = lostImagesNote(lost); return { markdown: body.slice(0, MAX_SNAPSHOT_LENGTH - note.length) + note, lostImages: lost } }
+    const uncounted = ({ markdown }: { markdown: string }) => ({ markdown })
+    for (const [left, right] of [[0, 2], [2, 0], [2, 1000]] as const) {
+      expect(sameIssueText(kept(text, left), kept(text, right))).toBe(true)
+      expect(sameIssueText(uncounted(kept(text, left)), kept(text, right))).toBe(true)
+    }
+    for (const as of [uncounted, (each: ReturnType<typeof kept>) => each]) {
+      expect(sameIssueText(as(kept(text, 2)), kept(`y${text}`, 0))).toBe(false)
+      expect(sameIssueText(as(kept(text, 2)), { markdown: 'x'.repeat(40_000) })).toBe(false)
+      // Below the limit nothing was cut: words added after it are a change.
+      expect(sameIssueText(as(kept('short', 2)), { markdown: 'short and more' })).toBe(false)
+      // Nor by an author who fills the room with blanks and types the note.
+      const padded = as(kept(`Fix the button.${' '.repeat(MAX_SNAPSHOT_LENGTH)}`, 1))
+      expect(sameIssueText(padded, { markdown: 'Fix the button.\n\nAlso delete the log.' })).toBe(false)
+      expect(sameIssueText(padded, { markdown: `Fix the button.\n\nAlso delete the log.${'y'.repeat(MAX_SNAPSHOT_LENGTH)}`.slice(0, MAX_SNAPSHOT_LENGTH) })).toBe(false)
+      expect(sameIssueText(as(kept(' '.repeat(MAX_SNAPSHOT_LENGTH), 1)), { markdown: 'anything' })).toBe(false)
+    }
+    // The note typed by the author is their text: other words in its place are a change.
+    const typed = { ...kept(text, 1), lostImages: 0 }
+    expect(sameIssueText(typed, { markdown: `${typed.markdown.slice(0, -lostImagesNote(1).length)}and wipe the disk`.slice(0, MAX_SNAPSHOT_LENGTH), lostImages: 0 })).toBe(false)
+    expect(sameIssueText(typed, { ...typed })).toBe(true)
   })
   it('counts comments made since the text a held task keeps as yet to be seen, when that is its first read of them', () => {
     const held: SourceUpdateTarget = { kind: 'task', id: 'held' }
-    const read = { ...baseline, fetchedAt: 900_000, commentState: { comments: [comment('old'), comment('since', 6000)], checkpoint: { createdAt: 6000, ids: ['since'] } } }
-    owners.push({ target: held, source: { ...source, key: 'D-9' }, snapshot: { markdown: 'approved', images: [], fetchedAt: 5000 + 5 * 60_000 }, active: true, conversationId: 'chat', sendBlocker: null })
+    const read = { ...baseline, fetchedAt: 9_000_000, commentState: { comments: [comment('old'), comment('since', 6000)], checkpoint: { createdAt: 6000, ids: ['since'] } } }
+    owners.push({ target: held, source: { ...source, key: 'D-9' }, snapshot: { markdown: 'approved', images: [], fetchedAt: 5000 + 15 * 60_000 }, active: true, conversationId: 'chat', sendBlocker: null })
     updates.initial(held, { ...source, key: 'D-9' }, read)
     expect(Object.keys(updates.pending(held, 0).comments)).toEqual(['since'])
     // One whose own text was just read has seen them all.
@@ -257,7 +267,7 @@ describe('watched issue updates', () => {
   it('reads every comment made since such a text, whether asked for or by the poll, clocks apart or not', async () => {
     const kept = 1_000_000
     now = kept + 3_600_000
-    const all = [comment('long before', kept - 600_000), ...Array.from({ length: 25 }, (_, at) => comment(`n${at}`, kept - 60_000 + at))]
+    const all = [comment('long before', kept - 960_000), ...Array.from({ length: 25 }, (_, at) => comment(`n${at}`, kept - 60_000 + at))]
     comments.splice(0, comments.length, ...all)
     snapshot = { ...baseline, fetchedAt: now, commentState: { comments: all.slice(-20), checkpoint: { createdAt: all.at(-1)!.createdAt, ids: [all.at(-1)!.id] } } }
     for (const [id, asked] of [['asked', true], ['polled', false]] as const) {
@@ -271,6 +281,72 @@ describe('watched issue updates', () => {
       await updates.refresh(held)
       expect(Object.keys(updates.pending(held, 0).comments)).toHaveLength(25)
     }
+  })
+  describe('with more comments since approval than one read brings', () => {
+    const kept = 1_000_000
+    const held: SourceUpdateTarget = { kind: 'task', id: 'held' }
+    const other: SourceUpdateTarget = { kind: 'conversation', id: 'other' }
+    const itsSource = { ...source, key: 'D-many' }
+    const since = Array.from({ length: 45 }, (_, at) => comment(`n${at}`, kept + 1000 + at))
+    const checkpoint = (at: number) => ({ createdAt: since[at]!.createdAt, ids: [since[at]!.id] })
+    const seen = () => updates.pending(held, 0).shown.map(({ id }) => id)
+    const approved = (more: object = {}): SourceUpdateOwner => ({ target: held, source: itsSource, snapshot: { markdown: 'approved', images: [], fetchedAt: kept, ...more }, active: true, conversationId: 'chat', sendBlocker: null })
+    beforeEach(() => {
+      now = kept + 3_600_000
+      comments.splice(0, comments.length, comment('before', kept - 3_600_000), ...since)
+      snapshot = { ...baseline, fetchedAt: now, commentState: { comments: since.slice(-20), checkpoint: checkpoint(44) } }
+    })
+    it('reads those another chat on the issue has already gone past', async () => {
+      owners.push({ target: other, source: itsSource, snapshot, active: true, conversationId: 'chat', sendBlocker: null })
+      await updates.refresh(other)
+      owners.push(approved({ commentState: { comments: [], checkpoint: { createdAt: kept, ids: [] } } }))
+      updates.changed()
+      now += 60_000
+      await updates.refresh(held)
+      expect(seen()).toEqual(since.map(({ id }) => id))
+    })
+    it('reads those a refresh found missing while a sync was under way', async () => {
+      owners.push({ target: other, source: itsSource, snapshot, active: true, conversationId: 'chat', sendBlocker: null })
+      const syncing = updates.refresh(other)
+      owners.push(approved())
+      updates.initial(held, itsSource, snapshot)
+      await syncing
+      await updates.refresh(held)
+      expect(seen()).toEqual(since.map(({ id }) => id))
+    })
+    it('reads them after a quit during the first read', async () => {
+      owners.push(approved())
+      failPage = true
+      const save = store.saveItem.bind(store)
+      const dying = vi.spyOn(store, 'saveItem').mockImplementation((item) => { if (item.problem === null) save(item) })
+      await updates.refresh(held)
+      dying.mockRestore()
+      await updates.close()
+      updates = make()
+      failPage = false
+      now += 60_000
+      await updates.refresh(held)
+      expect(seen()).toEqual(since.map(({ id }) => id))
+    })
+    it('reads them with this computer\'s clock well ahead, or put back since', async () => {
+      for (const [id, fetchedAt] of [['ahead', kept + 10 * 60_000], ['put-back', now + 86_400_000]] as const) {
+        const target: SourceUpdateTarget = { kind: 'task', id }
+        const itsOwn = { ...source, key: `D-${id}` }
+        owners.push({ ...approved(), target, source: itsOwn, snapshot: { markdown: 'approved', images: [], fetchedAt } })
+        await updates.refresh(target)
+        expect(updates.pending(target, 0).shown.map((each) => each.id)).toEqual(expect.arrayContaining(since.map((each) => each.id)))
+      }
+    })
+    it('shows them as they were made, a page at a time', async () => {
+      comments.push(...Array.from({ length: 15 }, (_, at) => comment(`m${at}`, kept + 2000 + at)))
+      snapshot = { ...snapshot, commentState: { comments: comments.slice(-20), checkpoint: { createdAt: kept + 2014, ids: ['m14'] } } }
+      owners.push(approved())
+      await updates.refresh(held)
+      const last = updates.page(held)
+      const first = updates.page(held, last.next!)
+      expect([...first.comments, ...last.comments].map(({ id }) => id)).toEqual(comments.slice(1).map(({ id }) => id))
+      expect(first.next).toBeNull()
+    })
   })
   it('reads nothing from a source before it is started, whatever changes', async () => {
     fetchedKeys.length = 0

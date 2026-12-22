@@ -14,6 +14,7 @@ import {
   type Squad as Team
 } from '@antumi/protocol'
 import { ConfigImportStore, ConfigTransferService } from './config-transfer'
+import type { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { ChatCommandStore } from './chat-commands'
 import { CredentialStore } from './credential-store'
@@ -55,6 +56,7 @@ function harness(version = 'test') {
   const profiles = {
     list: () => profileStore.list(),
     saved: (id: string) => profileStore.find(id),
+    channelRefusal: (_fields: Pick<AgentProfileFields, 'agent' | 'audience' | 'capability'>, _id?: string): ReturnType<AgentProfileService['channelRefusal']> => null,
     groups: () => profileStore.groups(),
     saveGroup: (name: string) => profileStore.saveGroup(name),
     save: (fields: AgentProfileFields, id?: string, groupId?: string | null, options: { createWithId?: boolean } = {}): Profile =>
@@ -639,6 +641,65 @@ describe('portable config transfer', () => {
     expect(messages(h, file, dev.id, 'conflict')).toEqual([])
     file.agents = [both[1]!, both[0]!]
     expect(messages(h, file, dev.id, 'conflict')).toHaveLength(1)
+    // A new one named as one of here that the file renames only after it.
+    both[0]!.fields.name = 'Other'
+    both[1]!.fields.name = 'Old dev'
+    const fresh = '88888888-8888-4888-8888-888888888888'
+    file.squads = []
+    file.agents = [{ ...both[1]!, sourceId: fresh, fields: { ...both[1]!.fields, name: 'Dev' } }, both[1]!]
+    expect(messages(h, file, fresh, 'conflict')).toEqual([expect.stringContaining('已经用了这个名字')])
+    file.agents.reverse()
+    expect(messages(h, file, fresh, 'conflict')).toEqual([])
+  })
+
+  it('says an agent on a chat platform would be refused, and holds the import to what it said', async () => {
+    const h = harness()
+    const dev = h.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop', permissions: { mode: 'ask' }, audience: 'both' })
+    const team = await h.team.create({ name: 'Here', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '' }, { id: DEV, name: 'Dev', profileId: dev.id, agent: 'claude', capability: 'develop', role: '' }
+    ] })
+    const file = h.service.export(['agents', 'squads'])
+    file.agents[0]!.fields.audience = 'user'
+    file.agents[0]!.fields.permissions = {}
+    let connected = true
+    h.profiles.channelRefusal = (fields, id) => connected && id === dev.id && fields.audience === 'user' ? 'profile-has-channels' : null
+    const { token, items } = h.service.preview(JSON.stringify(file))
+    // It stays as it is, so neither it nor its team is said to change.
+    expect(items.map(({ sourceId, notes }) => [sourceId, notes.map(({ code }) => code)])).toEqual([[dev.id, ['conflict']], [team.id, ['dependency-missing']]])
+    connected = false
+    await expect(h.service.import({ token })).rejects.toMatchObject({ reason: 'config-transfer-preview-stale' })
+  })
+
+  it('names a team here that stays because its agent in the file is refused', async () => {
+    const h = harness()
+    const dev = h.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop', permissions: { mode: 'ask' } })
+    const lead = h.profiles.save({ name: 'Lead', agent: 'claude', permissions: { mode: 'ask' } })
+    h.profiles.save({ name: 'Taken', agent: 'claude' })
+    const team = await h.team.create({ name: 'Here', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', profileId: lead.id, agent: 'claude', capability: 'readOnly', role: '' }, { id: DEV, name: 'Dev', profileId: dev.id, agent: 'claude', capability: 'develop', role: '' }
+    ] })
+    const file = h.service.export(['agents', 'squads'])
+    const entry = (id: string) => file.agents.find((agent) => agent.sourceId === id)!
+    file.agents = [entry(dev.id), entry(lead.id)]
+    entry(lead.id).fields.name = 'Taken'
+    entry(dev.id).fields.permissions = {}
+    entry(dev.id).fields.delegationMode = null
+    file.squads[0]!.fields.members[1] = { id: DEV, name: 'Dev', agent: 'claude', model: null, effort: null, capability: 'develop', role: '', permissionMode: 'ask' }
+    expect(messages(h, file, dev.id, 'permission-change')).toContainEqual(expect.stringMatching(/团队「Here」.*：Lead、Dev$/))
+    // Named by its id here, which an earlier import gave the file's: left out all the same.
+    const away = '99999999-9999-4999-8999-999999999999'
+    h.registry.set('agents', away, lead.id, 'Lead')
+    entry(lead.id).sourceId = away
+    expect(messages(h, file, team.id, 'dependency-missing')).toEqual([expect.stringContaining('也不会导入')])
+    const { token } = h.service.preview(JSON.stringify(file))
+    const save = h.profiles.save.bind(h.profiles)
+    h.profiles.save = (fields, id, ...rest) => {
+      if (fields.name === 'Taken') throw new Error('profile-name-taken')
+      return save(fields, id, ...rest)
+    }
+    const result = await h.service.import({ token })
+    expect(result.failed.map(({ category }) => category).sort()).toEqual(['agents', 'squads'])
+    expect(h.team.list()[0]?.members[1]?.profileId).toBe(dev.id)
   })
 
   it('says an agent coordinates only where a save would leave it so', () => {
