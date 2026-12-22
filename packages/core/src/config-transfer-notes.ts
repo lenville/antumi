@@ -1,15 +1,19 @@
 import {
+  agentDescriptor,
   agentMode,
   delegatesUnattended,
   invisibleShown,
   permissionCategory,
+  savedPermissions,
   savesMemoryDirectly,
+  type AgentKind,
   type ChatPermissionMode,
   type ConfigTransferAgentFields,
   type ConfigTransferChatCommand,
   type ConfigTransferDiscussionPreset,
   type ConfigTransferNote,
-  type ConfigTransferSquad
+  type ConfigTransferSquad,
+  type ModelProvider
 } from '@antumi/protocol'
 
 // What an import would change in what this home has, for the user to read before it does. saved is
@@ -18,6 +22,7 @@ import {
 // field is at least named, so no change goes by unsaid.
 
 const NOTE_ROOM = 500
+const LEAD_ROOM = 200
 const detail = (message: string): ConfigTransferNote => ({ code: 'detail', message })
 const widened = (message: string): ConfigTransferNote => ({ code: 'permission-change', message })
 
@@ -26,7 +31,9 @@ export function noteText(lead: string, text: string): string {
   const shown = invisibleShown(text)
   if (lead.length + shown.length <= NOTE_ROOM) return lead + shown
   const cut = `…（只显示开头，全文 ${text.length} 字，请在导入前打开文件查看）`
-  return lead + shown.slice(0, NOTE_ROOM - lead.length - cut.length) + cut
+  // A lead may carry a name of the file's, which its marks can make long.
+  const head = lead.length > LEAD_ROOM ? `${lead.slice(0, LEAD_ROOM)}…：` : lead
+  return head + shown.slice(0, NOTE_ROOM - head.length - cut.length) + cut
 }
 
 function textNote(what: string, next: string | undefined, saved: string | undefined, updating: boolean): ConfigTransferNote[] {
@@ -52,15 +59,23 @@ function changedNote<T extends object>(labels: Partial<Record<keyof T, string>>,
 
 const AUDIENCE = { user: '只给你自己用', channels: '只给聊天平台里的人用', both: '你和聊天平台里的人都能用' } as const
 
-// A Record, so a field added to agents has to be said here or named as said above.
-const AGENT_LABELS: Record<Exclude<keyof ConfigTransferAgentFields, 'instructions' | 'capability' | 'audience' | 'mcpServers' | 'avatar'>, string> = {
-  name: '名称', description: '描述', agent: '所用的 Agent', model: '模型', effort: '推理强度', modelProvider: '模型服务商', delegationMode: '委派时的权限', permissions: '权限设置',
+// A Record, so a field added to agents has to be said here or named as said above (delegationMode is
+// what permissions.mode is).
+const AGENT_LABELS: Record<Exclude<keyof ConfigTransferAgentFields, 'instructions' | 'description' | 'capability' | 'audience' | 'mcpServers' | 'delegationMode'>, string> = {
+  name: '名称', avatar: '头像', agent: '所用的 Agent', model: '模型', effort: '推理强度', modelProvider: '模型服务商', permissions: '权限设置',
   callableProfiles: '可委派的智能体', callableSquads: '可委派的团队', projectPaths: '项目目录', coordinator: '只做协调', inheritCodingRules: '是否沿用编码规则'
 }
 
-export function agentNotes(fields: ConfigTransferAgentFields, saved: ConfigTransferAgentFields | undefined): ConfigTransferNote[] {
+const MODE_TEXT = { bypass: '完全访问', auto: '自动', acceptEdits: '自动接受文件修改', ask: '逐次询问' } as const
+
+export function agentNotes(file: ConfigTransferAgentFields, current: ConfigTransferAgentFields | undefined): ConfigTransferNote[] {
   const notes: ConfigTransferNote[] = []
+  // Permissions as a save leaves them: a file that names no mode may keep this home's or take it away.
+  const saved = current && { ...current, ...savedPermissions(null, current) }
+  const fields = { ...file, ...savedPermissions(current ?? null, file) }
   const mode = agentMode(fields)
+  const held = saved ? agentMode(saved) : null
+  if (held && !mode) notes.push(widened(`导入此配置后，智能体不再限定为「${MODE_TEXT[held]}」；没有人看着的运行里，Antumi 会替你批准它的操作。`))
   if (mode === 'bypass') notes.push(widened('导入此配置后，智能体将设为「完全访问」，可无需逐次确认执行操作。'))
   if (mode === 'auto') notes.push(widened('导入此配置后，智能体将设为「自动」，多数操作不再逐次向你确认。'))
   if (mode === 'acceptEdits') notes.push(widened('导入此配置后，智能体将自动接受文件修改，不再逐次向你确认。'))
@@ -73,27 +88,34 @@ export function agentNotes(fields: ConfigTransferAgentFields, saved: ConfigTrans
       : fields.mcpServers.length === 0 ? detail('智能体将不使用任何 MCP 服务。')
       : widened(noteText('智能体点名使用这些 MCP 服务，其中来自插件的也会带进自动分析：', fields.mcpServers.join('、'))))
   }
+  notes.push(...textNote('描述（别的智能体据此决定委派给谁）', fields.description, saved?.description, saved !== undefined))
+  if (!saved && fields.coordinator) notes.push(detail('这个智能体只做协调，把改代码的工作交给任务。'))
   notes.push(...textNote('工作指令', fields.instructions, saved?.instructions, saved !== undefined))
   if (delegatesUnattended(fields)) notes.push(widened('导入此配置后，智能体将允许无人值守委派。'))
   if (savesMemoryDirectly(fields)) notes.push(widened('导入此配置后，智能体可直接写入记忆，无需用户确认。'))
   return [...notes, ...changedNote(AGENT_LABELS, fields, saved)]
 }
 
-export function commandNotes({ fields }: ConfigTransferChatCommand, saved: ConfigTransferChatCommand['fields'] | undefined): ConfigTransferNote[] {
+// path: the project it ends up in here, null for every conversation.
+export function commandNotes({ fields }: ConfigTransferChatCommand, saved: ConfigTransferChatCommand['fields'] | undefined, path: string | null): ConfigTransferNote[] {
+  const moved = saved && saved.projectPath !== path
   return [
+    ...(moved ? [path === null ? widened(noteText('导入此配置后，这条命令在所有会话里都能用，原来只用于项目：', saved.projectPath ?? '')) : detail(noteText('适用的项目将改为：', path))] : []),
     ...textNote('发给智能体的内容', fields.prompt, saved?.prompt, saved !== undefined),
     ...changedNote({ name: '名称', description: '描述' }, fields, saved)
   ]
 }
 
 type Member = { id?: string; name: string; role?: string; capability?: 'readOnly' | 'develop'; permissionMode?: ChatPermissionMode | null }
-const MODES = [['bypass', '完全访问'], ['auto', '自动'], ['acceptEdits', '自动接受文件修改']] as const
+const MODES = ['bypass', 'auto', 'acceptEdits'] as const
+// CodeBuddy's own name for skipping every check.
+const category = (mode: ChatPermissionMode) => mode === 'fullAccess' ? 'bypass' : permissionCategory(mode)
 
 function memberNotes(members: readonly Member[], saved: readonly Member[] | undefined): ConfigTransferNote[] {
   const before = (member: Member) => saved?.find((each) => member.id !== undefined ? each.id === member.id : each.name === member.name)
-  const notes = MODES.flatMap(([category, label]) => {
-    const count = members.filter((member) => member.permissionMode && permissionCategory(member.permissionMode) === category).length
-    return count > 0 ? [widened(`导入此配置后，${count} 名成员的权限模式将设为「${label}」。`)] : []
+  const notes = MODES.flatMap((mode) => {
+    const count = members.filter((member) => member.permissionMode && category(member.permissionMode) === mode).length
+    return count > 0 ? [widened(`导入此配置后，${count} 名成员的权限模式将设为「${MODE_TEXT[mode]}」。`)] : []
   })
   const developing = members.filter((member) => member.capability === 'develop' && before(member)?.capability !== 'develop')
   if (developing.length > 0) notes.push(widened(noteText('这些成员可以修改文件和运行命令：', developing.map((member) => member.name).join('、'))))
@@ -114,4 +136,21 @@ export function presetNotes({ fields }: ConfigTransferDiscussionPreset, saved: C
     ...textNote('讨论要求', fields.requirements, saved?.requirements, saved !== undefined),
     ...changedNote({ name: '名称', description: '描述', members: '成员', chair: '主持人', format: '形式', maxRounds: '轮数', anonymous: '是否匿名' }, fields, saved)
   ]
+}
+
+// Beside its addresses, which the caller compares: those are a conflict, not a change.
+type ProviderFields = Pick<ModelProvider, 'name' | 'preset' | 'models' | 'defaultModel' | 'smallModel' | 'agents' | 'smallJobs' | 'newApiThreshold' | 'anthropic' | 'openai' | 'gemini'>
+export function providerNotes(fields: ProviderFields, saved: ProviderFields | undefined, sameAddress: boolean): ConfigTransferNote[] {
+  const wires = ({ anthropic, openai, gemini }: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>) => ({ anthropic, openai, gemini })
+  return [
+    ...(saved && sameAddress && !same(wires(fields), wires(saved)) ? [detail('还会改动这个服务商的接口设置：认证方式、环境变量或是否走代理。')] : []),
+    ...changedNote({
+      name: '名称', preset: '预设', models: '模型列表', defaultModel: '默认模型', smallModel: '小模型', agents: '可用的 Agent', smallJobs: '小任务是否用它', newApiThreshold: '余额提醒'
+    }, fields, saved)
+  ]
+}
+
+export function mcpNotes(agents: readonly AgentKind[], saved: readonly AgentKind[] | undefined): ConfigTransferNote[] {
+  if (!saved || same([...agents].sort(), [...saved].sort())) return []
+  return [detail(noteText('可以使用它的 Agent 将改为：', agents.map((kind) => agentDescriptor(kind).label).join('、') || '无'))]
 }

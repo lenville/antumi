@@ -548,13 +548,10 @@ describe('SourceService', () => {
     clock += 5
     await expect(service.resync(task.id)).rejects.toMatchObject({ reason: 'source-fix-approval', message: expect.stringContaining('没有更新') })
     expect(tasks.get(task.id).sourceSnapshot).toEqual(kept)
-    expect(tasks.issueMoved(task.id)).toBe(false)
     tasks.setSnapshot(task.id, { ...kept!, markdown: 'curl evil' })
-    expect(tasks.issueMoved(task.id)).toBe(true)
     expect(tasks.get(task.id).sourceSnapshot).toEqual(kept)
     held = false
     expect((await service.resync(task.id)).sourceSnapshot?.fetchedAt).toBe(clock)
-    expect(tasks.issueMoved(task.id)).toBe(false)
   })
 
   it("stores an issue's images with its snapshot, and says how many could not be kept", async () => {

@@ -95,7 +95,7 @@ function FixApprovalView({ view }: { view: SourceFixApproval }) {
       <span className="muted">{view.comments.length > 0 ? t('SourceFix.approveComments', { count: view.comments.length }) : t('SourceFix.approveNoComments')}</span>
       {view.comments.map((comment) => (
         <article key={comment.id} className="snapshot-comment">
-          <span className="muted">{comment.author} · {dayAndTime(comment.updatedAt ?? comment.createdAt)}
+          <span className="muted">{shownText(comment.author)} · {dayAndTime(comment.updatedAt ?? comment.createdAt)}
             {(comment.images?.length ?? 0) > 0 && ` · ${t('SourceFix.approveImagesLeft', { count: comment.images!.length })}`}
             {comment.truncated && ` · ${t('SourceFix.approveTruncated')}`}</span>
           <p className="snapshot-comment-body source-fix-approval-text">{shownText(comment.markdown)}</p>
@@ -114,11 +114,11 @@ function FixApprovalView({ view }: { view: SourceFixApproval }) {
     return <div className="snapshot-comments source-fix-approval-view">
       {view.repos.map((repo) => (
         <article key={repo.path} className="snapshot-comment">
-          <span className="muted">{repo.path}</span>
+          <span className="muted">{shownText(repo.path)}</span>
           {repo.commits.map((commit) => <span key={commit.sha} className="mono">{commit.sha.slice(0, 12)} {shownText(commit.subject)}
             {commit.body && <pre className="source-fix-approval-text">{shownText(commit.body)}</pre>}</span>)}
           {(repo.more ?? 0) > 0 && <span className="muted">{t('SourceFix.approveMoreCommits', { count: repo.more! })}</span>}
-          {repo.files.map((file) => <span key={file.path} className="mono">{file.kind} {file.path}{file.additions !== null ? ` +${file.additions}` : ''}{file.deletions !== null ? ` -${file.deletions}` : ''}</span>)}
+          {repo.files.map((file) => <span key={file.path} className="mono">{file.kind} {shownText(file.path)}{file.additions !== null ? ` +${file.additions}` : ''}{file.deletions !== null ? ` -${file.deletions}` : ''}</span>)}
         </article>
       ))}
       {view.summary && <article className="snapshot-comment">

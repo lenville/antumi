@@ -545,18 +545,9 @@ export class TaskService {
 
   // Whether the issue copied into the task stays as the user approved it, whatever it says now.
   snapshotHeld(id: string): boolean { return !!this.investigationTasks?.frozen?.(this.get(id)) }
-  // Held tasks whose issue was read as saying something else since, for the user to be told; kept
-  // for this run of core, as the next sync finds it again.
-  private readonly issueMoves = new Set<string>()
-  issueMoved(id: string): boolean { return this.issueMoves.has(id) }
   setSnapshot(id: string, snapshot: SourceSnapshot, sourceOnly = false): Task {
     const task = this.get(id)
-    if (this.snapshotHeld(id)) {
-      if (snapshot.markdown.trim() === (task.sourceSnapshot?.markdown.trim() ?? '')) this.issueMoves.delete(id)
-      else this.issueMoves.add(id)
-      return task
-    }
-    this.issueMoves.delete(id)
+    if (this.snapshotHeld(id)) return task
     const updated = this.store.update(task.id, { sourceSnapshot: snapshot })
     this.emit({ type: 'changed', task: updated, ...(sourceOnly ? { sourceOnly: true } : {}) })
     return updated

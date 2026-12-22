@@ -421,6 +421,58 @@ describe('portable config transfer', () => {
     expect(prompt?.length).toBeLessThanOrEqual(500)
   })
 
+  it('warns of a member that skips every check under its agent\'s own name for it', async () => {
+    const h = harness()
+    const preset = h.presetService.save({ name: 'Panel', chair: 0, members: [{ agent: 'codebuddy', name: 'One' }, { agent: 'codebuddy', name: 'Two' }] })
+    const file = h.service.export(['discussionPresets'])
+    file.discussionPresets[0]!.fields.members[1]!.permissionMode = 'fullAccess'
+    for (const where of [h, harness()]) {
+      const notes = where.service.preview(JSON.stringify(file)).items.find((item) => item.sourceId === preset.id)?.notes
+      expect(notes).toContainEqual({ code: 'permission-change', message: expect.stringMatching(/1 名成员.*「完全访问」/) })
+    }
+  })
+
+  it('warns when a file takes away the mode an agent is held to', async () => {
+    const h = harness()
+    const agent = h.profiles.save({ name: 'Careful', agent: 'claude', permissions: { mode: 'ask' } })
+    const file = h.service.export(['agents'])
+    delete file.agents[0]!.fields.permissions
+    file.agents[0]!.fields.delegationMode = null
+    const notes = h.service.preview(JSON.stringify(file)).items.find((item) => item.sourceId === agent.id)?.notes
+    expect(notes).toContainEqual({ code: 'permission-change', message: expect.stringContaining('不再限定为「逐次询问」') })
+  })
+
+  it('names what an update of a provider, a server or a command\'s project changes', async () => {
+    const h = harness()
+    const { content } = await seedSource(h)
+    const file = JSON.parse(content) as ReturnType<typeof h.service.export>
+    const notes = (category: string) => h.service.preview(JSON.stringify(file)).items.filter((item) => item.category === category).flatMap((item) => item.notes.map((note) => note.message))
+    expect(notes('modelProviders').filter((message) => message.startsWith('还会改动'))).toEqual([])
+    file.modelProviders[0]!.models[0]!.label = 'Other'
+    file.modelProviders[0]!.anthropic!.auth = file.modelProviders[0]!.anthropic!.auth === 'api_key' ? 'auth_token' : 'api_key'
+    file.mcpServers[0]!.agents = ['codex']
+    file.chatCommands[0]!.fields.projectPath = null
+    expect(notes('modelProviders')).toEqual(expect.arrayContaining([expect.stringContaining('认证方式'), '还会改动：模型列表。']))
+    expect(notes('mcpServers')).toContainEqual(expect.stringMatching(/^可以使用它的 Agent 将改为：Codex/))
+    expect(notes('chatCommands')).toContainEqual(expect.stringMatching(/所有会话里都能用.*source.project/))
+    // A preset runs at its own addresses, whatever the file says.
+    file.modelProviders[0]!.preset = 'deepseek'
+    const item = h.service.preview(JSON.stringify(file)).items.find((each) => each.category === 'modelProviders')
+    expect(item?.action).toBe('conflict')
+    expect(item?.notes.map((note) => note.message).join()).toContain('deepseek.com')
+  })
+
+  it('keeps a note within its room however its names read once their marks are shown', async () => {
+    const h = harness()
+    await h.team.create({ name: 'Team', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '' },
+      { id: DEV, name: '\u202e'.repeat(60), agent: 'claude', capability: 'develop', role: 'x'.repeat(600) }
+    ] })
+    const notes = harness().service.preview(JSON.stringify(h.service.export(['squads']))).items[0]?.notes ?? []
+    expect(notes.length).toBeGreaterThan(1)
+    expect(notes.every((note) => note.message.length <= 500)).toBe(true)
+  })
+
   it('keeps references to entries the file does not carry, found by their original ids', async () => {
     const source = harness()
     const seeded = await seedSource(source)

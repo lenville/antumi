@@ -42,20 +42,30 @@ describe('the window a popup gets', () => {
       workArea,
       partition: 'persist:antumi-browser'
     })
-    expect(options).toMatchObject({ webContents: 'made', width: 500, height: 600, x: 470, y: 150, show: false })
+    expect(options).toMatchObject({ webContents: 'made', width: 500, height: 600, x: 470, y: 150, minWidth: 320, minHeight: 320, show: false })
     for (const asked of ['title', 'frame', 'alwaysOnTop', 'kiosk', 'transparent']) expect(options).not.toHaveProperty(asked)
     expect(options.webPreferences).toMatchObject({ partition: 'persist:antumi-browser', sandbox: true, contextIsolation: true, nodeIntegration: false })
   })
 })
 
 describe('what a popup is called', () => {
+  const title = (origin: string, width = 520, url = 'https://elsewhere.example/') => popupTitle({ origin, url }, width)
+
   it('names the site whose page it holds, and none for a page of no site', () => {
-    expect(popupTitle('https://accounts.example.com')).toBe('https://accounts.example.com')
-    expect(popupTitle('http://localhost:3000')).toBe('http://localhost:3000')
-    for (const origin of ['null', '', 'file://']) expect(popupTitle(origin)).toBe('about:blank')
+    expect(title('https://accounts.example.com')).toBe('https://accounts.example.com')
+    expect(title('http://localhost:3000')).toBe('http://localhost:3000')
+    for (const origin of ['', 'file://']) expect(title(origin)).toBe('about:blank')
+    expect(title('null', 520, 'about:blank')).toBe('about:blank')
   })
 
-  it('keeps the end of a host too long to show, which is what says whose it is', () => {
-    expect(popupTitle('https://accounts.bank.example.com.a-long-enough-name.evil.example')).toMatch(/^https:\/\/….*\.evil\.example$/)
+  it('names a page its server sandboxes by its address, as it has no origin', () => {
+    expect(title('null', 520, 'https://evil.example/login')).toBe('https://evil.example')
+  })
+
+  it('keeps the end of a host the window has no room for, which is what says whose it is', () => {
+    const long = 'https://accounts.google.com.mmwwmm.co'
+    expect(title(long, 520)).toBe(long)
+    expect(title(long, 320)).toMatch(/^https:\/\/….*mmwwmm\.co$/)
+    expect(title('https://accounts.google.com', 320)).toBe('https://accounts.google.com')
   })
 })

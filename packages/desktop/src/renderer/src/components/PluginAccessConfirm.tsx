@@ -3,7 +3,7 @@ import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
 import { pluginName } from '../plugin-name'
 import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
-import { PluginAccessList } from './PluginAccessList'
+import { PluginAccessList, PluginContributionList } from './PluginAccessList'
 import { shownText } from './shown-text'
 
 // Installs a package the user picked after showing what it asks for, holding core to that package
@@ -25,7 +25,11 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
         message: t('PluginAccess.installBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode') }) + takesOver,
         confirm: t('PluginAccess.installConfirm'),
         // A package with code and no list says so; one of data alone has nothing to declare.
-        content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} />
+        content: <>
+          <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} />
+          {/* A core that does not list what a package brings still names its contributions. */}
+          {!inspection.brings && <PluginContributionList contributions={inspection.contributions ?? []} />}
+        </>
       })
   if (!confirmed) return null
   const shownAdded = added ?? inspection.brings
@@ -52,17 +56,18 @@ export async function installDevAfterReview(rpc: RpcConnection, path: string): P
 // does not list a package's MCP servers and the like: core names them once it has the package, and
 // they are asked about then. Null: the user declined.
 export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketEntry): Promise<PluginInfo | null> {
+  const name = shownText(entry.name)
   const confirmed = await askConfirm(isPinnedPluginEntry(entry)
     ? {
-        title: t('PluginAccess.installTitle', { name: entry.name }),
+        title: t('PluginAccess.installTitle', { name }),
         message: t('PluginMarket.pinnedBody', { version: entry.version, code: entry.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), at: entry.scanned.at }),
         confirm: t('PluginAccess.installConfirm'),
         content: <PluginAccessList access={entry.access} />
       }
-    : { title: t('PluginAccess.installTitle', { name: entry.name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
+    : { title: t('PluginAccess.installTitle', { name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
   if (!confirmed) return null
   const approval = isPinnedPluginEntry(entry) ? marketApproval(entry) : undefined
-  return withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess) }), askWidened(entry.name, 'first', isPinnedPluginEntry(entry) ? entry.version : ''))
+  return withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess) }), askWidened(name, 'first', isPinnedPluginEntry(entry) ? entry.version : ''))
 }
 
 function consent(approval: PluginApproval | undefined, acceptAccess: boolean) {

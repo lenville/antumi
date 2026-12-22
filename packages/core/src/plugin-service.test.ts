@@ -20,7 +20,7 @@ import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { TaskStore } from './task-store'
 import { createHash } from 'node:crypto'
-import { PetManifest, PLUGIN_ADDED_KINDS, PLUGIN_MARKET_INDEX_URL, PluginAccess, type PluginInstallSource } from '@antumi/protocol'
+import { PetManifest, PLUGIN_ADDED_KINDS, PLUGIN_MARKET_INDEX_URL, PluginAccess, type PluginInstallSource, type PluginWidenedRefusal } from '@antumi/protocol'
 import clayManifest from '../../desktop/src/renderer/src/assets/pets/clay-manifest.json'
 import { PetLibrary } from './pet-library'
 import { PluginPets } from './plugin-pets'
@@ -1111,6 +1111,17 @@ describe('plugin installation and activation', () => {
     await vi.waitFor(async () => expect((await readdir(base)).sort()).toEqual(['active.json', 'demo.source', 'not-a-plugin']))
     expect(await readdir(path.join(base, 'demo.source'))).toEqual(['1.0.0'])
     expect(plugins.list()[0]).toMatchObject({ version: '1.0.0', problem: null })
+  })
+
+  it('asks about all an unpinned market entry brings and reaches, as the market showed none of it', async () => {
+    await release('antumi.jira', 'jira', '1.0.0', { access: { network: ['https://a.example.com'] }, contributes: { chatCommands: [{ name: 'triage', description: 'Triage', prompt: 'Triage it' }] } })
+    const refusal = await plugins.installMarket('antumi.jira').then(() => null, (error: unknown) => error as { reason: string; message: string; payload: PluginWidenedRefusal })
+    expect(refusal).toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.0.0', added: { network: ['https://a.example.com'], chatCommands: ['triage'] } } })
+    // A client that would show no dialog is told what to do.
+    expect(refusal?.message).toMatch(/triage.*请先更新这台设备上的 Antumi/)
+    expect(plugins.list()).toEqual([])
+    const approval = { id: 'antumi.jira', version: '1.0.0', added: refusal!.payload.added, shows: [...PLUGIN_ADDED_KINDS] }
+    expect(await plugins.installMarket('antumi.jira', false, approval)).toMatchObject({ id: 'antumi.jira', version: '1.0.0' })
   })
 
   it('moves a plugin from the recommended list to the market path once the index pins it, rewriting nothing until it updates', async () => {

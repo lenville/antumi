@@ -365,7 +365,7 @@ export class ModelProviderStore {
   }
 }
 
-function endpointsOf(input: Pick<ModelProviderInput, 'preset' | 'anthropic' | 'openai' | 'gemini'>): Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'> {
+export function endpointsOf(input: Pick<ModelProviderInput, 'preset' | 'anthropic' | 'openai' | 'gemini'>): Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'> {
   return input.preset === 'custom'
     ? { anthropic: input.anthropic ?? null, openai: input.openai ?? null, gemini: input.gemini ?? null }
     : { anthropic: MODEL_PROVIDER_PRESETS[input.preset].anthropic, openai: MODEL_PROVIDER_PRESETS[input.preset].openai, gemini: null }

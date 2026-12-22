@@ -39,13 +39,13 @@ import {
   type SavedChatCommand,
   type Squad
 } from '@antumi/protocol'
-import { agentNotes, commandNotes, noteText, presetNotes, squadNotes } from './config-transfer-notes'
+import { agentNotes, commandNotes, mcpNotes, noteText, presetNotes, providerNotes, squadNotes } from './config-transfer-notes'
 import { writePrivateJson } from '@antumi/protocol/node'
 import type { AgentProfileService } from './agent-profile-service'
 import type { ChatCommandStore } from './chat-commands'
 import type { DiscussionPresetService } from './discussion-preset-service'
 import type { McpServerStore } from './mcp-servers'
-import type { ModelProviderStore } from './model-providers'
+import { endpointsOf, type ModelProviderStore } from './model-providers'
 import { Rejection } from './rejection'
 import type { SquadService } from './squad-service'
 
@@ -320,7 +320,7 @@ export class ConfigTransferService {
             targetId: plan.target?.id ?? null,
             ...(!plan.collision && !plan.usable ? { skipReason: 'path-missing' as const } : {}),
             notes: [
-              ...commandNotes(command, plan.target ? ChatCommandFields.parse(plan.target) : undefined),
+              ...commandNotes(command, plan.target ? ChatCommandFields.parse(plan.target) : undefined, plan.path),
               ...(plan.collision ? [{ code: 'path-conflict' as const, message: '多个命令会写入相同条目或占用同一项目内的名称，请调整路径映射或在本机处理重名。' }] : []),
               ...(!plan.usable
                 ? [{ code: 'path-missing' as const, message: '项目目录没有映射时会跳过这条命令。' }]
@@ -753,6 +753,7 @@ export class ConfigTransferService {
       const sameAddress = target !== null && addressesOf(target) === addressesOf(provider)
       const missing = missingHeaderCount(provider.headers, sameAddress ? target?.headers : undefined)
       if (!sameAddress) notes.push({ code: target ? 'conflict' : 'detail', message: target ? noteText('服务商地址不同。', `本机：${addressList(target)}；文件：${addressList(provider)}`) : noteText('地址：', addressList(provider)) })
+      notes.push(...providerNotes({ ...provider, ...endpointsOf(provider) }, target ?? undefined, sameAddress))
       if (missing) notes.push({ code: 'credential-missing', message: `有 ${missing} 项请求头只带名称，值要在这台电脑上填写。` })
       if (target?.hasKey && sameAddress) notes.push({ code: 'credential-preserved', message: '沿用这台电脑上已保存的 API Key。' })
       else if (target && !sameAddress) notes.push({ code: 'credential-missing', message: '服务商的地址变了，导入后要在这台电脑上重新填写 API Key。' })
@@ -762,6 +763,7 @@ export class ConfigTransferService {
       const server = bundle.mcpServers.find((entry) => entry.name === sourceId)
       if (!server) return notes
       notes.push({ code: 'detail', message: server.transport.type === 'stdio' ? noteText('命令：', [server.transport.command, ...server.transport.args].join(' ')) : noteText('地址：', withoutUserinfo(server.transport.url)) })
+      notes.push(...mcpNotes(server.agents, this.deps.mcp.list().find((entry) => entry.name === server.name)?.agents))
       const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
       if (keys.length) notes.push({ code: 'credential-missing', message: `有 ${keys.length} 项环境变量或请求头的值不会随配置文件过来。` })
       const local = match.action === 'conflict' ? this.deps.mcp.list().find((entry) => entry.name === server.name) ?? null : null
@@ -950,12 +952,17 @@ function withoutUserinfo(text: string): string {
   }
 }
 
-function addressList(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {
+// A provider's addresses as a save leaves them: a preset's are the preset's, whatever a file says.
+type Addressed = Pick<ModelProvider, 'preset' | 'anthropic' | 'openai' | 'gemini'>
+
+function addressList(addressed: Addressed): string {
+  const provider = endpointsOf(addressed)
   const urls = [provider.anthropic?.baseUrl, provider.openai?.chatUrl, provider.openai?.responsesUrl, provider.gemini?.baseUrl].filter((url) => url != null)
   return [...new Set(urls)].map(withoutUserinfo).join('、') || '未填写'
 }
 
-function addressesOf(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {
+function addressesOf(addressed: Addressed): string {
+  const provider = endpointsOf(addressed)
   return JSON.stringify([provider.anthropic?.baseUrl ?? null, provider.openai?.chatUrl ?? null, provider.openai?.responsesUrl ?? null, provider.gemini?.baseUrl ?? null])
 }
 

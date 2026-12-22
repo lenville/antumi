@@ -150,6 +150,12 @@ export class SourceUpdates {
     }
     this.emit()
   }
+  // Whether the issue, as last read, says something else than the text a task keeps of it.
+  issueMoved(target: SourceUpdateTarget, kept: string): boolean {
+    const record = this.store.target(target)
+    const now = record ? this.store.item(record.itemId)?.snapshot : null
+    return !!now && now.markdown.trim() !== kept.trim()
+  }
   private baseline(itemId: string, checkpoint: CommentCheckpoint): void {
     for (const target of this.store.targets().filter((target) => target.itemId === itemId && target.baseline === null && this.hooks.owners().some((owner) => key(owner.target) === key(target.target) && owner.active))) this.store.saveTarget({ ...target, baseline: checkpoint })
   }

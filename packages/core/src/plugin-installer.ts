@@ -19,7 +19,8 @@ const SWEEP_AFTER_MS = 30_000
 // What the user agreed to, as a call says it: an approval naming the package, or acceptAccess from a
 // client before approvals, which accepts what core last reported (or, kept: what a version on disk
 // adds). recommended: a client from before the market picked it off Antumi's own list, which asks nothing.
-type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean; recommended?: boolean }
+// unlisted: the market had no access list of it to show, so that is asked about too.
+type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean; recommended?: boolean; unlisted?: boolean }
 // A record this version cannot read still names its plugin, whose folders the sweep leaves alone.
 const UnreadRecord = z.object({ manifest: z.object({ id: z.string() }) })
 const STAGING = /^\.(?:install|inspect|check)-/
@@ -160,7 +161,7 @@ export class PluginInstaller {
       const entry = this.marketEntry(id, '这个插件不在插件市场中')
       this.refuseDevClash(id)
       const record = this.registry.find(id)
-      if (!isPinnedPluginEntry(entry)) return record ? this.listing.info(id) : this.installInner(this.recommendedSource(entry), id)
+      if (!isPinnedPluginEntry(entry)) return record ? this.listing.info(id) : this.installInner(this.recommendedSource(entry), id, { acceptAccess, approval, unlisted: true })
       if (record && !marketEntryFor(id, record.origin, [entry])) return this.listing.info(id)
       return this.installPinned(entry, { acceptAccess, approval })
     })
@@ -455,8 +456,12 @@ export class PluginInstaller {
   private checkWidening(current: Installed | undefined, next: PluginManifest, consent: Consent): void {
     if (consent.recommended) return
     const shows: readonly string[] = consent.approval?.shows ?? PLUGIN_ADDED_KINDS_BEFORE
-    const showsAll = PLUGIN_ADDED_KINDS.every((kind) => shows.includes(kind))
-    const added = current ? pluginAccessAdded(current.manifest, next) : showsAll ? pluginBrings(next) : pluginReaches(next)
+    // Nothing of an unlisted one was shown yet, so all of it is told first, whoever asks.
+    const untold = consent.unlisted && !consent.approval && !consent.acceptAccess
+    const showsAll = untold || PLUGIN_ADDED_KINDS.every((kind) => shows.includes(kind))
+    const reach = current ? pluginAccessAdded(current.manifest, next) : showsAll ? pluginBrings(next) : pluginReaches(next)
+    const listed = consent.unlisted && !current && next.access && !accessCovered({ ...NOTHING, ...next.access }, NOTHING) ? next.access : null
+    const added = listed ? { ...reach, ...listed } : reach
     if (!added) return
     const hidden = PLUGIN_ADDED_KINDS.filter((kind) => added[kind] && !shows.includes(kind))
     // Without an approval or a yes the client may be a current one yet to be told: it asks, and names what it shows.
@@ -468,9 +473,12 @@ export class PluginInstaller {
       : !current || consent.kept ? added
       : current.update?.latestVersion === next.version ? current.update.accessAdded : undefined
     if (seen && accessCovered(added, seen)) return
-    const payload: PluginWidenedRefusal = { version: next.version, added: current ? added : pluginBrings(next) ?? added }
-    const what = addedText(added, PLUGIN_ADDED_KINDS)
-    const why = current ? `需要更多访问权限${what && `（${what}）`}，请确认后再切换` : `还带有没有列给你看的内容（${what}），请确认后再安装`
+    // Told whole even where the client cannot list all of it: the message names what it leaves out.
+    const all = current ? added : { ...added, ...pluginBrings(next), ...listed }
+    const payload: PluginWidenedRefusal = { version: next.version, added: all }
+    const what = addedText(all, PLUGIN_ADDED_KINDS)
+    const unable = consent.approval || consent.acceptAccess ? '' : '。如果没有出现确认框，请先更新这台设备上的 Antumi'
+    const why = current ? `需要更多访问权限${what && `（${what}）`}，请确认后再切换` : `还带有没有列给你看的内容${what && `（${what}）`}，请确认后再安装${unable}`
     throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} ${why}`, undefined, payload)
   }
 
@@ -499,6 +507,7 @@ export class PluginInstaller {
 
 }
 
+const NOTHING: PluginAccessAdded = { antumi: [], network: [], files: [], processes: [] }
 const KIND_TEXT: Record<PluginAddedKind, string> = { code: '代码', mcpServers: 'MCP 服务', signInOrigins: '登录站点', env: '环境变量', skills: '技能', chatCommands: '斜杠命令' }
 // What a version adds of some kinds in a line, for a client that cannot list it: a few of each by name.
 function addedText(added: PluginAccessAdded, kinds: readonly PluginAddedKind[]): string {

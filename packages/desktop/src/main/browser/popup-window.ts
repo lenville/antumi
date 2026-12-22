@@ -49,16 +49,26 @@ export function popupBounds(features: string, parent: Rectangle | null, workArea
   }
 }
 
-// As much of a host as the narrowest popup's title bar shows.
-const TITLE_HOST = 32
+// What a title bar keeps for its buttons and the room beside them, and about how wide it draws a
+// letter of an address: the widest of the systems', so an estimate cuts sooner than the system does.
+const TITLE_MARGIN = 90
+function drawnWidth(text: string): number {
+  return [...text].reduce((sum, char) => sum + (/[mw]/.test(char) ? 12 : /[.:/ijl]/.test(char) ? 5 : 9), 0)
+}
 
 // What a popup's title bar says: the site whose page is in it, by its frame's own origin. A blank or
-// blob: page has that of the page that wrote it, wherever its opener has gone since. A host too long
-// to show loses its front, as its end is what says whose it is.
-export function popupTitle(origin: string): string {
-  if (!/^https?:\/\//i.test(origin) || !URL.canParse(origin)) return 'about:blank'
-  const { protocol, host } = new URL(origin)
-  return `${protocol}//${host.length > TITLE_HOST ? `…${host.slice(-TITLE_HOST)}` : host}`
+// blob: page has that of the page that wrote it, wherever its opener has gone since; one its server sandboxes has none, and
+// goes by its address. A host too long for the window loses its front, as its end is what says whose
+// it is, and the system would cut that.
+export function popupTitle({ origin, url }: { origin: string; url: string }, width: number): string {
+  const site = [origin, ...(origin === 'null' ? [url] : [])].find((each) => /^https?:\/\//i.test(each) && URL.canParse(each))
+  if (!site) return 'about:blank'
+  const { protocol, host } = new URL(site)
+  const room = width - TITLE_MARGIN - drawnWidth(`${protocol}//`)
+  if (drawnWidth(host) <= room) return `${protocol}//${host}`
+  let end = host
+  while (end.length > 1 && drawnWidth(`…${end}`) > room) end = end.slice(1)
+  return `${protocol}//…${end}`
 }
 
 // A window of its own on the session of the tab that opened it, so a login there is a login on the
@@ -76,6 +86,9 @@ export function popupWindowOptions(input: {
     // The page's contents, already made: a window without them would be cut off from its opener.
     ...('webContents' in input.inherited ? { webContents: input.inherited.webContents } : {}),
     ...popupBounds(input.features, input.parent, input.workArea),
+    // For the page's own resizing too, which would leave no title to read.
+    minWidth: MIN_POPUP,
+    minHeight: MIN_POPUP,
     show: false,
     autoHideMenuBar: true,
     webPreferences: {

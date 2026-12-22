@@ -50,7 +50,7 @@ async function checkRedirect(url: URL, resolve: Resolve): Promise<void> {
   const addresses = isIP(host) ? [host] : await resolve(host).catch(() => [])
   // Only a proxy may know the name, and what it leads to there cannot be told: the user can still
   // choose that address themselves.
-  if (addresses.length === 0) throw new Rejection('markdown-url-failed', `链接跳转到了 ${host}，这台电脑查不到它的地址，无法确认它不在内网，没有读取。如果信任它，请直接填写跳转后的链接`)
+  if (addresses.length === 0) throw new Rejection('markdown-url-failed', `链接跳转到了 ${host}，这台电脑查不到它的地址，无法确认它不在内网，没有读取。如果信任它，请直接填写跳转后的链接：${url.href.slice(0, 1000)}`)
   const allowed = (address: string) => publicNetworkAddress(address) || (!isIP(host) && /^198\.1[89]\./.test(address))
   if (!addresses.every(allowed)) throw new Rejection('markdown-url-failed', '链接跳转到了本机或内网地址，没有读取')
 }

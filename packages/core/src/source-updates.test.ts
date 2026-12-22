@@ -207,6 +207,20 @@ describe('watched issue updates', () => {
     expect(store.deliveries().find((delivery) => delivery.id === ready.id)?.state).toBe('cancelled')
     expect(Object.keys(updates.pending(target, 0).comments)).toEqual(['early'])
   })
+  it('tells whether the issue says something else than the text a task keeps, across a restart', async () => {
+    expect(updates.issueMoved(target, baseline.markdown)).toBe(false)
+    snapshot = { ...baseline, markdown: 'edited' }
+    now += 20_000
+    await updates.refresh(target)
+    expect(updates.issueMoved(target, baseline.markdown)).toBe(true)
+    await updates.close()
+    updates = make()
+    expect(updates.issueMoved(target, baseline.markdown)).toBe(true)
+    snapshot = baseline
+    now += 20_000
+    await updates.refresh(target)
+    expect(updates.issueMoved(target, baseline.markdown)).toBe(false)
+  })
   it('reads nothing from a source before it is started, whatever changes', async () => {
     fetchedKeys.length = 0
     updates.changed()
