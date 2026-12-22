@@ -31,6 +31,13 @@ describe('what a version adds beyond its list', () => {
     expect(view.brings.map((line) => line.text)).toEqual(['后台会带着你在 https://a.example 的登录状态发请求', '读取环境变量 TOKEN', '技能 skills/a：智能体会当作指令读取', '斜杠命令 /go'])
   })
 
+  it('shows where an address really leads, and marks nobody would see', () => {
+    const view = accessView({ ...empty, skills: ['skills/a\u200Bb'], mcpServers: [{ name: 'docs', url: 'https://аpi.github.com/mcp' }] })
+    const text = view.brings.map((line) => line.text).join('\n')
+    expect(text).toContain('https://xn--')
+    expect(text).toContain('skills/a⟦U+200B⟧b')
+  })
+
   it('lists code and MCP servers under their own heading, and nothing for a plain list', () => {
     expect(accessView(empty).brings).toEqual([])
     const view = accessView({ ...empty, code: true, mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }, { name: 'run' }] })

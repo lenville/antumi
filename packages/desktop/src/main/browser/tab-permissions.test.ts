@@ -13,6 +13,9 @@ describe('tabPermissionAllowed', () => {
       expect(tabPermissionAllowed(permission, true), permission).toBe(false)
     }
     expect(tabPermissionAllowed('fullscreen', false)).toBe(false)
+    // A popup's title bar is what says whose page it is.
+    expect(tabPermissionAllowed('fullscreen', true, true)).toBe(false)
+    expect(tabPermissionAllowed('clipboard-sanitized-write', true, true)).toBe(true)
   })
 })
 
@@ -157,7 +160,7 @@ describe('guardTabPermissions', () => {
     let handler: (contents: WebContents, permission: string, callback: (allowed: boolean) => void, details: Record<string, unknown>) => void = () => {}
     const tabSession = { setPermissionCheckHandler: () => {}, setPermissionRequestHandler: (each: typeof handler) => { handler = each } } as unknown as Session
     const asked: string[] = []
-    guardTabPermissions(tabSession, async (_contents, request) => { asked.push(request.mediaTypes?.join(',') ?? ''); return true })
+    guardTabPermissions(tabSession, () => false, async (_contents, request) => { asked.push(request.mediaTypes?.join(',') ?? ''); return true })
     const answer = (details: Record<string, unknown>) => new Promise<boolean>((resolve) => handler({ id: 1, getURL: () => 'https://a.test/' } as unknown as WebContents, 'media', resolve, { isMainFrame: true, requestingUrl: 'https://a.test/', ...details }))
     expect(await answer({ mediaTypes: [] })).toBe(false)
     expect(await answer({})).toBe(false)

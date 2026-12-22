@@ -1,0 +1,117 @@
+import {
+  agentMode,
+  delegatesUnattended,
+  invisibleShown,
+  permissionCategory,
+  savesMemoryDirectly,
+  type ChatPermissionMode,
+  type ConfigTransferAgentFields,
+  type ConfigTransferChatCommand,
+  type ConfigTransferDiscussionPreset,
+  type ConfigTransferNote,
+  type ConfigTransferSquad
+} from '@antumi/protocol'
+
+// What an import would change in what this home has, for the user to read before it does. saved is
+// what the entry becomes in place of, as an export of this home would write it; none for a new one.
+// Text agents take as instructions, and whatever widens what they may do, is said in full; any other
+// field is at least named, so no change goes by unsaid.
+
+const NOTE_ROOM = 500
+const detail = (message: string): ConfigTransferNote => ({ code: 'detail', message })
+const widened = (message: string): ConfigTransferNote => ({ code: 'permission-change', message })
+
+// What the file says, in a note: invisible characters shown, cut to what a note holds, saying so.
+export function noteText(lead: string, text: string): string {
+  const shown = invisibleShown(text)
+  if (lead.length + shown.length <= NOTE_ROOM) return lead + shown
+  const cut = `…（只显示开头，全文 ${text.length} 字，请在导入前打开文件查看）`
+  return lead + shown.slice(0, NOTE_ROOM - lead.length - cut.length) + cut
+}
+
+function textNote(what: string, next: string | undefined, saved: string | undefined, updating: boolean): ConfigTransferNote[] {
+  const text = next?.trim() ?? ''
+  if (text === (saved?.trim() ?? '')) return []
+  if (!text) return [detail(`${what}将清空。`)]
+  return [detail(noteText(`${what}${updating ? '将改为' : ''}：`, text))]
+}
+
+function plain(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(plain)
+  if (typeof value !== 'object' || value === null) return value ?? null
+  return Object.fromEntries(Object.entries(value).filter(([, each]) => each !== undefined && each !== null).sort(([a], [b]) => a < b ? -1 : 1).map(([key, each]) => [key, plain(each)]))
+}
+const same = (left: unknown, right: unknown) => JSON.stringify(plain(left)) === JSON.stringify(plain(right))
+
+// The labelled fields the file changes; one it leaves out keeps what is here.
+function changedNote<T extends object>(labels: Partial<Record<keyof T, string>>, next: T, saved: T | undefined): ConfigTransferNote[] {
+  if (!saved) return []
+  const changed = (Object.keys(labels) as Array<keyof T>).filter((key) => next[key] !== undefined && !same(next[key], saved[key]))
+  return changed.length > 0 ? [detail(`还会改动：${changed.map((key) => labels[key]).join('、')}。`)] : []
+}
+
+const AUDIENCE = { user: '只给你自己用', channels: '只给聊天平台里的人用', both: '你和聊天平台里的人都能用' } as const
+
+// A Record, so a field added to agents has to be said here or named as said above.
+const AGENT_LABELS: Record<Exclude<keyof ConfigTransferAgentFields, 'instructions' | 'capability' | 'audience' | 'mcpServers' | 'avatar'>, string> = {
+  name: '名称', description: '描述', agent: '所用的 Agent', model: '模型', effort: '推理强度', modelProvider: '模型服务商', delegationMode: '委派时的权限', permissions: '权限设置',
+  callableProfiles: '可委派的智能体', callableSquads: '可委派的团队', projectPaths: '项目目录', coordinator: '只做协调', inheritCodingRules: '是否沿用编码规则'
+}
+
+export function agentNotes(fields: ConfigTransferAgentFields, saved: ConfigTransferAgentFields | undefined): ConfigTransferNote[] {
+  const notes: ConfigTransferNote[] = []
+  const mode = agentMode(fields)
+  if (mode === 'bypass') notes.push(widened('导入此配置后，智能体将设为「完全访问」，可无需逐次确认执行操作。'))
+  if (mode === 'auto') notes.push(widened('导入此配置后，智能体将设为「自动」，多数操作不再逐次向你确认。'))
+  if (mode === 'acceptEdits') notes.push(widened('导入此配置后，智能体将自动接受文件修改，不再逐次向你确认。'))
+  if (fields.capability === 'develop' && saved?.capability !== 'develop') notes.push(widened(saved ? '导入此配置后，智能体将从只读变成可以修改文件和运行命令。' : '这个智能体可以修改文件和运行命令。'))
+  if (saved?.capability === 'develop' && fields.capability !== 'develop') notes.push(detail('智能体将改为只读。'))
+  const audience = fields.audience ?? 'user'
+  if (audience !== (saved?.audience ?? 'user')) notes.push(audience === 'user' ? detail(`智能体将改为${AUDIENCE.user}。`) : widened(`导入此配置后，智能体${AUDIENCE[audience]}。`))
+  if (fields.mcpServers !== undefined && !same(fields.mcpServers, saved?.mcpServers)) {
+    notes.push(fields.mcpServers === null ? widened('智能体将不再限定 MCP 服务，可以使用这台电脑上所有已启用的服务。')
+      : fields.mcpServers.length === 0 ? detail('智能体将不使用任何 MCP 服务。')
+      : widened(noteText('智能体点名使用这些 MCP 服务，其中来自插件的也会带进自动分析：', fields.mcpServers.join('、'))))
+  }
+  notes.push(...textNote('工作指令', fields.instructions, saved?.instructions, saved !== undefined))
+  if (delegatesUnattended(fields)) notes.push(widened('导入此配置后，智能体将允许无人值守委派。'))
+  if (savesMemoryDirectly(fields)) notes.push(widened('导入此配置后，智能体可直接写入记忆，无需用户确认。'))
+  return [...notes, ...changedNote(AGENT_LABELS, fields, saved)]
+}
+
+export function commandNotes({ fields }: ConfigTransferChatCommand, saved: ConfigTransferChatCommand['fields'] | undefined): ConfigTransferNote[] {
+  return [
+    ...textNote('发给智能体的内容', fields.prompt, saved?.prompt, saved !== undefined),
+    ...changedNote({ name: '名称', description: '描述' }, fields, saved)
+  ]
+}
+
+type Member = { id?: string; name: string; role?: string; capability?: 'readOnly' | 'develop'; permissionMode?: ChatPermissionMode | null }
+const MODES = [['bypass', '完全访问'], ['auto', '自动'], ['acceptEdits', '自动接受文件修改']] as const
+
+function memberNotes(members: readonly Member[], saved: readonly Member[] | undefined): ConfigTransferNote[] {
+  const before = (member: Member) => saved?.find((each) => member.id !== undefined ? each.id === member.id : each.name === member.name)
+  const notes = MODES.flatMap(([category, label]) => {
+    const count = members.filter((member) => member.permissionMode && permissionCategory(member.permissionMode) === category).length
+    return count > 0 ? [widened(`导入此配置后，${count} 名成员的权限模式将设为「${label}」。`)] : []
+  })
+  const developing = members.filter((member) => member.capability === 'develop' && before(member)?.capability !== 'develop')
+  if (developing.length > 0) notes.push(widened(noteText('这些成员可以修改文件和运行命令：', developing.map((member) => member.name).join('、'))))
+  return [...notes, ...members.flatMap((member) => textNote(`成员「${invisibleShown(member.name)}」的分工`, member.role, before(member)?.role, saved !== undefined))]
+}
+
+export function squadNotes({ fields }: ConfigTransferSquad, saved: ConfigTransferSquad['fields'] | undefined): ConfigTransferNote[] {
+  return [
+    ...memberNotes(fields.members, saved?.members),
+    ...textNote('团队指令', fields.instructions, saved?.instructions, saved !== undefined),
+    ...changedNote({ name: '名称', description: '描述', members: '成员', leaderId: '队长' }, fields, saved)
+  ]
+}
+
+export function presetNotes({ fields }: ConfigTransferDiscussionPreset, saved: ConfigTransferDiscussionPreset['fields'] | undefined): ConfigTransferNote[] {
+  return [
+    ...memberNotes(fields.members, saved?.members),
+    ...textNote('讨论要求', fields.requirements, saved?.requirements, saved !== undefined),
+    ...changedNote({ name: '名称', description: '描述', members: '成员', chair: '主持人', format: '形式', maxRounds: '轮数', anonymous: '是否匿名' }, fields, saved)
+  ]
+}

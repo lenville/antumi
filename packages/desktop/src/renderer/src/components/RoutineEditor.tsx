@@ -193,12 +193,14 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   function handoffFields(): RoutineHandoff | null {
     if (!handoffOn || handoffTarget === null) return null
     const note = handoffInstruction.trim()
+    // Held, the task waits for the user as the note says, and is saved so: a wider agent later does not start it.
+    const starts = handoffAutoStart && !handoffHeld ? {} : { autoStart: false }
     const base = note ? { instruction: note } : {}
-    if (handoffTarget.startsWith(PROFILE)) return { kind: 'profile', profileId: handoffTarget.slice(PROFILE.length), ...base, ...(handoffAutoStart ? {} : { autoStart: false }) }
+    if (handoffTarget.startsWith(PROFILE)) return { kind: 'profile', profileId: handoffTarget.slice(PROFILE.length), ...base, ...starts }
     // A team's task cannot run unattended, so it never carries autoStart (core keeps it pending).
     if (handoffTeam) return { kind: 'squad', squadId: handoffTarget.slice(SQUAD.length), ...base }
     const agent = AgentKind.safeParse(handoffTarget)
-    return agent.success ? { kind: 'agent', agent: agent.data, ...base, ...(handoffAutoStart ? {} : { autoStart: false }) } : null
+    return agent.success ? { kind: 'agent', agent: agent.data, ...base, ...starts } : null
   }
   const canSubmit = connected && !busy && attached.uploading === 0 && hasPrompt && validSchedule && !runnerGone && (!handoffOn || handoffTarget !== null)
 

@@ -220,6 +220,8 @@ export const SourceFixApproval = z.object({
   revision: z.string().nullable(),
   pending: z.string().max(2000).optional(),
   comments: z.array(SourceComment).max(10_000).optional(),
+  // A rework's: the issue's text was edited since it was approved, and the agent keeps the approved one.
+  issueChanged: z.boolean().optional(),
   // text: the message the agent gets with the feedback, as read now.
   pull: z.object({ number: z.number().int().positive(), handoff: z.enum(['checks', 'reviews']), ids: z.array(z.string()).max(100), more: z.number().int().nonnegative().optional(), text: z.string().max(500_000).optional() }).optional(),
   // more: commits past those listed.

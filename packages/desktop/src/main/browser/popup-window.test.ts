@@ -49,9 +49,13 @@ describe('the window a popup gets', () => {
 })
 
 describe('what a popup is called', () => {
-  it('names the site it is on, or its opener\'s while it is on none', () => {
-    expect(popupTitle('https://accounts.example.com/login?x=1', 'https://shop.example')).toBe('https://accounts.example.com')
-    expect(popupTitle('about:blank', 'https://shop.example/cart')).toBe('https://shop.example')
-    expect(popupTitle('', '')).toBe('about:blank')
+  it('names the site whose page it holds, and none for a page of no site', () => {
+    expect(popupTitle('https://accounts.example.com')).toBe('https://accounts.example.com')
+    expect(popupTitle('http://localhost:3000')).toBe('http://localhost:3000')
+    for (const origin of ['null', '', 'file://']) expect(popupTitle(origin)).toBe('about:blank')
+  })
+
+  it('keeps the end of a host too long to show, which is what says whose it is', () => {
+    expect(popupTitle('https://accounts.bank.example.com.a-long-enough-name.evil.example')).toMatch(/^https:\/\/….*\.evil\.example$/)
   })
 })

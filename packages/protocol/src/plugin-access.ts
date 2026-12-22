@@ -69,6 +69,12 @@ export const PluginAccessAdded = PluginAccess.extend({
   chatCommands: z.array(z.string().max(240)).max(64).optional()
 })
 export type PluginAccessAdded = z.infer<typeof PluginAccessAdded>
+// The kinds of thing a version may add beside its access list. A client names those it can show in
+// its approval (PluginApproval.shows), as one from before a kind drops it from what it is told; one
+// that names none is from before the last four.
+export const PLUGIN_ADDED_KINDS = ['code', 'mcpServers', 'signInOrigins', 'env', 'skills', 'chatCommands'] as const
+export type PluginAddedKind = (typeof PLUGIN_ADDED_KINDS)[number]
+export const PLUGIN_ADDED_KINDS_BEFORE: readonly PluginAddedKind[] = ['code', 'mcpServers']
 type Reaching = {
   access?: PluginAccess
   entry?: unknown
@@ -113,8 +119,8 @@ export function pluginBrings(manifest: Reaching): PluginAccessAdded | null {
   return all && { ...NO_ACCESS, ...all }
 }
 
-// Of that, what reaches outside Antumi. A first install names no more than this to be accepted:
-// skills and slash commands are what such a package is, and are listed once it is installed.
+// Of that, what reaches outside Antumi: all a first install needs accepted from a client that cannot
+// show skills and slash commands, which are what such a package is and are listed once installed.
 export function pluginReaches(manifest: Reaching): PluginAccessAdded | null {
   return pluginBrings({ ...manifest, contributes: { mcpServers: manifest.contributes.mcpServers } })
 }

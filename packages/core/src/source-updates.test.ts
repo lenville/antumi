@@ -207,6 +207,15 @@ describe('watched issue updates', () => {
     expect(store.deliveries().find((delivery) => delivery.id === ready.id)?.state).toBe('cancelled')
     expect(Object.keys(updates.pending(target, 0).comments)).toEqual(['early'])
   })
+  it('reads nothing from a source before it is started, whatever changes', async () => {
+    fetchedKeys.length = 0
+    updates.changed()
+    updates.connectionsChanged()
+    await Promise.resolve()
+    expect(fetchedKeys).toEqual([])
+    updates.start()
+    await vi.waitFor(() => expect(fetchedKeys.length).toBeGreaterThan(0))
+  })
   it('recovers durable cursors and receipts after a restart', async () => {
     comments.push(comment('new', 2000))
     await updates.refresh(target)

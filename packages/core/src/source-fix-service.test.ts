@@ -339,6 +339,16 @@ it('shows a rework\'s go-ahead the comments it names, and takes only the revisio
   expect(store.get(id)?.reopen).toMatchObject({ comments: { c1: 'd1', c2: 'd2' } })
 })
 
+it('says on a rework\'s card that the issue was edited since it was approved', async () => {
+  let moved = false
+  service = new SourceFixService(store, { ...testDependencies(), reworkComments: () => ({ synced: true, comments: {}, shown: [] }), issueMoved: () => moved })
+  await open()
+  store.save({ ...store.get(id)!, state: 'waiting-user', approval: 'start', reopen: { kind: 'rework', ref: 'source-rework:x', requestId: randomUUID(), from: 'QA', to: 'Doing', at: 1, tries: 0 } })
+  expect(await service.approvalView(id)).not.toHaveProperty('issueChanged')
+  moved = true
+  expect(await service.approvalView(id)).toMatchObject({ kind: 'rework', issueChanged: true })
+})
+
 it('takes a card shown for one rework round as no go-ahead for the next, on the same comments', async () => {
   const pending = { synced: true, comments: {} as Record<string, string>, shown: [] }
   service = new SourceFixService(store, { ...testDependencies(), reworkComments: () => pending })

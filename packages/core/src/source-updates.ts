@@ -45,6 +45,9 @@ export class SourceUpdates {
   private readonly waiting: Array<{ instance: string; start(): void }> = []
   private lastEmitted = ''
   private stopped = false
+  // Nothing is read from a source before start(): until then core is still being put together, and
+  // what holds an approved task's issue (TaskService frozen) may not be in place yet.
+  private started = false
   private activeTargets = new Set<string>()
   constructor(private readonly store: SourceUpdateStore, private readonly sources: Pick<SourceService, 'updateConnection'>, private readonly hooks: Hooks, private readonly now: () => number = Date.now) {}
   // Comments Antumi posted itself (docs/SOURCE-WRITEBACK.md): never new, never sent to an agent.
@@ -58,6 +61,7 @@ export class SourceUpdates {
 
   start(): void {
     this.stopped = false
+    this.started = true
     const poll = (questions: boolean) => void this.poll(questions).catch((error: unknown) => console.error('[antumi-core] syncing source comments failed:', error))
     poll(false)
     this.timer = setInterval(() => poll(false), POLL_MS)
@@ -278,6 +282,7 @@ export class SourceUpdates {
       if (connection && (!item.binding || item.binding === connection.binding)) this.store.saveItem({ ...item, blocked: false, retryAt: 0 })
     }
     this.changed()
+    if (!this.started) return
     void this.poll().catch((error: unknown) => console.error('[antumi-core] syncing source comments failed:', error))
   }
   changed(): void {
@@ -287,6 +292,7 @@ export class SourceUpdates {
     const resumed = owners.filter((owner) => active.has(key(owner.target)) && !this.activeTargets.has(key(owner.target)))
     this.activeTargets = active
     this.emit(owners)
+    if (!this.started) return
     for (const owner of resumed) if (this.ensure(owner).watching) void this.refreshOwner(owner).catch(() => {})
   }
   private emit(owners = this.hooks.owners()): void {

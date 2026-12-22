@@ -3,11 +3,11 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAccessAdded, pluginHasCode, pluginReaches, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
+import { accessCovered, invisibleShown, isPinnedPluginEntry, PLUGIN_ADDED_KINDS, PLUGIN_ADDED_KINDS_BEFORE, PluginId, PluginVersion, pluginAccessAdded, pluginBrings, pluginHasCode, pluginReaches, type PinnedPluginEntry, type PluginAccessAdded, type PluginAddedKind, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
 import { renameWhenFree } from './patient-rename'
 import type { PluginData } from './plugin-data'
 import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameAccess, sameMarketAccess } from './plugin-market'
-import { githubPluginPackages, readManifest, readPluginPackage, stagePinnedPlugin, stagePlugin } from './plugin-package'
+import { githubPluginPackages, readIncomingManifest, readIncomingPackage, readManifest, readPluginPackage, stagePinnedPlugin, stagePlugin } from './plugin-package'
 import { inspection, type Installed } from './plugin-record'
 import { ACCESS_WIDENED, PACKAGE_CHANGED, type PluginLifecycle, type PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
@@ -17,8 +17,9 @@ import { Rejection } from './rejection'
 // Well after startup, which has enough to do.
 const SWEEP_AFTER_MS = 30_000
 // What the user agreed to, as a call says it: an approval naming the package, or acceptAccess from a
-// client before approvals, which accepts what core last reported (or, kept: what a version on disk adds).
-type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean }
+// client before approvals, which accepts what core last reported (or, kept: what a version on disk
+// adds). recommended: a client from before the market picked it off Antumi's own list, which asks nothing.
+type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean; recommended?: boolean }
 // A record this version cannot read still names its plugin, whose folders the sweep leaves alone.
 const UnreadRecord = z.object({ manifest: z.object({ id: z.string() }) })
 const STAGING = /^\.(?:install|inspect|check)-/
@@ -147,7 +148,7 @@ export class PluginInstaller {
       const entry = this.marketEntry(id, '这个插件不在推荐列表中')
       this.refuseDevClash(id)
       if (this.registry.plugins.some((record) => record.manifest.id === id)) return this.listing.info(id)
-      return isPinnedPluginEntry(entry) ? this.installPinned(entry) : this.installInner(this.recommendedSource(entry), id)
+      return isPinnedPluginEntry(entry) ? this.installPinned(entry, { recommended: true }) : this.installInner(this.recommendedSource(entry), id, { recommended: true })
     })
   }
 
@@ -197,8 +198,8 @@ export class PluginInstaller {
     const staging = await this.stagingDirectory('.inspect-')
     try {
       const { sha256 } = await stagePlugin(source, staging)
-      const read = await readPluginPackage(staging, this.antumiVersion)
-      return { ...inspection(read, this.registry.find(read.manifest.id)), ...(sha256 ? { sha256 } : {}) }
+      const read = await readIncomingPackage(staging, this.antumiVersion)
+      return { ...inspection(read, this.registry.find(read.manifest.id), source.kind === 'local' ? source.path : null), ...(sha256 ? { sha256 } : {}) }
     } catch (error) { throw new Rejection('plugin-failed', message(error)) }
     finally { await this.dropStaging(staging) }
   }
@@ -264,7 +265,7 @@ export class PluginInstaller {
         const staging = await this.stagingDirectory('.check-')
         try {
           await stagePlugin(this.updateSource(record), staging)
-          const manifest = await readManifest(staging, this.antumiVersion)
+          const manifest = await readIncomingManifest(staging, this.antumiVersion)
           if (manifest.id !== record.manifest.id) throw new Error('更新包的插件 ID 不匹配')
           // A version kept on disk is one the user switched back from: the version menu has it.
           const available = rcompare(manifest.version, record.manifest.version) < 0 && !record.versions.includes(manifest.version)
@@ -369,7 +370,7 @@ export class PluginInstaller {
         await stagePinnedPlugin(pinned, staging)
         sha256 = pinned.sha256
       } else sha256 = (await stagePlugin(source, staging)).sha256
-      const manifest = await readManifest(staging, this.antumiVersion)
+      const manifest = await readIncomingManifest(staging, this.antumiVersion)
       this.refuseDevClash(manifest.id)
       if (pinned) this.checkPinned(manifest, pinned)
       if (expectedId && manifest.id !== expectedId) throw new Error('更新包的插件 ID 不匹配')
@@ -450,16 +451,26 @@ export class PluginInstaller {
   // for the user to accept exactly that difference. A first install has nothing to compare with: the
   // client shows the whole list (plugins.inspect), which checkApproved holds the package to, and
   // what that list leaves out (its MCP servers, say, which the market does not name) is asked about.
+  // A client that cannot show some of it (an older one) cannot ask either: it is told so, by name.
   private checkWidening(current: Installed | undefined, next: PluginManifest, consent: Consent): void {
-    const added = current ? pluginAccessAdded(current.manifest, next) : consent.approval ? pluginReaches(next) : null
+    if (consent.recommended) return
+    const shows: readonly string[] = consent.approval?.shows ?? PLUGIN_ADDED_KINDS_BEFORE
+    const showsAll = PLUGIN_ADDED_KINDS.every((kind) => shows.includes(kind))
+    const added = current ? pluginAccessAdded(current.manifest, next) : showsAll ? pluginBrings(next) : pluginReaches(next)
     if (!added) return
+    const hidden = PLUGIN_ADDED_KINDS.filter((kind) => added[kind] && !shows.includes(kind))
+    // Without an approval or a yes the client may be a current one yet to be told: it asks, and names what it shows.
+    if (hidden.length > 0 && (consent.approval || consent.acceptAccess)) {
+      throw new Rejection('plugin-failed', `${next.name ?? next.id} ${next.version} 带有当前客户端显示不出来的内容（${addedText(added, hidden)}），没有安装。请先更新这台设备上的 Antumi 再安装`)
+    }
     const seen = consent.approval ? consent.approval.added
-      : !consent.acceptAccess || !current ? undefined
-      : consent.kept ? added
+      : !consent.acceptAccess ? undefined
+      : !current || consent.kept ? added
       : current.update?.latestVersion === next.version ? current.update.accessAdded : undefined
     if (seen && accessCovered(added, seen)) return
-    const payload: PluginWidenedRefusal = { version: next.version, added }
-    const why = current ? '需要更多访问权限，请确认后再切换' : '还带有没有列给你看的 MCP 服务、站点登录或环境变量，请确认后再安装'
+    const payload: PluginWidenedRefusal = { version: next.version, added: current ? added : pluginBrings(next) ?? added }
+    const what = addedText(added, PLUGIN_ADDED_KINDS)
+    const why = current ? `需要更多访问权限${what && `（${what}）`}，请确认后再切换` : `还带有没有列给你看的内容（${what}），请确认后再安装`
     throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} ${why}`, undefined, payload)
   }
 
@@ -486,6 +497,17 @@ export class PluginInstaller {
     return from.repository.toLowerCase() === to.repository.toLowerCase() || (listed(from.repository) && listed(to.repository))
   }
 
+}
+
+const KIND_TEXT: Record<PluginAddedKind, string> = { code: '代码', mcpServers: 'MCP 服务', signInOrigins: '登录站点', env: '环境变量', skills: '技能', chatCommands: '斜杠命令' }
+// What a version adds of some kinds in a line, for a client that cannot list it: a few of each by name.
+function addedText(added: PluginAccessAdded, kinds: readonly PluginAddedKind[]): string {
+  return kinds.flatMap((kind) => {
+    if (kind === 'code') return added.code ? [KIND_TEXT.code] : []
+    const names = (added[kind] ?? []).map((each) => invisibleShown(typeof each === 'string' ? each : each.name))
+    if (names.length === 0) return []
+    return [`${KIND_TEXT[kind]} ${names.slice(0, 3).join('、')}${names.length > 3 ? ` 等 ${names.length} 项` : ''}`]
+  }).join('；')
 }
 
 function originText(origin: Installed['origin']): string {

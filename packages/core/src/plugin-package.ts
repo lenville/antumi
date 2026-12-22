@@ -15,6 +15,7 @@ export { packagePath }
 
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_FILES = 2048
+const MAX_ENV_NAME = 200
 
 // Text and images only. Skills carry the scripts and data an agent reads or runs (py, sh, ts, yaml,
 // toml, csv, xml), all plain text written without an executable bit; pets are json and webp.
@@ -24,6 +25,23 @@ function allowedFile(name: string): boolean {
 
 export async function readManifest(root: string, antumiVersion: string): Promise<PluginManifest> {
   return (await readPluginPackage(root, antumiVersion)).manifest
+}
+export async function readIncomingManifest(root: string, antumiVersion: string): Promise<PluginManifest> {
+  return (await readIncomingPackage(root, antumiVersion)).manifest
+}
+
+// A package on its way in, held to what an installed one is not: a record already saved must stay
+// readable. An address naming a user reads as another site (https://github.com@evil.example), and a
+// name past what a widening may list could not be asked about.
+export async function readIncomingPackage(root: string, antumiVersion: string): Promise<PluginPackage> {
+  const read = await readPluginPackage(root, antumiVersion)
+  for (const server of read.manifest.contributes.mcpServers ?? []) {
+    if (!('url' in server)) continue
+    const { username, password } = new URL(server.url)
+    if (username || password) throw new Error(`插件 MCP 服务 ${server.name} 的地址不能带用户名或密码`)
+  }
+  if (read.manifest.env.some((name) => name.length > MAX_ENV_NAME)) throw new Error(`插件的环境变量名不能超过 ${MAX_ENV_NAME} 个字符`)
+  return read
 }
 
 // The manifest checked against the package's files, with the logo its icon names as clients draw it.

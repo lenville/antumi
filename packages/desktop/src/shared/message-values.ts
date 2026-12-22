@@ -1316,6 +1316,7 @@ export interface MessageValues {
   "SourceFix.approveMoreCommits": { count: number }
   "SourceFix.approveLoading": NoValues
   "SourceFix.approveComments": { count: number }
+  "SourceFix.approveIssueChanged": NoValues
   "SourceFix.approveNoComments": NoValues
   "SourceFix.approvePullChecks": { number: unknown; count: number }
   "SourceFix.approvePullReviews": { number: unknown; count: number }
@@ -7374,6 +7375,7 @@ export interface MessageValues {
   "PluginAccess.installTitle": { name: unknown }
   "PluginAccess.installBody": { version: unknown; code: unknown }
   "PluginAccess.installNewTitle": { name: unknown; version: unknown }
+  "PluginAccess.takesOver": { version: unknown }
   "PluginAccess.installNewBody": NoValues
   "PluginAccess.installConfirm": NoValues
   "PluginAccess.installConfirmAccess": NoValues

@@ -300,7 +300,10 @@ export const PluginInspection = z.object({
   // What it adds over the version of the same plugin installed now, when one is.
   added: PluginAccessAdded.optional(),
   // What it brings that access and code do not say (its MCP servers and their addresses among them).
-  brings: PluginAccessAdded.optional()
+  brings: PluginAccessAdded.optional(),
+  // The version installed from other files of the user's, which this package would take over from,
+  // with its settings, sign-ins and data.
+  takesOver: PluginVersion.optional()
 })
 export type PluginInspection = z.infer<typeof PluginInspection>
 // What a client showed before the user agreed to install or switch to a package: core installs that
@@ -308,11 +311,13 @@ export type PluginInspection = z.infer<typeof PluginInspection>
 // plugins.inspect or the market gave. access and code are the whole list shown for a plugin not
 // installed yet (access null: it declares none). added is what it was shown to add to the installed
 // version, or to bring where none is (PluginInspection.brings): anything more is refused with 'plugin-access-widened', its payload a PluginWidenedRefusal.
+// shows: the kinds of PLUGIN_ADDED_KINDS the client can show; a package adding another is refused.
 export const PluginApproval = z.object({
   id: PluginId, version: PluginVersion,
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   access: PluginAccess.nullable().optional(), code: z.boolean().optional(),
-  added: PluginAccessAdded.optional()
+  added: PluginAccessAdded.optional(),
+  shows: z.array(z.string().max(40)).max(32).optional()
 })
 export type PluginApproval = z.infer<typeof PluginApproval>
 // What core found a version to add beyond what the user approved, for the client to list and ask again.

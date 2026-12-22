@@ -1,4 +1,5 @@
 import { pluginAccessScopeText, type PluginAccess, type PluginAccessAdded, PluginAccessGrant, PluginAccessScope, PluginContribution, PluginContributionKind, PluginSkipped } from '@antumi/protocol'
+import { shownText } from './components/shown-text'
 import { getLocale, type MessageKey, t, translation } from './i18n'
 
 export function scopeText(scope: PluginAccessScope): string {
@@ -8,10 +9,17 @@ export function scopeText(scope: PluginAccessScope): string {
 export type AccessLine = { id: string; text: string; why?: string }
 // antumi is enforced by core; declared is the plugin's own word, which Antumi does not hold it to;
 // brings is what neither says: code, MCP servers, sign-ins, variables, skills and slash commands.
+// Text of the package's own choosing shows its invisible marks, and an address as it is reached.
 export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[] }
 
 function reason(grant: PluginAccessGrant): string | undefined {
-  return translation(grant.translations)?.why ?? grant.why
+  const why = translation(grant.translations)?.why ?? grant.why
+  return why === undefined ? undefined : shownText(why)
+}
+
+// The host in the letters a browser would use (xn--), not lookalikes of another's.
+function address(url: string): string {
+  return URL.canParse(url) ? new URL(url).href : shownText(url)
 }
 
 export function accessView(access: PluginAccess | PluginAccessAdded): AccessView {
@@ -24,15 +32,15 @@ export function accessView(access: PluginAccess | PluginAccessAdded): AccessView
     declared: [
       ...access.network.map((origin) => ({ id: `network:${origin}`, text: t('PluginAccess.site', { origin }) })),
       ...(access.networkFromSettings ? [{ id: 'network-settings', text: t('PluginAccess.siteFromSettings') }] : []),
-      ...access.files.map((file) => ({ id: `file:${file.mode}:${file.path}`, text: t(file.mode === 'write' ? 'PluginAccess.fileWrite' : 'PluginAccess.fileRead', { path: file.path }) })),
-      ...access.processes.map((name) => ({ id: `process:${name}`, text: t('PluginAccess.process', { name }) }))
+      ...access.files.map((file) => ({ id: `file:${file.mode}:${file.path}`, text: t(file.mode === 'write' ? 'PluginAccess.fileWrite' : 'PluginAccess.fileRead', { path: shownText(file.path) }) })),
+      ...access.processes.map((name) => ({ id: `process:${name}`, text: t('PluginAccess.process', { name: shownText(name) }) }))
     ],
     brings: [
       ...(added.code ? [{ id: 'code', text: t('PluginAccess.addedCode') }] : []),
-      ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: server.url }) : t('PluginAccess.addedMcpScript', { name: server.name }) })),
+      ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: address(server.url) }) : t('PluginAccess.addedMcpScript', { name: server.name }) })),
       ...(added.signInOrigins ?? []).map((origin) => ({ id: `sign-in:${origin}`, text: t('PluginAccess.addedSignIn', { origin }) })),
       ...(added.env ?? []).map((name) => ({ id: `env:${name}`, text: t('PluginAccess.addedEnv', { name }) })),
-      ...(added.skills ?? []).map((path) => ({ id: `skill:${path}`, text: t('PluginAccess.addedSkill', { path }) })),
+      ...(added.skills ?? []).map((path) => ({ id: `skill:${path}`, text: t('PluginAccess.addedSkill', { path: shownText(path) }) })),
       ...(added.chatCommands ?? []).map((name) => ({ id: `command:${name}`, text: t('PluginAccess.addedChatCommand', { name }) }))
     ]
   }

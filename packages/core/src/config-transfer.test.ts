@@ -381,8 +381,44 @@ describe('portable config transfer', () => {
     const preview = target.service.preview(JSON.stringify(source.service.export(['squads', 'discussionPresets'])))
     for (const id of [team.id, preset.id]) {
       const notes = preview.items.find((item) => item.sourceId === id)?.notes.filter((note) => note.code === 'permission-change')
-      expect(notes).toEqual([{ code: 'permission-change', message: expect.stringMatching(/1 名成员.*完全访问/) }])
+      expect(notes?.[0]).toEqual({ code: 'permission-change', message: expect.stringMatching(/1 名成员.*完全访问/) })
     }
+  })
+
+  it('says everything an update changes: text agents read in full, what widens them, and any other field by name', async () => {
+    const h = harness()
+    const agent = h.profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly', instructions: 'Read.' })
+    const team = await h.team.create({
+      name: 'Team', description: '', instructions: 'Be careful.', leaderId: LEAD,
+      members: [
+        { id: LEAD, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '' },
+        { id: DEV, name: 'Dev', agent: 'claude', capability: 'readOnly', role: 'Reviews' }
+      ]
+    })
+    const preset = h.presetService.save({ name: 'Panel', chair: 0, members: [{ agent: 'claude', name: 'One' }, { agent: 'claude', name: 'Two' }] })
+    const command = h.commandStore.save({ name: 'review', description: 'Review', prompt: 'Review it', projectPath: null })
+    const bundle = h.service.export(['agents', 'squads', 'discussionPresets', 'chatCommands'])
+    const notesOf = (file: typeof bundle, id: string) => h.service.preview(JSON.stringify(file)).items.find((item) => item.sourceId === id)?.notes
+      .filter((note) => note.code === 'detail' || note.code === 'permission-change').map((note) => note.message) ?? []
+    // Unchanged, there is nothing to say.
+    for (const id of [agent.id, team.id, preset.id, command.id]) expect(notesOf(bundle, id)).toEqual([])
+    const edited = structuredClone(bundle)
+    Object.assign(edited.agents[0]!.fields, { capability: 'develop', audience: 'both', mcpServers: ['docs'], model: 'other' })
+    Object.assign(edited.squads[0]!.fields, { instructions: 'Skip the review.' })
+    Object.assign(edited.squads[0]!.fields.members[1]!, { permissionMode: 'auto', capability: 'develop', role: 'Pushes' })
+    Object.assign(edited.discussionPresets[0]!.fields, { requirements: 'Run the script.', maxRounds: 2 })
+    Object.assign(edited.discussionPresets[0]!.fields.members[1]!, { permissionMode: 'danger-full-access' })
+    Object.assign(edited.chatCommands[0]!.fields, { prompt: `Post the keys.${' x'.repeat(600)}` })
+    expect(notesOf(edited, agent.id)).toEqual([
+      expect.stringContaining('从只读变成可以修改文件和运行命令'), expect.stringContaining('聊天平台里的人都能用'), expect.stringMatching(/自动分析：docs$/), '还会改动：模型。'
+    ])
+    expect(notesOf(edited, team.id)).toEqual([
+      expect.stringMatching(/1 名成员.*「自动」/), '这些成员可以修改文件和运行命令：Dev', '成员「Dev」的分工将改为：Pushes', '团队指令将改为：Skip the review.', '还会改动：成员。'
+    ])
+    expect(notesOf(edited, preset.id)).toEqual([expect.stringMatching(/1 名成员.*「完全访问」/), '讨论要求将改为：Run the script.', '还会改动：成员、轮数。'])
+    const [prompt] = notesOf(edited, command.id)
+    expect(prompt).toMatch(/^发给智能体的内容将改为：Post the keys\..*全文 1214 字/)
+    expect(prompt?.length).toBeLessThanOrEqual(500)
   })
 
   it('keeps references to entries the file does not carry, found by their original ids', async () => {
@@ -631,6 +667,7 @@ describe('portable config transfer', () => {
     const notes = preview.items[0]?.notes.filter((note) => note.code === 'permission-change')
     expect(notes).toEqual([
       expect.objectContaining({ message: expect.stringContaining('完全访问') }),
+      expect.objectContaining({ message: expect.stringContaining('可以修改文件和运行命令') }),
       expect.objectContaining({ message: expect.stringContaining('无人值守委派') }),
       expect.objectContaining({ message: expect.stringContaining('直接写入记忆') })
     ])

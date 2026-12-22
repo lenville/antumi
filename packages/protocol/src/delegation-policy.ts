@@ -31,7 +31,7 @@ export function callerFenced(conversation: Pick<Conversation, 'workspaceReadOnly
 
 // Most to least left to the agent. Planning and reading change nothing, so they are least.
 const WIDEST_FIRST = ['bypass', 'auto', 'acceptEdits', 'ask'] as const
-const permissionCategory = (mode: string): string =>
+export const permissionCategory = (mode: string): string =>
   mode === 'danger-full-access' ? 'bypass' : mode === 'workspace-write' ? 'ask' : mode
 const breadth = (mode: string) => {
   const at = WIDEST_FIRST.findIndex((each) => each === permissionCategory(mode))

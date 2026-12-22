@@ -67,6 +67,8 @@ export type SourceTasks = {
   get(id: string): Task
   taskForInvestigation?(id: string): Task | null
   setSnapshot(id: string, snapshot: SourceSnapshot): Task
+  // Whether the task keeps the issue as the user approved it, so reading it again changes nothing.
+  snapshotHeld?(id: string): boolean
 }
 
 export type SourceDismissals = {
@@ -763,6 +765,7 @@ export class SourceService {
     const detail = await this.fetch(this.requireReady(source.provider, source.instance), source.key, this.state(source.provider, source.instance).controller.signal)
     check()
     const updated = this.tasks.setSnapshot(task.id, detail.snapshot)
+    if (this.tasks.snapshotHeld?.(task.id)) throw new Rejection('source-fix-approval', '这个任务由 Antumi 自动处理，事项原文固定为你确认的那版，没有更新。接手任务后可以重新获取')
     this.updateSink?.({ kind: 'task', id: task.id }, source, detail.snapshot)
     return updated
   }

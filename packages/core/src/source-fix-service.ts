@@ -31,6 +31,8 @@ type Deps = {
   create(run: InvestigationRun, context: FixContext, proposal: SourceTaskProposal, link: TaskCreationLink): Promise<Task>
   start(task: Task, run: InvestigationRun): Promise<void>
   taskReport(task: Task): SourceReport | null
+  // Whether the issue says something else now than the text the task keeps as approved.
+  issueMoved?(task: Task): boolean
   receipt(task: Task): 'submitted' | 'uncertain' | null
   revision(task: Task): Promise<string>
   check(task: Task): Promise<string[] | null>
@@ -885,7 +887,7 @@ export class SourceFixService {
     }
     try {
       const seen = this.seen(record, task)
-      return this.issue(id, seen.key, { step: 'start', kind: 'rework', comments: seen.shown ?? [] })
+      return this.issue(id, seen.key, { step: 'start', kind: 'rework', comments: seen.shown ?? [], ...(this.deps.issueMoved?.(task) ? { issueChanged: true } : {}) })
     } catch (error) {
       if (error instanceof Rejection) return { step: 'start', kind: 'rework', revision: null, pending: error.message }
       throw error

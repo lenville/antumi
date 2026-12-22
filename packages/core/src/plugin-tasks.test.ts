@@ -29,9 +29,11 @@ describe('plugin tasks', () => {
   let projects: ProjectRegistry
   let conversationsStore: ConversationStore
   let disabled: AgentKind[] = []
+  const takeover = vi.fn()
   const call = (method: string, params: unknown, scopes = ['tasks:read', 'tasks:write']) => host.call({ manifest: manifest(scopes), signal: AbortSignal.timeout(5000) }, method, params)
 
   beforeEach(() => {
+    takeover.mockClear()
     dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-plugin-tasks-'))
     const database = path.join(dir, 'antumi.db')
     store = new TaskStore(database)
@@ -41,7 +43,7 @@ describe('plugin tasks', () => {
     const conversations = new ConversationService(conversationsStore, fakeChatDaemon(), path.join(dir, 'sessions'), () => {}, projects, attachments)
     service = new TaskService(store, projects, path.join(dir, 'worktrees'), () => {}, attachments, conversations)
     host = new PluginHost()
-    const acts = taskUserActs({ tasks: service, automatic: () => null })
+    const acts = taskUserActs({ tasks: service, automatic: () => ({ takeover }) })
     // As main.ts wires it.
     host.register(pluginTaskMethods({
       list: () => service.list(), find: (id) => service.find(id), profileName: () => null, recentProjects: () => projects.recent(),
@@ -128,6 +130,15 @@ describe('plugin tasks', () => {
     }
     expect(start).not.toHaveBeenCalled()
     expect(service.get(task.id).status).toBe('pending')
+  })
+
+  it('does not take over the analysis a reserved task belongs to, even by a start that would be refused', async () => {
+    const task = service.create({ title: 'Reserved', repos: ['/code/app'], agent: 'claude' })
+    vi.spyOn(service, 'find').mockReturnValue({ ...task, sourceInvestigationOnly: true })
+    for (const method of ['tasks.start', 'tasks.complete']) {
+      expect(await call(method, { id: task.id })).toMatchObject({ result: { ok: false, reason: 'source-fix-approval' } })
+    }
+    expect(takeover).not.toHaveBeenCalled()
   })
 
   it('answers a write with the task whole only where the plugin may read tasks', async () => {

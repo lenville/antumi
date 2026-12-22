@@ -86,8 +86,10 @@ export function pluginTaskMethods(deps: PluginTaskDeps): PluginHostHandlers {
       return { ok: true as const, id: done.id, status: STATUS[done.status], ...(reads(manifest) ? { task: view(done) } : {}) }
     })
   }
+  // The task kept for an analysis under way is core's too: asked for as the user's act, even a start
+  // that is refused would first take the analysis over and end it.
   const unlessDelivered = (act: (id: string) => Promise<Task>) => async (id: string) => {
-    if (deps.deliveredByCore(id)) throw new Rejection('source-fix-approval', '这个任务由 Antumi 自动处理，要由你在任务详情里确认')
+    if (deps.deliveredByCore(id) || deps.find(id)?.sourceInvestigationOnly) throw new Rejection('source-fix-approval', '这个任务由 Antumi 自动处理，要由你在任务详情里确认')
     return act(id)
   }
   return {

@@ -508,7 +508,8 @@ sourceUpdates = new SourceUpdates(sourceUpdateStore, sources, {
     }
     return owners
   },
-  snapshot: (target, snapshot) => { if (target.kind === 'task') service.setSnapshot(target.id, snapshot, true) },
+  // Not before the automatic fixes are here to say which issues are held as approved.
+  snapshot: (target, snapshot) => { if (target.kind === 'task' && sourceFixes) service.setSnapshot(target.id, snapshot, true) },
   receipt: (delivery) => conversations.sourceDeliveryReceipt(delivery.conversationId, delivery.ref, delivery.state),
   // A chat that is gone has no queue to take it out of.
   withdraw: (delivery) => {
@@ -1469,6 +1470,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   candidates: () => sourceInvestigations?.fixCandidates() ?? [],
   allowed: (run) => sourceInvestigations?.fixAllowed(run) ?? false,
   taskReport: (task) => writeback.view({ kind: 'task', id: task.id }).report,
+  issueMoved: (task) => service.issueMoved(task.id),
   task: (id) => { try { return service.get(id) } catch { return null } },
   conversation: (task) => { try { return task.conversationId ? conversations.get(task.conversationId) : null } catch { return null } },
   squadState: (task) => squads.runs(task.id)[0]?.state,

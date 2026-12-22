@@ -4,6 +4,7 @@ import { t } from '../i18n'
 import { pluginName } from '../plugin-name'
 import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
 import { PluginAccessList } from './PluginAccessList'
+import { shownText } from './shown-text'
 
 // Installs a package the user picked after showing what it asks for, holding core to that package
 // (plugin-approval). Core without plugin-access takes it as before. Null: the user declined, so
@@ -14,12 +15,14 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
   // A core before approvals does not say what it adds to the installed version: work it out here.
   const installed = rpc.features.includes('plugin-approval') ? null : (await rpc.call('plugins.list', {})).find((plugin) => plugin.id === inspection.id)
   const added = inspection.added ?? (installed ? accessAdded(installed.access, inspection.access) : null)
-  const name = pluginName(inspection)
+  const name = shownText(pluginName(inspection))
+  // Another package of the user's own files, taking the place of the one installed.
+  const takesOver = inspection.takesOver ? `\n${t('PluginAccess.takesOver', { version: inspection.takesOver })}` : ''
   const confirmed = await askConfirm(added
-    ? { title: t('PluginAccess.installNewTitle', { name, version: inspection.version }), message: t('PluginAccess.installNewBody'), confirm: t('PluginAccess.installConfirmAccess'), content: <PluginAccessList access={added} added /> }
+    ? { title: t('PluginAccess.installNewTitle', { name, version: inspection.version }), message: t('PluginAccess.installNewBody') + takesOver, confirm: t('PluginAccess.installConfirmAccess'), content: <PluginAccessList access={added} added /> }
     : {
         title: t('PluginAccess.installTitle', { name }),
-        message: t('PluginAccess.installBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode') }),
+        message: t('PluginAccess.installBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode') }) + takesOver,
         confirm: t('PluginAccess.installConfirm'),
         // A package with code and no list says so; one of data alone has nothing to declare.
         content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} />
@@ -35,7 +38,7 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
 export async function installDevAfterReview(rpc: RpcConnection, path: string): Promise<PluginInfo | null> {
   const inspection = await rpc.call('plugins.inspectDev', { path })
   const confirmed = await askConfirm({
-    title: t('PluginDev.confirmTitle', { name: pluginName(inspection) }),
+    title: t('PluginDev.confirmTitle', { name: shownText(pluginName(inspection)) }),
     message: t('PluginDev.confirmBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), path }),
     confirm: t('PluginDev.confirm'),
     content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} />
@@ -87,7 +90,7 @@ export async function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo):
   const update = (approval: PluginApproval | undefined, acceptAccess: boolean) => rpc.call('plugins.update', { id: plugin.id, ...consent(approval, acceptAccess) })
   // Older core neither reports nor asks: the call goes as it always did.
   if (!rpc.features.includes('plugin-access')) return update(undefined, false)
-  const name = pluginName(plugin)
+  const name = shownText(pluginName(plugin))
   const approval = updateApproval(plugin)
   if (approval?.added && !await askAdded(name, 'update', approval.version, approval.added)) return null
   return withApproval(plugin.id, approval, update, askWidened(name, 'update', plugin.update?.latestVersion ?? ''))
@@ -96,7 +99,7 @@ export async function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo):
 export async function rollbackAfterReview(rpc: RpcConnection, plugin: PluginInfo, version: string): Promise<PluginInfo | null> {
   const rollback = (approval: PluginApproval | undefined, acceptAccess: boolean) => rpc.call('plugins.rollback', { id: plugin.id, version, ...consent(approval, acceptAccess) })
   if (!rpc.features.includes('plugin-access')) return rollback(undefined, false)
-  const name = pluginName(plugin)
+  const name = shownText(pluginName(plugin))
   // The kept version's manifest is core's to read; without that, the dialog cannot say what is added.
   const inspection = rpc.features.includes('plugin-version-inspect') ? await rpc.call('plugins.inspectVersion', { id: plugin.id, version }) : null
   const added = inspection ? inspection.added ?? (rpc.features.includes('plugin-approval') ? null : accessAdded(plugin.access, inspection.access)) : null

@@ -2,7 +2,7 @@ import { watch, type FSWatcher } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type { PluginInfo, PluginInspection } from '@antumi/protocol'
-import { readManifest, readPluginPackage } from './plugin-package'
+import { readIncomingManifest, readIncomingPackage, readManifest } from './plugin-package'
 import { inspection, type Installed } from './plugin-record'
 import type { PluginRegistry } from './plugin-registry'
 import { Rejection } from './rejection'
@@ -54,7 +54,7 @@ export class PluginDevMode {
     if (!on) return
     // Those not running because the switch was off when core started, or that failed since.
     for (const { dev, enabled, manifest: { id } } of this.registry.plugins) {
-      if (dev && enabled && !this.registry.isLoaded(id)) void this.registry.serialize(async () => { if (this.on && this.registry.find(id)) await this.reloadInner(id) }).catch(() => {})
+      if (dev && enabled && !this.registry.isLoaded(id)) this.queueReload(id)
     }
   }
 
@@ -67,7 +67,7 @@ export class PluginDevMode {
     this.requireOn()
     if (this.registry.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
     try {
-      const read = await readPluginPackage(await this.directory(directory), this.antumiVersion)
+      const read = await readIncomingPackage(await this.directory(directory), this.antumiVersion)
       return inspection(read, this.registry.find(read.manifest.id))
     }
     catch (error) { throw new Rejection('plugin-failed', message(error)) }
@@ -78,8 +78,9 @@ export class PluginDevMode {
   async install(directory: string): Promise<PluginInfo> {
     this.requireOn()
     return this.registry.serialize(async () => {
+      this.requireOn()
       const where = await this.directory(directory)
-      const manifest = await readManifest(where, this.antumiVersion)
+      const manifest = await readIncomingManifest(where, this.antumiVersion)
       const current = this.registry.find(manifest.id)
       if (current && !current.dev) throw new Error(`已安装了插件 ${manifest.id}，请先卸载它再加载开发中的版本`)
       if (current && current.origin.kind === 'local' && current.origin.path !== where) throw new Error(`插件 ${manifest.id} 已从 ${current.origin.path} 加载，请先移除它`)
@@ -95,7 +96,7 @@ export class PluginDevMode {
   // mount), or a core that was told of none while the switch was off.
   async reload(id: string): Promise<PluginInfo> {
     this.requireOn()
-    return this.registry.serialize(() => this.reloadInner(id))
+    return this.registry.serialize(() => { this.requireOn(); return this.reloadInner(id) })
   }
 
   // A failed reload keeps the record and says why: the plugin stops serving until a change fixes it.
@@ -146,8 +147,13 @@ export class PluginDevMode {
     clearTimeout(this.timers.get(id))
     this.timers.set(id, setTimeout(() => {
       this.timers.delete(id)
-      void this.registry.serialize(() => this.reloadInner(id)).catch(() => {})
+      this.queueReload(id)
     }, this.debounceMs))
+  }
+
+  // The switch may go off, or the plugin away, while it waits its turn.
+  private queueReload(id: string): void {
+    void this.registry.serialize(async () => { if (this.on && this.registry.find(id)) await this.reloadInner(id) }).catch(() => {})
   }
 }
 

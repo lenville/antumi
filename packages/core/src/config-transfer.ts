@@ -13,13 +13,9 @@ import {
   RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
   SquadFields,
-  agentMode,
-  invisibleShown,
   compareVersions,
   configTransferCommandKey,
   configTransferNameKey,
-  delegatesUnattended,
-  savesMemoryDirectly,
   unsafeConfigTransferPath,
   type AgentProfile,
   type ConfigTransferAction,
@@ -43,6 +39,7 @@ import {
   type SavedChatCommand,
   type Squad
 } from '@antumi/protocol'
+import { agentNotes, commandNotes, noteText, presetNotes, squadNotes } from './config-transfer-notes'
 import { writePrivateJson } from '@antumi/protocol/node'
 import type { AgentProfileService } from './agent-profile-service'
 import type { ChatCommandStore } from './chat-commands'
@@ -323,6 +320,7 @@ export class ConfigTransferService {
             targetId: plan.target?.id ?? null,
             ...(!plan.collision && !plan.usable ? { skipReason: 'path-missing' as const } : {}),
             notes: [
+              ...commandNotes(command, plan.target ? ChatCommandFields.parse(plan.target) : undefined),
               ...(plan.collision ? [{ code: 'path-conflict' as const, message: '多个命令会写入相同条目或占用同一项目内的名称，请调整路径映射或在本机处理重名。' }] : []),
               ...(!plan.usable
                 ? [{ code: 'path-missing' as const, message: '项目目录没有映射时会跳过这条命令。' }]
@@ -743,16 +741,8 @@ export class ConfigTransferService {
     if (category === 'agents') {
       const agent = bundle.agents.find((entry) => entry.sourceId === sourceId)
       if (!agent) return notes
-      const permissions = agent.fields
-      const mode = agentMode(permissions)
-      if (mode === 'bypass') notes.push({ code: 'permission-change', message: '导入此配置后，智能体将设为「完全访问」，可无需逐次确认执行操作。' })
-      if (mode === 'auto') notes.push({ code: 'permission-change', message: '导入此配置后，智能体将设为「自动」，多数操作不再逐次向你确认。' })
-      if (mode === 'acceptEdits') notes.push({ code: 'permission-change', message: '导入此配置后，智能体将自动接受文件修改，不再逐次向你确认。' })
       const saved = match.targetId ? this.deps.profiles.list().find((entry) => entry.id === match.targetId) : undefined
-      const instructions = permissions.instructions?.trim() ?? ''
-      if (instructions && instructions !== (saved?.instructions?.trim() ?? '')) notes.push({ code: 'detail', message: noteText(`${saved ? '工作指令将改为' : '工作指令'}：`, instructions) })
-      if (delegatesUnattended(permissions)) notes.push({ code: 'permission-change', message: '导入此配置后，智能体将允许无人值守委派。' })
-      if (savesMemoryDirectly(permissions)) notes.push({ code: 'permission-change', message: '导入此配置后，智能体可直接写入记忆，无需用户确认。' })
+      notes.push(...agentNotes(agent.fields, saved && agentExportFields(saved)))
       notes.push({ code: 'unsupported', message: '技能引用不会随智能体导入，需要在这台电脑上重新选择。' })
       if (agent.fields.projectPaths?.length) notes.push({ code: 'path-missing', message: '项目目录可以在这台电脑上重新选择；没有映射也没有本机目录时会去掉项目目录。' })
     }
@@ -783,9 +773,15 @@ export class ConfigTransferService {
       if (server.transport.type === 'stdio' && server.transport.cwd) notes.push({ code: 'path-missing', message: '工作目录可以在这台电脑上重新选择；没有映射时会沿用本机已有的目录，否则改为不指定并先停用。' })
     }
     if (category === 'squads' || category === 'discussionPresets') {
-      const entry = bundle[category].find((each) => each.sourceId === sourceId)
-      const fullAccess = entry?.fields.members.filter((member) => (member.permissionMode === 'bypass' || member.permissionMode === 'fullAccess' || member.permissionMode === 'danger-full-access')).length ?? 0
-      if (fullAccess > 0) notes.push({ code: 'permission-change', message: `导入此配置后，${fullAccess} 名成员的权限模式将设为「完全访问」。` })
+      if (category === 'squads') {
+        const squad = bundle.squads.find((entry) => entry.sourceId === sourceId)
+        const saved = match.targetId ? this.deps.squads.list().find((entry) => entry.id === match.targetId) : undefined
+        if (squad) notes.push(...squadNotes(squad, saved && squadExportFields(saved)))
+      } else {
+        const preset = bundle.discussionPresets.find((entry) => entry.sourceId === sourceId)
+        const saved = match.targetId ? this.deps.presets.list().find((entry) => entry.id === match.targetId) : undefined
+        if (preset) notes.push(...presetNotes(preset, saved && DiscussionPresetFields.parse(saved)))
+      }
       notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
     }
     return notes
@@ -952,13 +948,6 @@ function withoutUserinfo(text: string): string {
   } catch {
     return text
   }
-}
-
-// What the file says, in a note: invisible characters shown, cut to what a note holds.
-function noteText(lead: string, text: string): string {
-  const shown = invisibleShown(text)
-  const room = 500 - lead.length
-  return lead + (shown.length > room ? `${shown.slice(0, room - 1)}…` : shown)
 }
 
 function addressList(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {

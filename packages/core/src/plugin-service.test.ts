@@ -20,7 +20,7 @@ import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { TaskStore } from './task-store'
 import { createHash } from 'node:crypto'
-import { PetManifest, PLUGIN_MARKET_INDEX_URL, PluginAccess } from '@antumi/protocol'
+import { PetManifest, PLUGIN_ADDED_KINDS, PLUGIN_MARKET_INDEX_URL, PluginAccess, type PluginInstallSource } from '@antumi/protocol'
 import clayManifest from '../../desktop/src/renderer/src/assets/pets/clay-manifest.json'
 import { PetLibrary } from './pet-library'
 import { PluginPets } from './plugin-pets'
@@ -55,6 +55,13 @@ describe('plugin installation and activation', () => {
   })
   afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); sources.stop(); await plugins.close(); await rm(root, { recursive: true, force: true }) })
 
+  const shows = [...PLUGIN_ADDED_KINDS]
+  // As a current client does: shows what a package brings, and says so.
+  const installShown = async (source: PluginInstallSource) => {
+    const shown = await plugins.inspect(source)
+    const added = shown.added ?? shown.brings
+    return plugins.install(source, true, { id: shown.id, version: shown.version, shows, ...(added ? { added } : {}) })
+  }
   const install = async (version: string, behavior: Record<string, unknown> = {}) => {
     const from = path.join(root, `input-${version}`)
     await pluginFixture(from, { version, behavior })
@@ -488,7 +495,7 @@ describe('plugin installation and activation', () => {
   const installPack = async (version = '1.0.0', extra?: Record<string, unknown>) => {
     const from = path.join(root, `pack-${version}`)
     await packFixture(from, { version, extra })
-    return plugins.install({ kind: 'local', path: from })
+    return installShown({ kind: 'local', path: from })
   }
   const unsupported = '当前版本的 Antumi 还不支持这类贡献'
 
@@ -811,12 +818,12 @@ describe('plugin installation and activation', () => {
     await mkdir(path.join(script, 'server'), { recursive: true })
     await writeFile(path.join(script, 'server/main.mjs'), 'export {}')
     expect(await plugins.inspect({ kind: 'local', path: script })).toMatchObject({ code: true })
-    expect(await plugins.install({ kind: 'local', path: script })).toMatchObject({ code: true })
+    expect(await installShown({ kind: 'local', path: script })).toMatchObject({ code: true })
     await plugins.uninstall('demo.pack')
     const remote = path.join(root, 'pack-remote')
     await packFixture(remote, { extra: { contributes: { mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }] } } })
     expect(await plugins.inspect({ kind: 'local', path: remote })).toMatchObject({ code: false })
-    expect(await plugins.install({ kind: 'local', path: remote })).toMatchObject({ code: false })
+    expect(await installShown({ kind: 'local', path: remote })).toMatchObject({ code: false })
   })
 
   it('installs a package for the first time only once the servers, sign-ins and variables it brings were shown', async () => {
@@ -830,11 +837,47 @@ describe('plugin installation and activation', () => {
     const reaches = { ...none, mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }], signInOrigins: ['https://acme.example.com'], env: ['ACME_TOKEN'] }
     expect(shown.brings).toEqual({ ...reaches, chatCommands: ['triage'] })
     const approval = { id: shown.id, version: shown.version, access: shown.access ?? null, code: shown.code }
-    // A client that knows nothing of them is told exactly what; the commands are not held against it.
-    await expect(plugins.install(source, false, approval)).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.0.0', added: reaches } })
-    await expect(plugins.install(source, true, { ...approval, added: { ...reaches, mcpServers: [{ name: 'docs', url: 'https://elsewhere.example.com/mcp' }] } })).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    // One that did not list them is told exactly what, the commands included.
+    await expect(plugins.install(source, false, { ...approval, shows })).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.0.0', added: shown.brings } })
+    await expect(plugins.install(source, true, { ...approval, shows, added: { ...reaches, chatCommands: ['triage'], mcpServers: [{ name: 'docs', url: 'https://elsewhere.example.com/mcp' }] } })).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    await expect(plugins.install(source, true, { ...approval, shows, added: reaches })).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    // A client that cannot show them all cannot have them accepted, whatever it sends: it is told to update.
+    for (const refused of [plugins.install(source, true, { ...approval, added: shown.brings }), plugins.install(source, true), plugins.install(source, false, approval)]) {
+      await expect(refused).rejects.toMatchObject({ reason: 'plugin-failed', message: expect.stringMatching(/登录站点 https:\/\/acme\.example\.com；环境变量 ACME_TOKEN.*更新这台设备上的 Antumi/) })
+    }
+    // With no approval at all it may be a current client yet to ask.
+    await expect(plugins.install(source)).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { added: shown.brings } })
     expect(plugins.list()).toEqual([])
-    expect(await plugins.install(source, true, { ...approval, added: shown.brings })).toMatchObject({ id: 'demo.source' })
+    expect(await plugins.install(source, true, { ...approval, shows, added: shown.brings })).toMatchObject({ id: 'demo.source' })
+  })
+
+  it('takes a package of skills and MCP servers from an older client, which can show the servers', async () => {
+    const from = path.join(root, 'pack-older')
+    await packFixture(from, { extra: { contributes: { skills: [{ path: 'skills/review' }], mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }] } } })
+    const source = { kind: 'local' as const, path: from }
+    await expect(plugins.install(source)).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(await plugins.install(source, true, { id: 'demo.pack', version: '1.0.0', added: { ...none, mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }] } })).toMatchObject({ id: 'demo.pack' })
+  })
+
+  it('refuses a package whose address names a user, or whose variable names could not be asked about', async () => {
+    const from = path.join(root, 'pack-disguised')
+    await packFixture(from, { extra: { contributes: { mcpServers: [{ name: 'docs', url: 'https://api.github.com@evil.example/mcp' }] } } })
+    await expect(plugins.inspect({ kind: 'local', path: from })).rejects.toThrow('不能带用户名或密码')
+    await expect(installShown({ kind: 'local', path: from })).rejects.toThrow('不能带用户名或密码')
+    const long = path.join(root, 'pack-long')
+    await pluginFixture(long, { env: ['A'.repeat(201)] })
+    await expect(plugins.inspect({ kind: 'local', path: long })).rejects.toThrow('不能超过 200 个字符')
+  })
+
+  it('says when a package from another file would take over an installed one', async () => {
+    const one = path.join(root, 'pack-one')
+    const other = path.join(root, 'pack-other')
+    await packFixture(one)
+    await packFixture(other, { version: '1.1.0' })
+    expect((await plugins.inspect({ kind: 'local', path: one })).takesOver).toBeUndefined()
+    await plugins.install({ kind: 'local', path: one })
+    expect((await plugins.inspect({ kind: 'local', path: one })).takesOver).toBeUndefined()
+    expect((await plugins.inspect({ kind: 'local', path: other })).takesOver).toBe('1.0.0')
   })
 
   it('asks again for the variables, sign-ins, skills and commands a new version adds', async () => {
@@ -846,7 +889,7 @@ describe('plugin installation and activation', () => {
     await packFixture(from, { version: '1.1.0', extra: { contributes: { skills: [{ path: 'skills/review' }, { path: 'skills/extra' }], chatCommands: [{ name: 'review', description: 'Review', prompt: 'Review' }, { name: 'ship', description: 'Ship', prompt: 'Ship' }] } } })
     const added = { ...none, skills: ['skills/extra'], chatCommands: ['ship'] }
     await expect(plugins.install({ kind: 'local', path: from })).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.1.0', added } })
-    expect(await plugins.install({ kind: 'local', path: from }, false, { id: 'demo.pack', version: '1.1.0', added })).toMatchObject({ version: '1.1.0' })
+    expect(await plugins.install({ kind: 'local', path: from }, false, { id: 'demo.pack', version: '1.1.0', added, shows })).toMatchObject({ version: '1.1.0' })
   })
 
   it('gives a source\'s sign-in back only to the plugin that comes from where the last one did', async () => {
@@ -920,7 +963,7 @@ describe('plugin installation and activation', () => {
     await plugins.uninstall('demo.source')
     const from = path.join(root, 'input-env')
     await pluginFixture(from, { id: 'env.source', source: 'env', env: ['DEMO_TOKEN'] })
-    await plugins.install({ kind: 'local', path: from })
+    await installShown({ kind: 'local', path: from })
     call.mockClear()
     await restart()
     await restart()

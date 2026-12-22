@@ -30,7 +30,9 @@ export function PluginAccessList({ access, added, brings }: { access: PluginAcce
   </>
   const view = accessView(access)
   const files = access.files.length > 0 || access.processes.length > 0
+  // First, as the lists after it are the package's to make long.
   return <div className="plugin-access">
+    <Brings lines={[...view.brings, ...brought]} />
     {(!added || view.antumi.length > 0) && <section>
       <h3>{t('PluginAccess.antumiHeading')}</h3>
       {view.antumi.length > 0 ? <Lines lines={view.antumi} /> : <p className="plugin-access-empty">{t('PluginAccess.antumiNone')}</p>}
@@ -40,7 +42,6 @@ export function PluginAccessList({ access, added, brings }: { access: PluginAcce
       {view.declared.length > 0 ? <Lines lines={view.declared} /> : <p className="plugin-access-empty">{t('PluginAccess.declaredNone')}</p>}
       {remote && files && <p className="plugin-access-empty">{t('PluginAccess.remoteNote')}</p>}
     </section>}
-    <Brings lines={[...view.brings, ...brought]} />
   </div>
 }
 

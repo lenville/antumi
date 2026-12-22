@@ -1,11 +1,13 @@
-import { RpcError, PluginWidenedRefusal, type PinnedPluginEntry, type PluginApproval, type PluginInfo, type PluginInspection } from '@antumi/protocol'
+import { PLUGIN_ADDED_KINDS, RpcError, PluginWidenedRefusal, type PinnedPluginEntry, type PluginApproval, type PluginInfo, type PluginInspection } from '@antumi/protocol'
 
 const WIDENED = 'plugin-access-widened'
+// What accessView lists, so core refuses a package bringing anything else rather than have it accepted unseen.
+const shows = [...PLUGIN_ADDED_KINDS]
 
 // A package as plugins.inspect or inspectVersion read it, named as what the user is shown.
 export function inspectionApproval(inspection: PluginInspection): PluginApproval {
   return {
-    id: inspection.id, version: inspection.version, access: inspection.access ?? null, code: inspection.code,
+    id: inspection.id, version: inspection.version, access: inspection.access ?? null, code: inspection.code, shows,
     ...(inspection.sha256 ? { sha256: inspection.sha256 } : {}),
     ...(inspection.added ? { added: inspection.added } : {})
   }
@@ -13,14 +15,14 @@ export function inspectionApproval(inspection: PluginInspection): PluginApproval
 
 // A scanned release: its hash holds every byte to what the market showed.
 export function marketApproval(entry: PinnedPluginEntry): PluginApproval {
-  return { id: entry.id, version: entry.version, sha256: entry.sha256, access: entry.access, code: entry.code }
+  return { id: entry.id, version: entry.version, sha256: entry.sha256, access: entry.access, code: entry.code, shows }
 }
 
 // The update the row shows, with what it was said to add; none when no version is known yet.
 export function updateApproval(plugin: PluginInfo): PluginApproval | undefined {
   const update = plugin.update
   if (update?.availability !== 'available' || !update.latestVersion) return undefined
-  return { id: plugin.id, version: update.latestVersion, ...(update.accessAdded ? { added: update.accessAdded } : {}) }
+  return { id: plugin.id, version: update.latestVersion, shows, ...(update.accessAdded ? { added: update.accessAdded } : {}) }
 }
 
 // Calls with what the user was shown. When core finds the version adds more than that, it says
@@ -43,7 +45,7 @@ export async function withApproval(
       const parsed = PluginWidenedRefusal.safeParse(error.payload)
       const refusal = parsed.success ? parsed.data : null
       if (!await ask(refusal)) return null
-      if (refusal) shown = { ...shown, id, version: refusal.version, added: refusal.added }
+      if (refusal) shown = { ...shown, id, version: refusal.version, added: refusal.added, shows }
       accepted = true
     }
   }

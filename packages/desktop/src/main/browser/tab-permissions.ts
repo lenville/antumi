@@ -11,8 +11,9 @@ const TAB_PERMISSIONS = new Set(['fullscreen', 'clipboard-sanitized-write'])
 const ASKED = new Set(['media', 'geolocation', 'notifications', 'openExternal', 'clipboard-read', 'display-capture', 'fileSystem', 'pointerLock'])
 const ASKED_BY_FRAMES = new Set(['storage-access', 'top-level-storage-access'])
 
-export function tabPermissionAllowed(permission: string, isMainFrame: boolean): boolean {
-  return isMainFrame && TAB_PERMISSIONS.has(permission)
+// A page in a window of its own may not go full screen: the title bar saying whose it is would go.
+export function tabPermissionAllowed(permission: string, isMainFrame: boolean, inPopup = false): boolean {
+  return isMainFrame && TAB_PERMISSIONS.has(permission) && !(inPopup && permission === 'fullscreen')
 }
 
 export function tabPermissionAskable(permission: string, isMainFrame: boolean): boolean {
@@ -109,12 +110,13 @@ function devicesNamed(request: TabPermissionRequest): boolean {
   return types.length > 0 && types.every((type) => type === 'audio' || type === 'video')
 }
 
-// For the tabs' own partition and each plugin's (which asks nobody).
-export function guardTabPermissions(tabSession: Session, ask: TabPermissionAsk | null = null): void {
-  tabSession.setPermissionCheckHandler((_webContents, permission, _origin, details) => tabPermissionAllowed(permission, details?.isMainFrame !== false))
+// For the tabs' own partition and each plugin's (which asks nobody). isPopup: whether a page is in a
+// window a page opened.
+export function guardTabPermissions(tabSession: Session, isPopup: (contents: WebContents) => boolean, ask: TabPermissionAsk | null = null): void {
+  tabSession.setPermissionCheckHandler((contents, permission, _origin, details) => tabPermissionAllowed(permission, details?.isMainFrame !== false, contents !== null && isPopup(contents)))
   tabSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     const isMainFrame = details.isMainFrame !== false
-    if (tabPermissionAllowed(permission, isMainFrame)) return callback(true)
+    if (tabPermissionAllowed(permission, isMainFrame, isPopup(contents))) return callback(true)
     if (!ask || !tabPermissionAskable(permission, isMainFrame)) return callback(false)
     const request: TabPermissionRequest = {
       origin: originOf(details.requestingUrl, contents),

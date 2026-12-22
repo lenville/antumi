@@ -49,13 +49,16 @@ export function popupBounds(features: string, parent: Rectangle | null, workArea
   }
 }
 
-// What a popup's title bar says: the site it is on, or that of the page that opened it while it is on
-// none (about:blank, which its opener writes).
-export function popupTitle(url: string, openerUrl: string): string {
-  for (const each of [url, openerUrl]) {
-    if (/^https?:\/\//i.test(each) && URL.canParse(each)) return new URL(each).origin
-  }
-  return 'about:blank'
+// As much of a host as the narrowest popup's title bar shows.
+const TITLE_HOST = 32
+
+// What a popup's title bar says: the site whose page is in it, by its frame's own origin. A blank or
+// blob: page has that of the page that wrote it, wherever its opener has gone since. A host too long
+// to show loses its front, as its end is what says whose it is.
+export function popupTitle(origin: string): string {
+  if (!/^https?:\/\//i.test(origin) || !URL.canParse(origin)) return 'about:blank'
+  const { protocol, host } = new URL(origin)
+  return `${protocol}//${host.length > TITLE_HOST ? `…${host.slice(-TITLE_HOST)}` : host}`
 }
 
 // A window of its own on the session of the tab that opened it, so a login there is a login on the

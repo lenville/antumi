@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { RpcError, type PluginApproval, type PluginInfo, type PluginWidenedRefusal } from '@antumi/protocol'
 import { inspectionApproval, updateApproval, withApproval } from './plugin-approval'
 
+const shows = ['code', 'mcpServers', 'signInOrigins', 'env', 'skills', 'chatCommands']
 const none = { antumi: [], network: [], files: [], processes: [] }
 const info = (patch: Partial<PluginInfo> = {}): PluginInfo => ({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], pages: [], versions: ['1.0.0'], origin: { kind: 'local', path: '/p' }, problem: null, ...patch })
 const widened = (payload?: PluginWidenedRefusal) => new RpcError('needs more', -32000, 'plugin-access-widened', payload)
@@ -9,12 +10,12 @@ const widened = (payload?: PluginWidenedRefusal) => new RpcError('needs more', -
 describe('plugin approvals', () => {
   it('names what an inspection showed, the hash and the whole list included', () => {
     expect(inspectionApproval({ id: 'demo.plugin', version: '1.1.0', code: false, sources: [], pages: [], contributions: [], sha256: 'a'.repeat(64) }))
-      .toEqual({ id: 'demo.plugin', version: '1.1.0', access: null, code: false, sha256: 'a'.repeat(64) })
+      .toEqual({ id: 'demo.plugin', version: '1.1.0', access: null, code: false, shows, sha256: 'a'.repeat(64) })
   })
 
   it('names the update a row shows, and none before a version is known', () => {
     expect(updateApproval(info({ update: { availability: 'available', latestVersion: '1.1.0', checkedAt: 1, error: null, accessAdded: { ...none, code: true } } })))
-      .toEqual({ id: 'demo.plugin', version: '1.1.0', added: { ...none, code: true } })
+      .toEqual({ id: 'demo.plugin', version: '1.1.0', shows, added: { ...none, code: true } })
     expect(updateApproval(info())).toBeUndefined()
     expect(updateApproval(info({ update: { availability: 'current', latestVersion: '1.0.0', checkedAt: 1, error: null } }))).toBeUndefined()
   })
@@ -30,7 +31,7 @@ describe('plugin approvals', () => {
     const ask = vi.fn(async () => true)
     await expect(withApproval('demo.plugin', undefined, call, ask)).resolves.toMatchObject({ version: '1.1.0' })
     expect(ask).toHaveBeenCalledWith({ version: '1.1.0', added })
-    expect(calls).toEqual([[undefined, false], [{ id: 'demo.plugin', version: '1.1.0', added }, true]])
+    expect(calls).toEqual([[undefined, false], [{ id: 'demo.plugin', version: '1.1.0', added, shows }, true]])
   })
 
   it('installs nothing when the user declines, and gives up after a package keeps changing', async () => {

@@ -76,6 +76,18 @@ describe('plugins loaded in place from a directory', () => {
     expect(await plugins.setEnabled('demo.source', true)).toMatchObject({ enabled: true, problem: null })
   })
 
+  it('does not run a reload still waiting its turn once the switch goes off', async () => {
+    const directory = await dev('queued')
+    await plugins.installDev(directory)
+    await pluginFixture(directory, { extra: { name: 'Renamed' } })
+    // Something else holds the queue while the switch goes off.
+    const ahead = plugins.setEnabled('demo.source', true)
+    const reload = plugins.reloadDev('demo.source')
+    plugins.setDeveloperMode(false)
+    await ahead.catch(() => {})
+    await expect(reload).rejects.toMatchObject({ reason: 'plugin-dev-disabled' })
+  })
+
   it('holds off a dev plugin\'s contributions while its reload fails, and brings them back once it loads', async () => {
     const calls: string[] = []
     plugins.addContributor({

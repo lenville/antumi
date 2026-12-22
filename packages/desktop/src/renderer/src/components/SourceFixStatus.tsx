@@ -91,6 +91,7 @@ function revisionCommits(revision: string): string {
 function FixApprovalView({ view }: { view: SourceFixApproval }) {
   if ((view.kind === 'rework' || view.kind === 'reply') && view.comments) {
     return <div className="snapshot-comments source-fix-approval-view">
+      {view.issueChanged && <span className="muted">{t('SourceFix.approveIssueChanged')}</span>}
       <span className="muted">{view.comments.length > 0 ? t('SourceFix.approveComments', { count: view.comments.length }) : t('SourceFix.approveNoComments')}</span>
       {view.comments.map((comment) => (
         <article key={comment.id} className="snapshot-comment">

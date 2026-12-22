@@ -21,7 +21,7 @@ import { BrowserCapture } from './browser-capture'
 import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
 import { UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
-import { PageOpens } from './page-opens'
+import { PageOpens, type TakenOpen } from './page-opens'
 import { opensAsPopup, popupTitle, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
 
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
@@ -142,7 +142,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const tab = tabOf(contents.id)
     return tab?.userOwned === true && tab.conversationId === null && !tab.wasShared ? tab : null
   }
-  guardTabPermissions(tabSession, asked && ((contents, request) => {
+  const isPopup = (contents: WebContents) => popups.has(contents.id)
+  guardTabPermissions(tabSession, isPopup, asked && ((contents, request) => {
     if (askable(contents)) return asked(contents, request).then((allowed) => allowed && askable(contents) !== null)
     const tab = tabOf(contents.id)
     if (tab?.userOwned) registry.refusePermission(tab)
@@ -155,8 +156,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     return popup ? { id: popup.tab.id, conversationId: popup.tab.conversationId, popup: true } : null
   }, (check) => server?.emit({ event: 'hostCheck', ...check }))
   // Tabs an agent's action is at work in: its clicks and keys reach the page as the user's do,
-  // and are not to be told to core as the user taking the tab.
-  const agentActing = new Set<string>()
+  // and are not to be told to core as the user taking the tab. Each with the action's number.
+  const agentActing = new Map<string, number>()
+  let actionCount = 0
   const userInputs = new UserInputs()
   const pageOpens = new PageOpens()
   // The agent's clicks wait on an element being visible and still, which a resting tab never is:
@@ -223,7 +225,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     })
     // The title bar is Antumi's word for where the window is, never the page's: a page naming its own
     // could pass for another program's prompt.
-    const retitle = () => { if (!popup.isDestroyed()) popup.setTitle(popupTitle(contents.getURL(), opener.isDestroyed() ? '' : opener.getURL())) }
+    const retitle = () => { if (!popup.isDestroyed()) popup.setTitle(popupTitle(contents.mainFrame.origin)) }
     popup.on('page-title-updated', (event) => { event.preventDefault(); retitle() })
     contents.on('did-navigate', retitle)
     retitle()
@@ -261,9 +263,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       return { action: 'allow', createWindow: (options) => openPopup(tab, opener, details.features, options).webContents }
     }
     if (!http) return { action: 'deny' }
-    // A page opens only a few a minute unless the user clicked for it.
-    const taken = pageOpens.take(tab.id, byUser, at)
-    if (taken) openLinkTab(tab, url, taken.byUser)
+    // A page opens only a few a minute unless the user, or the agent, clicked for it.
+    const action = agentActing.get(tab.id)
+    const taken = pageOpens.take(tab.id, byUser ? 'user' : action === undefined ? 'page' : { action }, at)
+    if (taken) openLinkTab(tab, url, taken)
     return { action: 'deny' }
   }
 
@@ -355,7 +358,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         back: contents.navigationHistory.canGoBack(),
         forward: contents.navigationHistory.canGoForward()
       }, label, {
-        openLink: (url) => openLinkTab(tab, url, true),
+        openLink: (url) => openLinkTab(tab, url, null),
         copyText: (text) => clipboard.writeText(text),
         navigate: (step) => {
           if (step === 'back') contents.navigationHistory.goBack()
@@ -410,16 +413,22 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   }
 
   // A link opened from a tab gets a tab of the same owner's; one the user opened is theirs to take,
-  // as their click took the tab it came from.
-  const openLinkTab = (opener: Tab, url: string, byUser: boolean) => {
+  // as their click took the tab it came from. taken: how a page came to open it, null for the user
+  // asking Antumi itself, which counts against no page.
+  const openLinkTab = (opener: Tab, url: string, taken: TakenOpen | null) => {
+    const byUser = taken?.byUser ?? true
     void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION).then((opened) => {
-      pageOpens.opened(opener.id, opened.id, byUser)
+      if (taken && views.has(opened.id)) pageOpens.opened(taken.place, opened.id)
+      else if (taken) pageOpens.forget(taken.place)
       // A tab that was shared passes that on: the page that opens it may be one the agent left.
       if (opener.wasShared) opened.wasShared = true
       // Sent before anything else can emit tabs: core shows the new tab only when this input lands
       // on a tab its latest tabs event added (BrowserService's freshTabs).
       if (byUser) server?.emit({ event: 'userInput', tabId: opened.id })
       return goto(opened, { url })
+    }, (error: unknown) => {
+      if (taken) pageOpens.forget(taken.place)
+      throw error
     }).catch(() => {})
   }
 
@@ -428,7 +437,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   const act = (tabId: string, run: (tab: Tab) => Promise<void>): Promise<BrowserHostResult<'click'>> => keepAwake(tabId, async () => {
     const tab = registry.get(tabId)
     registry.touch(tab)
-    agentActing.add(tabId)
+    agentActing.set(tabId, ++actionCount)
     try {
       await run(tab)
       await actions.settle(tab.page)
@@ -456,7 +465,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       const partition = `persist:antumi-plugin-${key}`
       const current = session.fromPartition(partition)
       siteUserAgents(current)
-      guardTabPermissions(current)
+      guardTabPermissions(current, isPopup)
       if (request.action === 'disconnect') {
         for (const controller of pluginRequests.get(key) ?? []) controller.abort()
         await Promise.all(registry.all().filter((tab) => pluginPartitions.get(tab.id) === partition).map((tab) => tab.attachment.close()))
