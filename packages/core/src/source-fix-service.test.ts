@@ -301,14 +301,18 @@ it('holds a task core takes through from delegating and opening pull requests, u
   expect(service.automated('unknown')).toBe(false)
 })
 
-it('lets its own approved start through, and keeps the issue copied in as approved while it starts', async () => {
-  let during: { mayLaunch: boolean; launching: boolean } | null = null
-  service = new SourceFixService(store, { ...testDependencies(), start: async (task) => { during = { mayLaunch: service.mayLaunch(task.id), launching: service.launchingTask(task.id) }; tasks.update(task.id, { status: 'running' }) } })
+it('lets its own approved start through, and keeps the issue as approved from there until the user takes the task over', async () => {
+  let during: { mayLaunch: boolean; held: boolean } | null = null
+  service = new SourceFixService(store, { ...testDependencies(), start: async (task) => { during = { mayLaunch: service.mayLaunch(task.id), held: service.holdsIssue(task.id) }; tasks.update(task.id, { status: 'running' }) } })
   await open()
   const taskId = store.get(id)!.taskId!
+  // Not approved yet: an edit is still taken in, for the go-ahead to show.
+  expect(service.holdsIssue(taskId)).toBe(false)
   service.approve(id, 'start', store.get(id)!.startKey); await service.tick()
-  expect(during).toEqual({ mayLaunch: true, launching: true })
-  expect(service.launchingTask(taskId)).toBe(false)
+  expect(during).toEqual({ mayLaunch: true, held: true })
+  expect(service.holdsIssue(taskId)).toBe(true)
+  store.save({ ...store.get(id)!, state: 'handed-over' })
+  expect(service.holdsIssue(taskId)).toBe(false)
 })
 
 it('shows a rework\'s go-ahead the comments it names, and takes only the revision read with them', async () => {

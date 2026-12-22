@@ -379,6 +379,12 @@ export class SourceService {
     this.reset(id, instance)
   }
 
+  // Signs every instance of a provider out, whether or not anything serves it now: its next plugin
+  // is not the one the user signed in to (PluginRegistry.partFromLast).
+  async forgetCredentials(id: string): Promise<void> {
+    for (const instance of this.credentials.instances(id)) await this.credentials.delete(id, instance)
+  }
+
   // Set once conversations exist; until then no issue is being looked into.
   setConversations(conversations: SourceConversations): void {
     this.conversations = conversations

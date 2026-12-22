@@ -21,11 +21,8 @@ import { BrowserCapture } from './browser-capture'
 import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
 import { UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
-import { opensAsPopup, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
-
-// How many windows a page may open in a minute without the user clicking for them.
-const WINDOW_OPENS_PER_TAB = 3
-const WINDOW_OPEN_WINDOW_MS = 60_000
+import { PageOpens } from './page-opens'
+import { opensAsPopup, popupTitle, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
 
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
 const PARTITION = 'persist:antumi-browser'
@@ -161,8 +158,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // and are not to be told to core as the user taking the tab.
   const agentActing = new Set<string>()
   const userInputs = new UserInputs()
-  // When each tab's page opened a window the user did not click for.
-  const pageOpened = new Map<string, number[]>()
+  const pageOpens = new PageOpens()
   // The agent's clicks wait on an element being visible and still, which a resting tab never is:
   // while any of the agent's calls is on it, it lays out, paints and runs its frames. A call past
   // its deadline lets the tab rest again even though its input may still be pending.
@@ -187,7 +183,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   }
 
   const forget = (tab: Tab) => {
-    for (const popup of [...(popupsOfTab.get(tab.id) ?? [])]) if (!popup.window.isDestroyed()) popup.window.close()
+    for (const popup of [...(popupsOfTab.get(tab.id) ?? [])]) if (!popup.window.isDestroyed()) popup.window.destroy()
     popupsOfTab.delete(tab.id)
     const view = views.get(tab.id)
     if (view) slot.release(view)
@@ -225,6 +221,14 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     contents.on('input-event', (_event, input) => {
       if (userInputs.note(tab.id, input.type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })
     })
+    // The title bar is Antumi's word for where the window is, never the page's: a page naming its own
+    // could pass for another program's prompt.
+    const retitle = () => { if (!popup.isDestroyed()) popup.setTitle(popupTitle(contents.getURL(), opener.isDestroyed() ? '' : opener.getURL())) }
+    popup.on('page-title-updated', (event) => { event.preventDefault(); retitle() })
+    contents.on('did-navigate', retitle)
+    retitle()
+    // The user closing it closes it, whatever its page would rather.
+    contents.on('will-prevent-unload', (event) => event.preventDefault())
     popup.once('ready-to-show', () => { if (!popup.isDestroyed()) popup.show() })
     const contentsId = contents.id
     const entry: Popup = { window: popup, contentsId, tab }
@@ -258,12 +262,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     }
     if (!http) return { action: 'deny' }
     // A page opens only a few a minute unless the user clicked for it.
-    if (!byUser) {
-      const recent = (pageOpened.get(tab.id) ?? []).filter((time) => at - time < WINDOW_OPEN_WINDOW_MS)
-      if (recent.length >= WINDOW_OPENS_PER_TAB) return { action: 'deny' }
-      pageOpened.set(tab.id, [...recent, at])
-    }
-    openLinkTab(tab, url, byUser)
+    const taken = pageOpens.take(tab.id, byUser, at)
+    if (taken) openLinkTab(tab, url, taken.byUser)
     return { action: 'deny' }
   }
 
@@ -341,7 +341,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     slot.rest(view)
     contents.once('destroyed', () => {
       userInputs.forget(tab.id)
-      pageOpened.delete(tab.id)
+      pageOpens.forget(tab.id)
       void close()
     })
     // A popup the user's click asked a page for (a sign-in, a payment) gets a window of its own: it
@@ -413,6 +413,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // as their click took the tab it came from.
   const openLinkTab = (opener: Tab, url: string, byUser: boolean) => {
     void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION).then((opened) => {
+      pageOpens.opened(opener.id, opened.id, byUser)
       // A tab that was shared passes that on: the page that opens it may be one the agent left.
       if (opener.wasShared) opened.wasShared = true
       // Sent before anything else can emit tabs: core shows the new tab only when this input lands

@@ -26,6 +26,11 @@ describe('scope wording', () => {
 })
 
 describe('what a version adds beyond its list', () => {
+  it('says each other thing a package brings in words', () => {
+    const view = accessView({ ...empty, signInOrigins: ['https://a.example'], env: ['TOKEN'], skills: ['skills/a'], chatCommands: ['go'] })
+    expect(view.brings.map((line) => line.text)).toEqual(['后台会带着你在 https://a.example 的登录状态发请求', '读取环境变量 TOKEN', '技能 skills/a：智能体会当作指令读取', '斜杠命令 /go'])
+  })
+
   it('lists code and MCP servers under their own heading, and nothing for a plain list', () => {
     expect(accessView(empty).brings).toEqual([])
     const view = accessView({ ...empty, code: true, mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }, { name: 'run' }] })

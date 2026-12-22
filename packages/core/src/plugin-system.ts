@@ -67,7 +67,7 @@ export type PluginStartDeps = {
 
 // What the host's later method groups read, once the services they call exist.
 export type PluginHostDeps = {
-  tasks: Pick<TaskService, 'list' | 'find' | 'create' | 'changes' | 'diff'> & TaskUserActDeps['tasks']
+  tasks: Pick<TaskService, 'list' | 'find' | 'create' | 'changes' | 'diff' | 'deliveredByCore'> & TaskUserActDeps['tasks']
   automatic: TaskUserActDeps['automatic']
   squads: Pick<SquadService, 'complete' | 'list'>
   profiles: Pick<AgentProfileService, 'saved' | 'heldMode' | 'list'>
@@ -184,7 +184,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
         profileAgent: (id) => profiles.saved(id)?.agent ?? null, disabledAgents: () => chatSettings.current().disabledAgents ?? [],
         create: (fields, plugin) => core.tasks.create(fields, undefined, undefined, plugin),
         start: (id) => taskActs.start(id, false),
-        complete: (id) => taskActs.move(id, 'done'),
+        complete: (id) => taskActs.move(id, 'done'), deliveredByCore: (id) => core.tasks.deliveredByCore(id),
         limits
       }))
       host.register(pluginConversationMethods({ chats: core.conversations, origins, profiles, settings: () => chatSettings.current(), recentProjects: () => core.projects.recent(), limits }))

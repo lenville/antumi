@@ -61,6 +61,7 @@ export class PluginService {
     this.promptContext = options.promptContext
     this.registry = new PluginRegistry(root, antumiVersion, {
       sources, config, builtins, settings: options.settings, lifecycle: options.events, promptContext: options.promptContext,
+      sameOrigin: (id, from, to) => this.installer.sameOrigin(id, from, to),
       hooks: {
         apply: (record) => this.contributions.apply(record),
         withdraw: (id, forget) => this.contributions.withdraw(id, forget),
@@ -148,6 +149,9 @@ export class PluginService {
       ...(this.settingsStore?.missing(manifest.id, settings) ? { settingsMissing: true as const } : {})
     }
   }
+
+  // What a plugin calls itself, its id where it names itself nothing (or is gone).
+  nameOf(id: string): string { return this.registry.find(id)?.manifest.name ?? id }
 
   // The listing changed without the service changing it (a plugin's events were paused).
   refresh(): void {

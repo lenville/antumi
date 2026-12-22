@@ -23,7 +23,7 @@ const watchDirectory: DevWatch = (directory, onChange, onError) => {
   return watcher
 }
 
-export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'directoryOf' | 'prepare' | 'activate' | 'fail' | 'serialize'>
+export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'isLoaded' | 'directoryOf' | 'prepare' | 'activate' | 'fail' | 'serialize'>
 // info: the plugin as clients list it, once a change is done.
 export type PluginDevModeOptions = { antumiVersion: string; info: (id: string) => PluginInfo; watch?: DevWatch; debounceMs?: number }
 
@@ -51,6 +51,11 @@ export class PluginDevMode {
     if (this.on === on) return
     this.on = on
     this.syncWatchers()
+    if (!on) return
+    // Those not running because the switch was off when core started, or that failed since.
+    for (const { dev, enabled, manifest: { id } } of this.registry.plugins) {
+      if (dev && enabled && !this.registry.isLoaded(id)) void this.registry.serialize(async () => { if (this.on && this.registry.find(id)) await this.reloadInner(id) }).catch(() => {})
+    }
   }
 
   requireOn(): void {

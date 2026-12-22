@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginManifest } from '@antumi/protocol'
+import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginInstallSource, type PluginManifest } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
@@ -41,12 +41,14 @@ export type PluginRegistryHooks = {
 }
 
 export type PluginRegistryOptions = {
-  sources: Pick<SourceService, 'pause' | 'replaceProviders'>
+  sources: Pick<SourceService, 'pause' | 'replaceProviders' | 'forgetCredentials'>
   config: Pick<SourceConfigStore, 'list'>
   builtins: readonly SourceProvider[]
   settings?: Pick<PluginSettingsStore, 'retain'>
   lifecycle?: PluginLifecycle
   promptContext?: { reset(id: string): void }
+  // Whether a package of this id from `to` comes from where the one from `from` did.
+  sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean
   hooks: PluginRegistryHooks
 }
 
@@ -129,16 +131,9 @@ export class PluginRegistry {
           this.keepIcon(record.manifest.id, (await readPluginPackage(directory, this.antumiVersion)).icon)
           continue
         }
-        if (record.dev) {
-          // The files are the author's and may have changed since: what they say now is what runs.
-          const candidate = await this.prepare(directory)
-          if (candidate.manifest.id !== record.manifest.id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${record.manifest.id} 不一致`)
-          const adopted = { ...record, manifest: candidate.manifest }
-          this.registry = { ...this.registry, plugins: this.registry.plugins.map((entry) => entry === record ? adopted : entry), owners: withOwners(this.registry.owners, adopted) }
-          this.loaded.set(record.manifest.id, candidate)
-          this.keepIcon(record.manifest.id, candidate.icon)
-          continue
-        }
+        // The files are the author's and may have changed since: what they say now runs only behind
+        // the developer switch, which loads them once core has read it (PluginDevMode.setOn).
+        if (record.dev) throw new Error('开发者模式没有开启，开发中的插件没有运行')
         // A plugin reading no environment has nothing to learn at startup once it has handshaken.
         const deferred = record.manifest.env.length === 0 && record.handshakeVersion === record.manifest.version
         const candidate = await this.prepare(directory, deferred)
@@ -171,8 +166,8 @@ export class PluginRegistry {
   stopProcesses(): void { for (const plugin of this.loaded.values()) plugin.process?.stop() }
 
   // Records changed outside activation (a release found, an origin moved), held once saved.
-  async commit(plugins: Installed[]): Promise<void> {
-    const next = { ...this.registry, plugins }
+  async commit(plugins: Installed[], departed = this.registry.departed): Promise<void> {
+    const next = { ...this.registry, plugins, ...(departed ? { departed } : {}) }
     await this.save(next)
     this.registry = next
   }
@@ -232,8 +227,11 @@ export class PluginRegistry {
     try {
       // A dev plugin's settings change as it is written: saved ones are not held to the old shape.
       if (checked && !record.dev) await this.validateSettings(checked)
+      if (!before) await this.partFromLast(record)
+      const { [id]: _back, ...departed } = this.registry.departed ?? {}
       const next: Registry = {
         version: 1,
+        departed,
         // An update or a switch keeps the plugin where it was; only a new one goes last.
         plugins: this.registry.plugins.some((entry) => entry.manifest.id === id)
           ? this.registry.plugins.map((entry) => entry.manifest.id === id ? record : entry)
@@ -265,6 +263,20 @@ export class PluginRegistry {
     }
   }
 
+  // Sources outlive their plugin with the user's sign-in on them. The next plugin of that id gets it
+  // only when it comes from where the last one did; any other starts signed out. One whose last
+  // origin was not kept (removed by an older core, or built into Antumi then) counts as bundled: only
+  // the market's own takes over. Two local packages have nothing but their path to tell them apart.
+  private async partFromLast(record: Installed): Promise<void> {
+    const { manifest: { id, contributes }, origin } = record
+    const kept = contributes.sources.map((source) => source.id).filter((source) => [id, 'builtin'].includes(this.registry.owners[source] ?? ''))
+    if (kept.length === 0) return
+    const last = this.registry.departed?.[id] ?? { kind: 'bundled' as const }
+    if (last.kind === 'local' && isDeepStrictEqual(last, origin)) return
+    if (last.kind !== 'local' && origin.kind === 'github' && this.options.sameOrigin(id, last, origin)) return
+    for (const source of kept) await this.options.sources.forgetCredentials(source)
+  }
+
   // A dev plugin that no longer loads keeps its record and says why: it stops serving, and its
   // skills, servers or commands from the last good load go, until a load succeeds.
   async fail(record: Installed, error: unknown): Promise<void> {
@@ -286,7 +298,7 @@ export class PluginRegistry {
     const ids = record.manifest.contributes.sources.map((source) => source.id)
     await this.options.sources.pause(ids)
     try {
-      await this.commit(this.registry.plugins.filter((plugin) => plugin.manifest.id !== id))
+      await this.commit(this.registry.plugins.filter((plugin) => plugin.manifest.id !== id), ids.length > 0 ? { ...this.registry.departed, [id]: record.origin } : undefined)
       this.loaded.get(id)?.process?.stop()
       this.loaded.delete(id)
       this.problems.delete(id)

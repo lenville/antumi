@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PluginManifest, PluginTask, type AgentKind, type Task } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
@@ -49,6 +49,7 @@ describe('plugin tasks', () => {
       create: (fields, plugin) => service.create(fields, undefined, undefined, plugin),
       start: (id) => acts.start(id, false),
       complete: (id) => acts.move(id, 'done'),
+      deliveredByCore: (id) => service.deliveredByCore(id),
       limits: new PluginRateLimits()
     }))
   })
@@ -115,6 +116,18 @@ describe('plugin tasks', () => {
     expect(await call('tasks.complete', { id: blocked.id })).toMatchObject({ result: { ok: false, reason: 'invalid-transition' } })
     expect(await call('tasks.start', { id: blocked.id })).toMatchObject({ result: { ok: false, reason: 'not-pending' } })
     await expect(call('tasks.start', { id: 'missing' })).resolves.toMatchObject({ error: { code: 'not-found' } })
+  })
+
+  it('leaves a task Antumi carries out itself to the user, neither starting nor accepting it', async () => {
+    projects.remember(['/code/app'])
+    const task = service.create({ title: 'Automatic fix', repos: ['/code/app'], agent: 'claude' })
+    service.setInvestigationTasks({ check() {}, delivered: () => true } as never)
+    const start = vi.spyOn(service, 'start')
+    for (const method of ['tasks.start', 'tasks.complete']) {
+      expect(await call(method, { id: task.id })).toMatchObject({ result: { ok: false, reason: 'source-fix-approval' } })
+    }
+    expect(start).not.toHaveBeenCalled()
+    expect(service.get(task.id).status).toBe('pending')
   })
 
   it('answers a write with the task whole only where the plugin may read tasks', async () => {

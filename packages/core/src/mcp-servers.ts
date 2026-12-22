@@ -28,6 +28,8 @@ const headerKey = (name: string) => `header:${name}`
 // A server with its secrets, for whatever starts or reaches it; never sent to a client.
 export type ResolvedMcpServer = {
   name: string
+  // The plugin that brought it, when one did.
+  pluginId?: string
   transport:
     | { type: 'stdio'; command: string; args: string[]; cwd: string | null; env: Record<string, string> }
     | { type: 'http'; url: string; headers: Record<string, string> }
@@ -70,6 +72,13 @@ export class McpServerStore {
     return this.servers.filter((server) => server.enabled && server.agents.includes(agent))
   }
 
+  // What a run is handed: selected, the servers its saved agent names (null: all). A run nobody
+  // watches gets a plugin's server only where the user named it for that agent: which of its tools
+  // only read is the server's own word, and the user may never have looked at it.
+  forRun(agent: AgentKind, selected: readonly string[] | null | undefined, unwatched: boolean): McpServer[] {
+    return this.forAgent(agent).filter((server) => selected == null ? !(unwatched && server.pluginId) : selected.includes(server.name))
+  }
+
   resolve(name: string): ResolvedMcpServer | null {
     const server = this.servers.find((each) => each.name === name)
     return server ? this.resolved(server) : null
@@ -82,6 +91,7 @@ export class McpServerStore {
     const transport = server.transport
     return {
       name: server.name,
+      ...(server.pluginId ? { pluginId: server.pluginId } : {}),
       transport: transport.type === 'stdio'
         ? server.pluginId
           ? { type: 'stdio', command: process.execPath, args: transport.args, cwd: transport.cwd, env: { ELECTRON_RUN_AS_NODE: '1' } }
@@ -265,7 +275,7 @@ export class McpServerStore {
       }
       const servers = previous ? this.servers.map((each) => each.name === previous.name ? server : each) : [...this.servers, server]
       try {
-        await writePrivateJson(this.file, { version: 1, servers })
+        await writePrivateJson(this.file, { version: 1, servers, ...(this.held.length > 0 ? { held: this.held } : {}) })
       } catch (error) {
         try {
           if (credentialsChanged && before) await this.credentials.set(PROVIDER, server.name, before)

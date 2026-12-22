@@ -148,13 +148,14 @@ describe('chat cards', () => {
   const reply: ChatItem = { id: 'a1', stageId: 's', revision: 1, at: 4, kind: 'assistant', text: 'hi', streaming: false }
 
   it('goes as it is to a client reading cards, and as an info notice of its fallback to any other', () => {
-    expect(chatItemsFor({ reads: new Set([PLUGIN_CHAT_CARDS_READ]) }, [reply, card])).toEqual([reply, card])
-    const notice = { id: 'plugin-card:1', stageId: 's', revision: 1, at: 5, kind: 'notice', level: 'info', text: 'CI passed' }
-    expect(chatItemsFor({ reads: new Set() }, [reply, card])).toEqual([reply, notice])
-    expect(chatItemsFor({}, [card])).toEqual([notice])
-    expect(chatItemsFor({ reads: new Set([PLUGIN_CHAT_CARDS_READ]), mobile: { deviceId: 'd' } }, [card])).toEqual([notice])
+    const named = (id: string) => id === 'acme.ci' ? 'CI' : id
+    expect(chatItemsFor({ reads: new Set([PLUGIN_CHAT_CARDS_READ]) }, [reply, card], named)).toEqual([reply, card])
+    const notice = { id: 'plugin-card:1', stageId: 's', revision: 1, at: 5, kind: 'notice', level: 'info', text: '插件「CI」：CI passed' }
+    expect(chatItemsFor({ reads: new Set() }, [reply, card], named)).toEqual([reply, notice])
+    expect(chatItemsFor({}, [card], named)).toEqual([notice])
+    expect(chatItemsFor({ reads: new Set([PLUGIN_CHAT_CARDS_READ]), mobile: { deviceId: 'd' } }, [card], named)).toEqual([notice])
     const plain = [reply]
-    expect(chatItemsFor({}, plain)).toBe(plain)
+    expect(chatItemsFor({}, plain, named)).toBe(plain)
   })
 
   it('is added where the plugin could send a message, counted as one, and refused without the scope', async () => {

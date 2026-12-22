@@ -151,10 +151,16 @@ describe('RaccoonBridge', () => {
     const options = [{ optionId: 'approve', name: '仅本次允许', kind: 'allow_once' }, { optionId: 'approve_session', name: '始终允许此目录', kind: 'allow_always' }, { optionId: 'reject', name: '拒绝', kind: 'reject_once' }]
     const asked = { jsonrpc: '2.0', id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 'perm-filesystem-user_home', rawInput: { type: 'permission_request', scope: 'filesystem', requested_scope: 'user_home', path: '/home/me/out.txt', reason: 'Path is outside session_workspace' } }, options } }
     subject.fromAgent(asked)
-    expect(toClient.at(-1)).toEqual({ jsonrpc: '2.0', id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 'call_2' }, options } })
-    // With no call under way it goes on as it came.
+    const content = [{ type: 'content', content: { type: 'text', text: '/home/me/out.txt · user_home\nPath is outside session_workspace' } }]
+    expect(toClient.at(-1)).toEqual({ jsonrpc: '2.0', id: 0, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: 'call_2', content }, options } })
+    // With no call under way, or several, it is tied to none and says itself what it asks for.
+    const alone = { ...asked.params, toolCall: { ...asked.params.toolCall, title: '/home/me/out.txt · user_home', content } }
+    subject.fromAgent(update({ sessionUpdate: 'tool_call', toolCallId: 'call_3', title: 'read_file', kind: 'execute' }))
+    subject.fromAgent({ ...asked, id: 2 })
+    expect(toClient.at(-1)).toEqual({ ...asked, id: 2, params: alone })
+    subject.fromAgent(update({ sessionUpdate: 'tool_call_update', toolCallId: 'call_3', status: 'completed' }))
     subject.fromAgent(update({ sessionUpdate: 'tool_call_update', toolCallId: 'call_2', status: 'failed' }))
     subject.fromAgent({ ...asked, id: 1 })
-    expect(toClient.at(-1)).toEqual({ ...asked, id: 1 })
+    expect(toClient.at(-1)).toEqual({ ...asked, id: 1, params: alone })
   })
 })

@@ -14,7 +14,8 @@ import { chooseOption, configOptions, type RaccoonChoice, type RaccoonModel, ses
 //   bookkeeping (llm-output-*, agent-activity-*, turn-usage-*, progress) rather than a tool;
 // - ties its permission requests to the call they hold up: box-agent names one only by its scope
 //   (perm-filesystem-user_home), which Antumi would show as a stray request with nothing to say what
-//   it is for, and the call it guards is the one it started last and has not finished.
+//   it is for. With one call unfinished that is the one it guards; with several there is no telling,
+//   and the request stands alone. Either way it says the path it asks for and why.
 
 type Id = string | number
 const Frame = z.looseObject({ id: z.union([z.string(), z.number()]).optional(), method: z.string().optional(), params: z.unknown().optional(), result: z.unknown().optional(), error: z.unknown().optional() })
@@ -23,7 +24,7 @@ const Opening = z.looseObject({ sessionId: z.string().optional(), cwd: z.string(
 const SetOption = z.looseObject({ sessionId: z.string(), configId: z.string(), value: z.string() })
 const SessionParams = z.looseObject({ sessionId: z.string() })
 const Update = z.looseObject({ sessionId: z.string(), update: z.looseObject({ sessionUpdate: z.string(), toolCallId: z.string().optional(), status: z.string().nullish(), content: z.looseObject({ type: z.string(), text: z.string().optional() }).optional() }) })
-const PermissionRequest = z.looseObject({ sessionId: z.string(), toolCall: z.looseObject({ toolCallId: z.string(), rawInput: z.looseObject({ type: z.literal('permission_request') }) }) })
+const PermissionRequest = z.looseObject({ sessionId: z.string(), toolCall: z.looseObject({ toolCallId: z.string(), rawInput: z.looseObject({ type: z.literal('permission_request'), path: z.string().optional().catch(undefined), requested_scope: z.string().optional().catch(undefined), reason: z.string().optional().catch(undefined) }) }) })
 
 const OPENING = new Set(['session/new', 'session/load', 'session/resume'])
 const HINT = '```action_hint'
@@ -201,10 +202,16 @@ export class RaccoonBridge {
     }
     if (parsed.method === 'session/request_permission') {
       const request = PermissionRequest.safeParse(parsed.params).data
-      const held = request ? this.sessions.get(request.sessionId)?.running.at(-1) : undefined
-      if (request && held) {
-        // Only the call's id: the rest would overwrite what the call's card shows.
-        this.toClient({ ...parsed, params: { ...request, toolCall: { toolCallId: held } } })
+      if (request) {
+        const running = this.sessions.get(request.sessionId)?.running ?? []
+        const held = running.length === 1 ? running[0] : undefined
+        const { path, requested_scope: scope, reason } = request.toolCall.rawInput
+        const asked = [path, scope].filter(Boolean).join(' · ')
+        const said = [asked, reason].filter(Boolean).join('\n')
+        const content = said ? { content: [{ type: 'content', content: { type: 'text', text: said } }] } : {}
+        // Besides the call's id only what is asked for: a title or input would overwrite what the
+        // call's card shows.
+        this.toClient({ ...parsed, params: { ...request, toolCall: held ? { toolCallId: held, ...content } : { ...request.toolCall, ...(asked ? { title: asked } : {}), ...content } } })
         return
       }
     }

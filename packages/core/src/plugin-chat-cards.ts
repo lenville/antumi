@@ -7,11 +7,12 @@ import { pluginVisibleConversation } from './plugin-targets'
 
 // A chat item as one client is sent it: a plugin's card as it is to a client that reads cards,
 // and to any other (a phone, an older desktop) an info notice of its fallback under the same id,
-// so its paging and its updates of the item still line up.
-export function chatItemsFor(client: { mobile?: unknown; reads?: ReadonlySet<string> }, items: ChatItem[]): ChatItem[] {
+// so its paging and its updates of the item still line up. The notice says whose it is, as the card
+// does: without that a plugin's words would read as Antumi's own.
+export function chatItemsFor(client: { mobile?: unknown; reads?: ReadonlySet<string> }, items: ChatItem[], nameOf: (plugin: string) => string): ChatItem[] {
   if (!items.some((item) => item.kind === 'pluginCard') || (!client.mobile && client.reads?.has(PLUGIN_CHAT_CARDS_READ))) return items
   return items.map((item) => item.kind === 'pluginCard'
-    ? { id: item.id, stageId: item.stageId, revision: item.revision, at: item.at, kind: 'notice', level: 'info', text: item.fallback }
+    ? { id: item.id, stageId: item.stageId, revision: item.revision, at: item.at, kind: 'notice', level: 'info', text: `插件「${nameOf(item.plugin)}」：${item.fallback}` }
     : item)
 }
 

@@ -45,6 +45,28 @@ describe('MCP server store', () => {
     expect(store.forAgent('claude')).toEqual([])
   })
 
+  it('hands a run nobody watches a plugin\'s server only where its agent names it', async () => {
+    await store.save(github)
+    await store.applyPlugin('acme.docs', [{ name: 'docs', transport: { type: 'http', url: 'https://mcp.example.com/mcp', headerKeys: [] } }])
+    const names = (selected: string[] | null, unwatched: boolean) => store.forRun('claude', selected, unwatched).map((server) => server.name)
+    expect(names(null, false)).toEqual(['github', 'docs'])
+    expect(names(null, true)).toEqual(['github'])
+    expect(names(['docs'], true)).toEqual(['docs'])
+    expect(names([], true)).toEqual([])
+    expect(store.resolve('docs')).toMatchObject({ name: 'docs', pluginId: 'acme.docs' })
+  })
+
+  it('keeps what a plugin that is off left waiting when a server is imported', async () => {
+    await store.applyPlugin('acme.docs', [{ name: 'docs', transport: { type: 'http', url: 'https://mcp.example.com/mcp', headerKeys: [] } }])
+    await store.setEnabled('docs', false)
+    await store.suspendPlugin('acme.docs')
+    await store.importServer({ name: 'other', enabled: true, agents: ['claude'], transport: { type: 'http', url: 'https://other.example.com/mcp', headerKeys: [] } })
+    const again = new McpServerStore(path.join(dir, 'mcp-servers.json'), credentials)
+    await again.load()
+    await again.applyPlugin('acme.docs', [{ name: 'docs', transport: { type: 'http', url: 'https://mcp.example.com/mcp', headerKeys: [] } }])
+    expect(again.list().find((server) => server.name === 'docs')).toMatchObject({ enabled: false })
+  })
+
   it('keeps a stored value an edit leaves out, and drops a key the edit removes', async () => {
     await store.save({ ...github, transport: { ...command, env: [{ key: 'GITHUB_TOKEN', value: 'ghp_secret' }, { key: 'GITHUB_HOST', value: 'github.com' }] } })
     await store.save({ ...github, previousName: 'github', transport: { ...command, env: [{ key: 'GITHUB_TOKEN', value: null }] } })

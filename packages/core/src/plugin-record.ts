@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { InterfaceLanguage, PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
+import { InterfaceLanguage, PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginBrings, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
 import type { PluginProcess } from './plugin-process'
 import type { SourceProvider } from './source-provider'
 
@@ -16,7 +16,11 @@ export const DevStored = z.object({ dev: z.literal(true), manifest: PluginManife
   .transform((record): Installed => ({ ...record, versions: [], update: undefined }))
 // language: the interface language a client last used (see PluginRegistry.rememberLocale); locale:
 // its Chinese or English, all a core before language reads.
-export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), locale: UiLocale.optional(), language: InterfaceLanguage.optional() })
+export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()),
+  // Where an uninstalled plugin whose sources keep their sign-in came from, by its id: only a
+  // package from there again is given it.
+  departed: z.record(z.string(), Installed.shape.origin).optional(),
+  locale: UiLocale.optional(), language: InterfaceLanguage.optional() })
 export type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
 // icon: the logo the manifest's icon file names, read with it.
@@ -44,5 +48,6 @@ export function described(manifest: PluginManifest, image?: PluginIconImage) {
 // added: over the version of it installed now (current), which installing or switching would replace.
 export function inspection({ manifest, icon }: { manifest: PluginManifest; icon?: PluginIconImage }, current: Installed | undefined): PluginInspection {
   const added = current && !current.dev ? pluginAccessAdded(current.manifest, manifest) : null
-  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(added ? { added } : {}) }
+  const brings = pluginBrings(manifest)
+  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(added ? { added } : {}), ...(brings ? { brings } : {}) }
 }

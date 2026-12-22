@@ -298,14 +298,16 @@ export const PluginInspection = z.object({
   // The package's hash, from a ZIP (a folder has none), for the install to name in its approval.
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   // What it adds over the version of the same plugin installed now, when one is.
-  added: PluginAccessAdded.optional()
+  added: PluginAccessAdded.optional(),
+  // What it brings that access and code do not say (its MCP servers and their addresses among them).
+  brings: PluginAccessAdded.optional()
 })
 export type PluginInspection = z.infer<typeof PluginInspection>
 // What a client showed before the user agreed to install or switch to a package: core installs that
 // package only, else refuses with 'plugin-package-changed' and installs nothing. sha256 is the one
 // plugins.inspect or the market gave. access and code are the whole list shown for a plugin not
 // installed yet (access null: it declares none). added is what it was shown to add to the installed
-// version: anything more is refused with 'plugin-access-widened', its payload a PluginWidenedRefusal.
+// version, or to bring where none is (PluginInspection.brings): anything more is refused with 'plugin-access-widened', its payload a PluginWidenedRefusal.
 export const PluginApproval = z.object({
   id: PluginId, version: PluginVersion,
   sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),

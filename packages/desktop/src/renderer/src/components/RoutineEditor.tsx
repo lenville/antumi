@@ -4,7 +4,7 @@ import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
 import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { agentDescriptor, agentMode, AgentKind, checkRoutineProfile, HOURLY_EVERY, MAX_CRON_LENGTH, nextOccurrence, routineProfileRun, routineReads, RoutineAgent, type CronPreview, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineHandoff, type RoutineSchedule } from '@antumi/protocol'
+import { agentDescriptor, agentMode, AgentKind, checkRoutineProfile, HOURLY_EVERY, MAX_CRON_LENGTH, nextOccurrence, routineHeld, routineProfileRun, routineReads, RoutineAgent, type CronPreview, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineHandoff, type RoutineSchedule } from '@antumi/protocol'
 import type { RoutineTemplate } from '../routine-templates'
 import { dismissError, useChatOptionsSupported, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
@@ -186,6 +186,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   // The agent a routine named may have gone since, or become one no routine can run.
   const runnerGone = profileId !== null && profile === null
   // How its run goes with nobody watching: allowed everything, held to reading, or waiting for the user.
+  const handoffHeld = profile !== null && routineHeld(profile, { readOnly: reads })
   const run = profile ? routineProfileRun(profile, { readOnly: reads }) : null
   const handoffTeam = handoffIsTeam(handoffTarget)
 
@@ -425,7 +426,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
                     disabled={busy}
                     onChange={(value) => { setHandoffTarget(value); if (handoffIsTeam(value)) setHandoffAutoStart(false) }}
                   />
-                  {!handoffTeam && (
+                  {!handoffTeam && !handoffHeld && (
                     <span className="routine-editor-handoff-start">
                       <span className="modal-label" id={`${ids}-handoff-start`}>{t('RoutineEditor.handoffStart')}</span>
                       <Segmented
@@ -438,6 +439,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
                   )}
                 </div>
                 {handoffTeam && <span className="muted routine-editor-note">{t('RoutineEditor.handoffSquadNote')}</span>}
+                {!handoffTeam && handoffHeld && <span className="muted routine-editor-note">{t('RoutineEditor.handoffHeldNote')}</span>}
                 <label className="routine-editor-handoff-note">
                   <span className="modal-label">{t('RoutineEditor.handoffInstruction')}</span>
                   <textarea

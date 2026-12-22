@@ -1,8 +1,14 @@
+import { lookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
+import { publicNetworkAddress } from './public-network-address'
 import { Rejection } from './rejection'
 
 // Same cap as the desktop's import of a picked file.
 const MAX_BYTES = 128 * 1024
 const TIMEOUT_MS = 15_000
+const MAX_REDIRECTS = 5
+export type Resolve = (host: string) => Promise<string[]>
+const resolveHost: Resolve = async (host) => (await lookup(host, { all: true })).map((entry) => entry.address)
 
 // A page link to a file becomes the link to its raw text; any other https link is read as it is.
 export function rawMarkdownUrl(input: string): URL {
@@ -36,16 +42,37 @@ function parse(input: string): URL {
   return url
 }
 
-export async function fetchAgentMarkdown(input: string, fetchImpl: typeof fetch = fetch): Promise<{ text: string; name: string | null; url: string }> {
+// The link is the user's to choose, their company's own server included; where it sends on is the
+// site's word, and may not lead to this machine or its network. 198.18.0.0/15 passes: a proxy in
+// fake-IP mode answers every name with it.
+async function checkRedirect(url: URL, resolve: Resolve): Promise<void> {
+  const host = url.hostname.replace(/^\[|\]$/g, '')
+  const addresses = isIP(host) ? [host] : await resolve(host).catch(() => [])
+  const allowed = (address: string) => publicNetworkAddress(address) || (!isIP(host) && /^198\.1[89]\./.test(address))
+  if (addresses.length === 0 || !addresses.every(allowed)) throw new Rejection('markdown-url-failed', '链接跳转到了本机或内网地址，没有读取')
+}
+
+export async function fetchAgentMarkdown(input: string, fetchImpl: typeof fetch = fetch, resolve: Resolve = resolveHost): Promise<{ text: string; name: string | null; url: string }> {
   const target = rawMarkdownUrl(input)
+  const signal = AbortSignal.timeout(TIMEOUT_MS)
+  let finalUrl = target
   let response: Response
-  try {
-    response = await fetchImpl(target, { redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS) })
-  } catch (error) {
-    throw new Rejection('markdown-url-failed', error instanceof Error ? error.message : String(error))
+  for (let hops = 0; ; hops++) {
+    try {
+      response = await fetchImpl(finalUrl, { redirect: 'manual', signal })
+    } catch (error) {
+      throw new Rejection('markdown-url-failed', error instanceof Error ? error.message : String(error))
+    }
+    const location = response.status >= 300 && response.status < 400 ? response.headers.get('location') : null
+    if (location === null) break
+    void response.body?.cancel().catch(() => {})
+    if (hops >= MAX_REDIRECTS) throw new Rejection('markdown-url-failed', '链接跳转次数太多')
+    if (!URL.canParse(location, finalUrl)) throw new Rejection('markdown-url-invalid')
+    // A redirect must not leave https behind.
+    const next = parse(new URL(location, finalUrl).href)
+    if (next.host !== target.host) await checkRedirect(next, resolve)
+    finalUrl = next
   }
-  // A redirect must not leave https behind.
-  const finalUrl = response.url ? parse(response.url) : target
   if (!response.ok) throw new Rejection('markdown-url-failed', `HTTP ${response.status}`)
   const bytes = await readCapped(response)
   if (bytes.includes(0)) throw new Rejection('markdown-url-not-text')

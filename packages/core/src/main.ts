@@ -233,12 +233,13 @@ let awake: ComputerAwakeService | null = null
 const pullRequests: { current: PullRequestService | null } = { current: null }
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
 
+const pluginName = (id: string) => pluginSystem?.service.nameOf(id) ?? id
 const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage?: string) => {
   let mobileUpdates: ChatItem[][] | undefined
   for (const connection of server?.connections ?? []) {
     if (!connection.watching.has(conversationId)) continue
     // A phone reads no plugin cards (chatItemsFor), so every phone is sent the same batches.
-    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(chatItemsFor(connection, items), replaceStage)]) : [chatItemsFor(connection, items)]
+    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(chatItemsFor(connection, items, pluginName), replaceStage)]) : [chatItemsFor(connection, items, pluginName)]
     for (const batch of batches) {
       connection.notify('conversations.chatItems', { conversationId, items: batch, ...(replaceStage ? { replaceStage } : {}) })
     }
@@ -634,8 +635,9 @@ service.setSourcePrompt(async (task, conversationId, original, ref) => {
     : original
   const repairId = task.sourceInvestigationConversationId ? null : sourceFixes?.taskRun(task.id)
   // An automatic fix starts as the user approved it: comments come after the analysis are left for
-  // the user to send, not added to its first message unseen.
-  if (ref && task.source && sourceUpdates && sourceFixes?.launchingTask(task.id)) return { text: prompt, ref }
+  // the user to send, not added to its first message unseen. So does a start gone on with after a
+  // restart of core, which the fix service itself is not carrying out.
+  if (ref && task.source && sourceUpdates && sourceFixes?.automated(task.id)) return { text: prompt, ref }
   if (ref && task.source && sourceUpdates) {
     const target = { kind: 'task', id: task.id } as const
     const comments = sourceUpdates.pendingComments(target, ref)
@@ -1199,7 +1201,7 @@ const configTransfer = new ConfigTransferService({
 })
 conversations.setModelProviders(modelProviders)
 // Handed through Antumi's launcher, so no secret is in an agent's command line or Antumi's logs.
-conversations.setUserMcpProvider((agent, readOnly, selected, unwatched) => agentDescriptor(agent).capabilities.userMcp ? mcpServers.forAgent(agent).filter((server) => selected == null || selected.includes(server.name)).map((server) => userMcpServer(paths.home, server, readOnly, unwatched)) : [])
+conversations.setUserMcpProvider((agent, readOnly, selected, unwatched) => agentDescriptor(agent).capabilities.userMcp ? mcpServers.forRun(agent, selected, unwatched === true).map((server) => userMcpServer(paths.home, server, readOnly, unwatched)) : [])
 // Explicit activation takes precedence over the legacy, knowledge-base-provided selection.
 conversations.setSkillsProvider(async (agent, selected) => {
   if (!agentDescriptor(agent).capabilities.skills) return null
@@ -1591,7 +1593,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
 service.setInvestigationTasks({
   delivered: (task) => !!sourceFixes?.automated(task.id),
   launchable: (task) => !sourceFixes || sourceFixes.mayLaunch(task.id),
-  frozen: (task) => !!sourceFixes?.launchingTask(task.id),
+  frozen: (task) => !!sourceFixes?.holdsIssue(task.id),
   ref: (task) => {
     const run = sourceFixes?.taskRun(task.id)
     return run ? `source-fix:${run}` : `source-draft-start:${task.id}`

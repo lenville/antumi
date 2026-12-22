@@ -172,7 +172,7 @@ describe('plugin host data methods through a plugin\'s backend', () => {
 
   it('serves a read and a write during a page call, each only under its scope', async () => {
     const create = vi.fn((fields: { title: string }, plugin: string) => ({ ...task, id: 't2', title: fields.title, plugin }))
-    backend.host.register(pluginTaskMethods({ list: () => [task], find: () => task, profileName: () => null, profileAgent: () => null, disabledAgents: () => [], recentProjects: () => [], create, start: async () => task, complete: async () => task, limits: new PluginRateLimits() }))
+    backend.host.register(pluginTaskMethods({ list: () => [task], find: () => task, profileName: () => null, profileAgent: () => null, disabledAgents: () => [], recentProjects: () => [], create, start: async () => task, complete: async () => task, deliveredByCore: () => false, limits: new PluginRateLimits() }))
     const reader = await install(['tasks:read'])
     expect(await backend.plugins.pageCall(reader.id, 'demo', 'x', null)).toMatchObject({ result: [
       { type: 'hostResult', result: { total: 1, tasks: [{ id: 't1', title: 'Fix' }] } },

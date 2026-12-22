@@ -3,7 +3,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAccessAdded, pluginHasCode, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
+import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAccessAdded, pluginHasCode, pluginReaches, type PinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginWidenedRefusal, type RecommendedPlugin } from '@antumi/protocol'
 import { renameWhenFree } from './patient-rename'
 import type { PluginData } from './plugin-data'
 import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameAccess, sameMarketAccess } from './plugin-market'
@@ -448,17 +448,19 @@ export class PluginInstaller {
 
   // A version that adds to what the running one reaches (its access list, code, MCP servers) waits
   // for the user to accept exactly that difference. A first install has nothing to compare with: the
-  // client shows the whole list (plugins.inspect), which checkApproved holds the package to.
+  // client shows the whole list (plugins.inspect), which checkApproved holds the package to, and
+  // what that list leaves out (its MCP servers, say, which the market does not name) is asked about.
   private checkWidening(current: Installed | undefined, next: PluginManifest, consent: Consent): void {
-    const added = current ? pluginAccessAdded(current.manifest, next) : null
-    if (!current || !added) return
+    const added = current ? pluginAccessAdded(current.manifest, next) : consent.approval ? pluginReaches(next) : null
+    if (!added) return
     const seen = consent.approval ? consent.approval.added
-      : !consent.acceptAccess ? undefined
+      : !consent.acceptAccess || !current ? undefined
       : consent.kept ? added
       : current.update?.latestVersion === next.version ? current.update.accessAdded : undefined
     if (seen && accessCovered(added, seen)) return
     const payload: PluginWidenedRefusal = { version: next.version, added }
-    throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} 需要更多访问权限，请确认后再切换`, undefined, payload)
+    const why = current ? '需要更多访问权限，请确认后再切换' : '还带有没有列给你看的 MCP 服务、站点登录或环境变量，请确认后再安装'
+    throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} ${why}`, undefined, payload)
   }
 
   // Records a newer release found by an update that was refused, so clients list what it now is.
@@ -476,7 +478,7 @@ export class PluginInstaller {
   // Whether a package from `to` may take over a plugin installed from `from`: the same repository,
   // or two the market's entry names as its own (it moved); or the user's own files both times, which
   // carry no origin to tell apart.
-  private sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean {
+  sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean {
     if (to.kind === 'local' || from.kind === 'local') return to.kind === from.kind
     const entry = this.index.current().entries.find((candidate) => candidate.id === id)
     const listed = (repository: string) => Boolean(entry && [entry.repository, ...(entry.previousRepositories ?? [])].some((known) => known.toLowerCase() === repository.toLowerCase()))

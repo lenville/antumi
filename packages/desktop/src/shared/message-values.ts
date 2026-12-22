@@ -142,6 +142,7 @@ export interface MessageValues {
   "RoutineEditor.handoffStartNow": NoValues
   "RoutineEditor.handoffStartKeep": NoValues
   "RoutineEditor.handoffSquadNote": NoValues
+  "RoutineEditor.handoffHeldNote": NoValues
   "RoutineEditor.handoffInstruction": NoValues
   "RoutineEditor.handoffInstructionHint": NoValues
   "RoutineEditor.handoffHint": NoValues
@@ -7388,6 +7389,12 @@ export interface MessageValues {
   "PluginAccess.addedCode": NoValues
   "PluginAccess.addedMcpRemote": { name: unknown; url: unknown }
   "PluginAccess.addedMcpScript": { name: unknown }
+  "PluginAccess.addedSignIn": { origin: unknown }
+  "PluginAccess.addedEnv": { name: unknown }
+  "PluginAccess.addedSkill": { path: unknown }
+  "PluginAccess.addedChatCommand": { name: unknown }
+  "PluginAccess.installFirstTitle": { name: unknown; version: unknown }
+  "PluginAccess.installFirstBody": NoValues
   "PluginAccess.kindMarkdownTheme": NoValues
   "PluginAccess.kindPalette": NoValues
   "PluginMarket.title": NoValues

@@ -22,10 +22,11 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
         message: t('PluginAccess.installBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode') }),
         confirm: t('PluginAccess.installConfirm'),
         // A package with code and no list says so; one of data alone has nothing to declare.
-        content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} />
+        content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} />
       })
   if (!confirmed) return null
-  const approval = { ...inspectionApproval(inspection), ...(added ? { added } : {}) }
+  const shownAdded = added ?? inspection.brings
+  const approval = { ...inspectionApproval(inspection), ...(shownAdded ? { added: shownAdded } : {}) }
   return withApproval(inspection.id, approval, (shown, acceptAccess) => rpc.call('plugins.install', { source, ...consent(shown, acceptAccess) }), askWidened(name, 'install', inspection.version))
 }
 
@@ -37,15 +38,16 @@ export async function installDevAfterReview(rpc: RpcConnection, path: string): P
     title: t('PluginDev.confirmTitle', { name: pluginName(inspection) }),
     message: t('PluginDev.confirmBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), path }),
     confirm: t('PluginDev.confirm'),
-    content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} />
+    content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} />
   })
   if (!confirmed) return null
   return rpc.call('plugins.installDev', { path })
 }
 
 // Installs what the market lists. A scanned release shows its pinned access list before anything is
-// downloaded, and is held to its hash; an unscanned entry has none to show and says so. Null: the
-// user declined.
+// downloaded, and is held to its hash; an unscanned entry has none to show and says so. The market
+// does not list a package's MCP servers and the like: core names them once it has the package, and
+// they are asked about then. Null: the user declined.
 export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketEntry): Promise<PluginInfo | null> {
   const confirmed = await askConfirm(isPinnedPluginEntry(entry)
     ? {
@@ -57,17 +59,17 @@ export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketE
     : { title: t('PluginAccess.installTitle', { name: entry.name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
   if (!confirmed) return null
   const approval = isPinnedPluginEntry(entry) ? marketApproval(entry) : undefined
-  return withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess) }), askWidened(entry.name, 'install', isPinnedPluginEntry(entry) ? entry.version : ''))
+  return withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess) }), askWidened(entry.name, 'first', isPinnedPluginEntry(entry) ? entry.version : ''))
 }
 
 function consent(approval: PluginApproval | undefined, acceptAccess: boolean) {
   return { ...(approval ? { approval } : {}), ...(acceptAccess ? { acceptAccess } : {}) }
 }
 
-type Kind = 'install' | 'update' | 'switch'
-const TITLE = { install: 'PluginAccess.installNewTitle', update: 'PluginAccess.updateTitle', switch: 'PluginAccess.switchTitle' } as const
-const BODY = { install: 'PluginAccess.installNewBody', update: 'PluginAccess.updateBody', switch: 'PluginAccess.switchBody' } as const
-const CONFIRM = { install: 'PluginAccess.installConfirmAccess', update: 'PluginAccess.updateConfirm', switch: 'PluginAccess.widenedSwitch' } as const
+type Kind = 'first' | 'install' | 'update' | 'switch'
+const TITLE = { first: 'PluginAccess.installFirstTitle', install: 'PluginAccess.installNewTitle', update: 'PluginAccess.updateTitle', switch: 'PluginAccess.switchTitle' } as const
+const BODY = { first: 'PluginAccess.installFirstBody', install: 'PluginAccess.installNewBody', update: 'PluginAccess.updateBody', switch: 'PluginAccess.switchBody' } as const
+const CONFIRM = { first: 'PluginAccess.installConfirmAccess', install: 'PluginAccess.installConfirmAccess', update: 'PluginAccess.updateConfirm', switch: 'PluginAccess.widenedSwitch' } as const
 
 function askAdded(name: string, kind: Kind, version: string, added: PluginAccessAdded): Promise<boolean> {
   return askConfirm({ title: t(TITLE[kind], { name, version }), message: t(BODY[kind]), confirm: t(CONFIRM[kind]), content: <PluginAccessList access={added} added /> })

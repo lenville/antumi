@@ -11,6 +11,8 @@ import {
   rankAgents,
   ROUTINE_PAUSED_BY_FAILURES,
   routineRunVerdict,
+  handedOnResult,
+  routineHeld,
   routineProfileRun,
   Routine,
   RoutineConversationMode,
@@ -448,7 +450,8 @@ export class RoutineService {
   // A completed run's result becomes a task for the named agent or team: the run's reply is the
   // task's details, in the projects the run actually used, with the handoff's instruction above
   // them. Once per run: the mark to 2 shares the task's transaction, so a run settled again after a
-  // member waited on makes no second task. A team's task is left pending: teams do not run unattended
+  // member waited on makes no second task. One held to reading or asking (heldRun) starts nothing by
+  // itself. A team's task is left pending: teams do not run unattended
   // (squad-schedule-unsupported), so the user starts it.
   private handoff(runId: string): void {
     const tasks = this.deps.tasks
@@ -476,12 +479,11 @@ export class RoutineService {
       const name = routine.title.length > 200 - suffix.length ? routine.title.slice(0, 200 - suffix.length) : routine.title
       const task = tasks.create({
         title: `${name}${suffix}`,
-        details: [handoff.instruction?.trim(), run.result ?? '', `—— 来自定时任务「${routine.title}」的运行结果`]
-          .filter((part) => part !== undefined && part !== '').join('\n\n'),
+        details: `${handedOnResult(handoff.instruction, run.result ?? '')}\n\n—— 来自定时任务「${routine.title}」的运行结果`,
         repos,
         ...(handoff.kind === 'agent' ? { agent: handoff.agent } : handoff.kind === 'profile' ? { profileId: handoff.profileId } : { squadId: handoff.squadId })
       }, this.deps.schedules.handoffLink(run.id))
-      if (handoff.kind !== 'squad' && handoff.autoStart !== false) {
+      if (handoff.kind !== 'squad' && handoff.autoStart !== false && !this.heldRun(routine)) {
         void tasks.start(task.id, mode).catch((error) => {
           console.warn(`[antumi-core] handoff task ${task.id} of routine ${routine.id} did not start:`, error)
         })
@@ -492,6 +494,14 @@ export class RoutineService {
       // failure here rolls it back with the task rather than losing the run's result for good.
       this.warnHandoff(run.id, `[antumi-core] routine ${routine.id} could not hand its run on:`, error)
     }
+  }
+
+  // Whether the routine's agent only reads or asks before it acts: what such a run says goes to an
+  // agent that does neither only once the user starts it. An agent that is gone counts as held.
+  private heldRun({ target }: Routine): boolean {
+    if (target.kind === 'new') return false
+    const profile = this.profile(target.profileId)
+    return !profile || routineHeld(profile, target)
   }
 
   // A handoff that cannot go through is tried every pass; say so once per run, not every minute.

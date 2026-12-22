@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { accessAdded, accessCovered, PLUGIN_ACCESS_SCOPES, PluginAccess, pluginAccessAdded, type PluginAccessAdded } from './plugin-access'
+import { accessAdded, accessCovered, PLUGIN_ACCESS_SCOPES, PluginAccess, pluginAccessAdded, pluginBrings, pluginReaches, type PluginAccessAdded } from './plugin-access'
 
 const access = (value: unknown) => PluginAccess.parse(value)
 
@@ -89,5 +89,30 @@ describe('plugin access lists', () => {
     expect(accessCovered(added, { ...added, network: [] })).toBe(false)
     expect(accessCovered(added, { ...added, mcpServers: [{ name: 'docs', url: 'https://b.example.com/mcp' }] })).toBe(false)
     expect(accessCovered({ ...empty, files: [{ path: '~/notes', mode: 'read' }] }, { ...empty, files: [{ path: '~/notes', mode: 'write' }] })).toBe(true)
+  })
+})
+
+describe('what a package brings beyond its access list', () => {
+  const none = access({})
+  const full = {
+    entry: {}, env: ['TOKEN'], browserSites: [{ origin: 'https://a.example', requestOrigins: ['https://api.a.example'] }],
+    contributes: { mcpServers: [{ name: 'docs', url: 'https://mcp.example/mcp' }], skills: [{ path: 'skills/a' }], chatCommands: [{ name: 'go' }] }
+  }
+  const reaches = { ...none, mcpServers: [{ name: 'docs', url: 'https://mcp.example/mcp' }], signInOrigins: ['https://a.example', 'https://api.a.example'], env: ['TOKEN'] }
+
+  it('names all of it for a first install, and what reaches outside Antumi apart', () => {
+    expect(pluginBrings(full)).toEqual({ ...reaches, skills: ['skills/a'], chatCommands: ['go'] })
+    expect(pluginReaches(full)).toEqual(reaches)
+    expect(pluginBrings({ contributes: {} })).toBeNull()
+    expect(pluginReaches({ contributes: { skills: [{ path: 'skills/a' }] } })).toBeNull()
+  })
+
+  it('names only what a new version adds, and is covered only by all of it', () => {
+    const before = { ...full, env: [], browserSites: [{ origin: 'https://a.example' }], contributes: { ...full.contributes, skills: [], chatCommands: [] } }
+    const added = pluginAccessAdded(before, full)!
+    expect(added).toEqual({ ...none, signInOrigins: ['https://api.a.example'], env: ['TOKEN'], skills: ['skills/a'], chatCommands: ['go'] })
+    expect(pluginAccessAdded(full, before)).toBeNull()
+    expect(accessCovered(added, added)).toBe(true)
+    for (const kind of ['signInOrigins', 'env', 'skills', 'chatCommands'] as const) expect(accessCovered(added, { ...added, [kind]: undefined })).toBe(false)
   })
 })

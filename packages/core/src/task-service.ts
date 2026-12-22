@@ -113,7 +113,7 @@ type InvestigationTaskHooks = {
   delivered?(task: Task): boolean
   // Whether a start with nobody watching may go: an automatic fix starts only as the user approved it.
   launchable?(task: Task): boolean
-  // Whether the issue copied into the task is held as approved (while the fix is being started).
+  // Whether the issue copied into the task is held as approved (from the fix's start on).
   frozen?(task: Task): boolean
 }
 

@@ -39,3 +39,9 @@ export function routineProfileRun(profile: Permitted, _target: Pick<RoutineProfi
   const mode = agentMode(profile)
   return mode && !answersUnattended(profile) ? { kind: 'waits', mode } : { kind: 'allowed', mode: 'bypass' }
 }
+
+// Whether its runs only read, or ask the user before they act: what one says is handed on as a task
+// for the user to start, never at once to an agent that does neither (feature routine-handoff).
+export function routineHeld(profile: Permitted, target: Pick<RoutineProfileTarget, 'readOnly'>): boolean {
+  return routineReads(profile, target) || routineProfileRun(profile, target).kind === 'waits'
+}

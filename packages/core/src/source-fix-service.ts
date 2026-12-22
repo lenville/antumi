@@ -212,9 +212,13 @@ export class SourceFixService {
   mayLaunch(taskId: string): boolean {
     return !this.automated(taskId) || this.launching.has(taskId)
   }
-  // The issue copied into the task stays as approved while the task is being started.
-  launchingTask(taskId: string): boolean {
-    return this.launching.has(taskId)
+  // The issue copied into the task stays as approved from its start on, for as long as core carries
+  // the task out: a team's members are sent it anew each time one is given work, and an agent
+  // started over reads it again. Back to pending, it follows the issue, and is asked about anew.
+  holdsIssue(taskId: string): boolean {
+    if (this.launching.has(taskId)) return true
+    const task = this.deps.task(taskId)
+    return !!task && task.status !== 'pending' && this.automated(taskId)
   }
   // Stopped for its issue's change: nothing is to wake the task's agent until the user goes on.
   halted(taskId: string): boolean {

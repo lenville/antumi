@@ -49,8 +49,19 @@ export function popupBounds(features: string, parent: Rectangle | null, workArea
   }
 }
 
+// What a popup's title bar says: the site it is on, or that of the page that opened it while it is on
+// none (about:blank, which its opener writes).
+export function popupTitle(url: string, openerUrl: string): string {
+  for (const each of [url, openerUrl]) {
+    if (/^https?:\/\//i.test(each) && URL.canParse(each)) return new URL(each).origin
+  }
+  return 'about:blank'
+}
+
 // A window of its own on the session of the tab that opened it, so a login there is a login on the
-// site. It comes up once it has something to paint.
+// site. It comes up once it has something to paint. inherited is what Electron made of the page's
+// own features string (frame, alwaysOnTop, title and the rest): only what ties the window to its
+// opener is taken from it, so it always looks like a window of a page's.
 export function popupWindowOptions(input: {
   inherited: BrowserWindowConstructorOptions
   features: string
@@ -59,7 +70,8 @@ export function popupWindowOptions(input: {
   partition: string
 }): BrowserWindowConstructorOptions {
   return {
-    ...input.inherited,
+    // The page's contents, already made: a window without them would be cut off from its opener.
+    ...('webContents' in input.inherited ? { webContents: input.inherited.webContents } : {}),
     ...popupBounds(input.features, input.parent, input.workArea),
     show: false,
     autoHideMenuBar: true,

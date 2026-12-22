@@ -8,6 +8,7 @@ import { CredentialStore } from './credential-store'
 import { McpHttpSession } from './mcp-http'
 import { ReadOnlyToolFilter } from './mcp-read-only-filter'
 import { McpServerStore, type ResolvedMcpServer } from './mcp-servers'
+import { pluginEnvironment } from './plugin-process'
 import { GEMINI_RELAY_ENV } from './agents/antigravity/gemini-relay'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from './provider-launch'
 
@@ -29,7 +30,7 @@ export async function runUserMcp(home: string, name: string, readOnly = false, u
   const server = store.resolve(name)
   if (!server) throw new Error(`Antumi 里没有名为 ${name} 的 MCP 服务器`)
   const filter = readOnly ? new ReadOnlyToolFilter() : null
-  if (server.transport.type === 'stdio') await runCommand(server.transport, filter, unwatched ? await emptyDir(home) : process.cwd())
+  if (server.transport.type === 'stdio') await runCommand(server.transport, filter, unwatched ? await emptyDir(home) : process.cwd(), server.pluginId !== undefined)
   else await bridge(server.transport, filter)
 }
 
@@ -73,8 +74,10 @@ async function emptyDir(home: string): Promise<string> {
   return dir
 }
 
-function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, filter: ReadOnlyToolFilter | null, fallback: string): Promise<void> {
-  const env = serverEnv(process.env)
+function runCommand(transport: Extract<ResolvedMcpServer['transport'], { type: 'stdio' }>, filter: ReadOnlyToolFilter | null, fallback: string, fromPlugin: boolean): Promise<void> {
+  // A plugin's script gets what its backend would with no variables declared (docs/PLUGINS.md), not
+  // the agent's environment, which holds the user's.
+  const env = fromPlugin ? pluginEnvironment([], process.env) : serverEnv(process.env)
   const cwd = transport.cwd ?? fallback
   const launch = planLaunch(transport.command, transport.args, cwd, { ...env, ...transport.env })
   const child = spawn(launch.file, launch.args, { cwd, env: launch.env, stdio: filter ? ['pipe', 'pipe', 'inherit'] : 'inherit', windowsHide: true })

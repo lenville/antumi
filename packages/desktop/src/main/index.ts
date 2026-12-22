@@ -60,7 +60,9 @@ let mainRendererReady = false
 let uiLanguage = 'en'
 function broadcastCoreReady(endpoint: CoreEndpoint): void {
   for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+    // Antumi's own windows alone: a popup of a web page's is on the browser's session, and the
+    // endpoint carries core's token.
+    if (!win.isDestroyed() && !win.webContents.isDestroyed() && win.webContents.session === session.defaultSession) {
       win.webContents.send('antumi:core-ready', endpoint)
     }
   }

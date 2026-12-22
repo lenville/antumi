@@ -10,12 +10,24 @@ function Lines({ lines }: { lines: AccessLine[] }) {
   </ul>
 }
 
+function Brings({ lines }: { lines: AccessLine[] }) {
+  if (lines.length === 0) return null
+  return <section>
+    <h3>{t('PluginAccess.bringsHeading')}</h3>
+    <Lines lines={lines} />
+  </section>
+}
+
 // Both parts of an access list, the enforced one first. `added` shows only what is there, for the
 // items an update brings (code and MCP servers among them); otherwise an empty part says so instead
-// of vanishing.
-export function PluginAccessList({ access, added }: { access: PluginAccess | PluginAccessAdded | undefined; added?: boolean }) {
+// of vanishing. brings: what a first install brings besides, listed even with no access list.
+export function PluginAccessList({ access, added, brings }: { access: PluginAccess | PluginAccessAdded | undefined; added?: boolean; brings?: PluginAccessAdded }) {
   const remote = useBackendLocationShown()
-  if (!access) return <p className="plugin-access-empty">{t('PluginAccess.missing')}</p>
+  const brought = brings ? accessView(brings).brings : []
+  if (!access) return <>
+    <p className="plugin-access-empty">{t('PluginAccess.missing')}</p>
+    {brought.length > 0 && <div className="plugin-access"><Brings lines={brought} /></div>}
+  </>
   const view = accessView(access)
   const files = access.files.length > 0 || access.processes.length > 0
   return <div className="plugin-access">
@@ -28,10 +40,7 @@ export function PluginAccessList({ access, added }: { access: PluginAccess | Plu
       {view.declared.length > 0 ? <Lines lines={view.declared} /> : <p className="plugin-access-empty">{t('PluginAccess.declaredNone')}</p>}
       {remote && files && <p className="plugin-access-empty">{t('PluginAccess.remoteNote')}</p>}
     </section>}
-    {view.brings.length > 0 && <section>
-      <h3>{t('PluginAccess.bringsHeading')}</h3>
-      <Lines lines={view.brings} />
-    </section>}
+    <Brings lines={[...view.brings, ...brought]} />
   </div>
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { AgentKind, RpcError, type Conversation, type RpcConnection, type RpcParams, type Routine } from '@antumi/protocol'
+import { AgentKind, handedOnResult, RpcError, type Conversation, type RpcConnection, type RpcParams, type Routine } from '@antumi/protocol'
 import { t } from '../i18n'
 import { reasonText } from '../labels'
 import { perform, selectTask, useCore } from '../core-store'
@@ -52,8 +52,7 @@ export async function handoffFromConversation(rpc: Pick<RpcConnection, 'call'>, 
   const name = handoff.title.length > 200 - suffix.length ? handoff.title.slice(0, 200 - suffix.length) : handoff.title
   const fields: RpcParams<'tasks.create'> = {
     title: t('ConversationHandoff.taskTitle', { title: name }),
-    details: [handoff.instruction.trim(), handoff.result, t('ConversationHandoff.sourceNote', { title: handoff.title })]
-      .filter((part) => part !== '').join('\n\n'),
+    details: `${handedOnResult(handoff.instruction, handoff.result)}\n\n${t('ConversationHandoff.sourceNote', { title: handoff.title })}`,
     repos: [...handoff.repos],
     ...named
   }

@@ -55,6 +55,9 @@ export type PluginTaskDeps = {
   create(fields: RpcParsedParams<'tasks.create'>, plugin: string): Task | Promise<Task>
   start(id: string): Promise<Task>
   complete(id: string): Promise<Task>
+  // Whether Antumi carries the task out itself. Starting or accepting that one is what the user is
+  // asked to approve; as the user's act it would take the task over and skip the question.
+  deliveredByCore(id: string): boolean
   limits: Pick<PluginRateLimits, 'take'>
 }
 
@@ -83,6 +86,10 @@ export function pluginTaskMethods(deps: PluginTaskDeps): PluginHostHandlers {
       return { ok: true as const, id: done.id, status: STATUS[done.status], ...(reads(manifest) ? { task: view(done) } : {}) }
     })
   }
+  const unlessDelivered = (act: (id: string) => Promise<Task>) => async (id: string) => {
+    if (deps.deliveredByCore(id)) throw new Rejection('source-fix-approval', '这个任务由 Antumi 自动处理，要由你在任务详情里确认')
+    return act(id)
+  }
   return {
     'tasks.list': async ({ status, limit = 50, offset = 0 }) => {
       const wanted = status && new Set<string>(status)
@@ -100,7 +107,7 @@ export function pluginTaskMethods(deps: PluginTaskDeps): PluginHostHandlers {
         return { ok: true as const, task: view(await deps.create({ title, details: details ?? '', repos: projects, dependsOn, agent, profileId }, manifest.id)) }
       })
     },
-    'tasks.start': async ({ id }, { manifest }) => write(id, manifest, deps.start, '启动'),
-    'tasks.complete': async ({ id }, { manifest }) => write(id, manifest, deps.complete, '验收')
+    'tasks.start': async ({ id }, { manifest }) => write(id, manifest, unlessDelivered(deps.start), '启动'),
+    'tasks.complete': async ({ id }, { manifest }) => write(id, manifest, unlessDelivered(deps.complete), '验收')
   }
 }

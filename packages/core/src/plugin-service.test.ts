@@ -796,7 +796,8 @@ describe('plugin installation and activation', () => {
     expect(await plugins.inspect({ kind: 'local', path: from })).toEqual({
       id: 'demo.pack', version: '1.0.0', name: '评审包', code: false, sources: [], pages: [],
       access: { antumi: [], network: [], files: [{ path: '~/notes', mode: 'read' }], processes: [], networkFromSettings: true },
-      contributions: [{ kind: 'skill', name: 'skills/review' }, { kind: 'chatCommand', name: 'review' }]
+      contributions: [{ kind: 'skill', name: 'skills/review' }, { kind: 'chatCommand', name: 'review' }],
+      brings: { ...none, skills: ['skills/review'], chatCommands: ['review'] }
     })
     expect((await plugins.inspect({ kind: 'local', path: path.join(root, 'release-antumi.github-1.1.0') })).code).toBe(true)
     expect(call).not.toHaveBeenCalled()
@@ -816,6 +817,62 @@ describe('plugin installation and activation', () => {
     await packFixture(remote, { extra: { contributes: { mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }] } } })
     expect(await plugins.inspect({ kind: 'local', path: remote })).toMatchObject({ code: false })
     expect(await plugins.install({ kind: 'local', path: remote })).toMatchObject({ code: false })
+  })
+
+  it('installs a package for the first time only once the servers, sign-ins and variables it brings were shown', async () => {
+    const from = path.join(root, 'pack-brings')
+    await pluginFixture(from, { env: ['ACME_TOKEN'], extra: {
+      browserSites: [{ id: 'acme', origin: 'https://acme.example.com', loginPath: '/login' }],
+      contributes: { mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }], chatCommands: [{ name: 'triage', description: 'Triage', prompt: 'Go' }] }
+    } })
+    const source = { kind: 'local' as const, path: from }
+    const shown = await plugins.inspect(source)
+    const reaches = { ...none, mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }], signInOrigins: ['https://acme.example.com'], env: ['ACME_TOKEN'] }
+    expect(shown.brings).toEqual({ ...reaches, chatCommands: ['triage'] })
+    const approval = { id: shown.id, version: shown.version, access: shown.access ?? null, code: shown.code }
+    // A client that knows nothing of them is told exactly what; the commands are not held against it.
+    await expect(plugins.install(source, false, approval)).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.0.0', added: reaches } })
+    await expect(plugins.install(source, true, { ...approval, added: { ...reaches, mcpServers: [{ name: 'docs', url: 'https://elsewhere.example.com/mcp' }] } })).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(plugins.list()).toEqual([])
+    expect(await plugins.install(source, true, { ...approval, added: shown.brings })).toMatchObject({ id: 'demo.source' })
+  })
+
+  it('asks again for the variables, sign-ins, skills and commands a new version adds', async () => {
+    const from = path.join(root, 'pack-more')
+    await packFixture(from)
+    await plugins.install({ kind: 'local', path: from })
+    await mkdir(path.join(from, 'skills/extra'), { recursive: true })
+    await writeFile(path.join(from, 'skills/extra/SKILL.md'), '---\nname: extra\ndescription: Extra\n---\nDo more.')
+    await packFixture(from, { version: '1.1.0', extra: { contributes: { skills: [{ path: 'skills/review' }, { path: 'skills/extra' }], chatCommands: [{ name: 'review', description: 'Review', prompt: 'Review' }, { name: 'ship', description: 'Ship', prompt: 'Ship' }] } } })
+    const added = { ...none, skills: ['skills/extra'], chatCommands: ['ship'] }
+    await expect(plugins.install({ kind: 'local', path: from })).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.1.0', added } })
+    expect(await plugins.install({ kind: 'local', path: from }, false, { id: 'demo.pack', version: '1.1.0', added })).toMatchObject({ version: '1.1.0' })
+  })
+
+  it('gives a source\'s sign-in back only to the plugin that comes from where the last one did', async () => {
+    const signIn = () => credentials.set('demo', 'default', { kind: 'token', payload: { token: 'saved-token' }, account: 'Ann', updatedAt: 1 })
+    await install('1.0.0')
+    await signIn()
+    await plugins.uninstall('demo.source')
+    // The same folder again: kept.
+    await install('1.0.0')
+    expect(credentials.get('demo', 'default')).not.toBeNull()
+    await plugins.uninstall('demo.source')
+    // Another package of the same id: signed out, its settings left as they were.
+    await install('1.0.1')
+    expect(credentials.get('demo', 'default')).toBeNull()
+    // One removed by a core that kept no origin counts as no match either.
+    await signIn()
+    await plugins.uninstall('demo.source')
+    await plugins.close()
+    const pointer = path.join(root, 'plugins/active.json')
+    const { departed, ...saved } = JSON.parse(await readFile(pointer, 'utf8'))
+    expect(departed).toEqual({ 'demo.source': { kind: 'local', path: expect.stringContaining('input-1.0.1') } })
+    await writeFile(pointer, JSON.stringify(saved))
+    plugins = createService()
+    await plugins.load()
+    await install('1.0.1')
+    expect(credentials.get('demo', 'default')).toBeNull()
   })
 
   it('reads the manifest of a kept version, so a switch can list what it adds', async () => {

@@ -422,7 +422,7 @@ export function createRpcHandlers(
   const page = (id: string, before: string | undefined, limit: number | undefined, connection: Connection, beforeItem?: string) => {
     const result = conversations.chatPage(id, before, limit, beforeItem)
     const items = limits.decorate(smallModels?.decorate(result.items) ?? result.items)
-    const decorated = { ...result, items: chatItemsFor(connection, pluginOrigins?.decorate(id, items) ?? items) }
+    const decorated = { ...result, items: chatItemsFor(connection, pluginOrigins?.decorate(id, items) ?? items, (plugin) => plugins?.nameOf(plugin) ?? plugin) }
     return connection.mobile ? fitMobileChatPage(decorated) : decorated
   }
   // The user going on with a task themselves: source automation no longer acts on it.

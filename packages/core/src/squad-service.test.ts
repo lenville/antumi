@@ -2049,4 +2049,18 @@ describe('squad execution', () => {
     expect(squads.list()).toHaveLength(1)
     expect(() => service.get(taskId)).toThrow()
   })
+
+  it('gives every member of an automatic fix the issue as approved, however it is edited since', async () => {
+    let held = false
+    service.setInvestigationTasks({ check() {}, delivered: () => true, frozen: () => held } as never)
+    service.setSnapshot(taskId, { markdown: 'APPROVED BODY', fetchedAt: 1, images: [] })
+    tasks.update(taskId, { source: { provider: 'github', instance: 'default', key: 'o/r#1', url: 'https://github.com/o/r/issues/1', name: 'GitHub', title: 't' } })
+    await start()
+    held = true
+    service.setSnapshot(taskId, { markdown: 'EDITED SINCE', fetchedAt: 2, images: [] })
+    await dispatch(id(2)); await releaseLeader()
+    const member = JSON.stringify(daemon.written(chats.get(current().works[0]!.conversationId!).sessionId!))
+    expect(member).toContain('APPROVED BODY')
+    expect(member).not.toContain('EDITED SINCE')
+  })
 })

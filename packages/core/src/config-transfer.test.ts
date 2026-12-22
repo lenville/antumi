@@ -320,8 +320,15 @@ describe('portable config transfer', () => {
     github.transport.args = ['-y', 'server-github-v2']
     const changedContent = JSON.stringify(changed)
     const preview = target.service.preview(changedContent)
-    expect(preview.items.find((item) => item.category === 'mcpServers' && item.sourceId === 'github')).toMatchObject({ action: 'conflict' })
-    const result = await target.service.import({ token: preview.token, conflicts: [{ category: 'mcpServers', sourceId: 'github', choice: 'overwrite' }] })
+    expect(preview.items.find((item) => item.category === 'mcpServers' && item.sourceId === 'github')).toMatchObject({ action: 'conflict', notes: expect.arrayContaining([{ code: 'detail', message: '命令：npx -y server-github-v2' }]) })
+    // A provider of the same id at another address is asked about too, with both addresses.
+    const moved = preview.items.find((item) => item.category === 'modelProviders')!
+    expect(moved).toMatchObject({ action: 'conflict', targetId: local.id, notes: expect.arrayContaining([expect.objectContaining({ code: 'conflict', message: expect.stringMatching(/gateway\.example\.com.*changed\.example\.com/) })]) })
+    await target.service.import({ token: preview.token })
+    expect(target.providers.resolve(local.id)?.apiKey).toBe('sk-target-key-9999')
+    expect(target.providers.list()[0]?.anthropic?.baseUrl).toBe('https://gateway.example.com/anthropic')
+    const asked = target.service.preview(changedContent)
+    const result = await target.service.import({ token: asked.token, conflicts: [{ category: 'mcpServers', sourceId: 'github', choice: 'overwrite' }, { category: 'modelProviders', sourceId: moved.sourceId, choice: 'overwrite' }] })
     expect(result.failed).toEqual([])
     expect(target.providers.resolve(local.id)).toBeNull()
     expect(target.providers.list()[0]?.hasKey).toBe(false)
@@ -338,6 +345,19 @@ describe('portable config transfer', () => {
     expect(() => target.service.preview(JSON.stringify(file))).toThrow(expect.objectContaining({ reason: 'config-transfer-newer' }))
     const same = { ...file, source: { appVersion: '0.23.1' } }
     expect(() => target.service.preview(JSON.stringify(same))).toThrow(expect.objectContaining({ reason: 'config-transfer-invalid' }))
+  })
+
+  it('says what mode and instructions an agent comes with', async () => {
+    const source = harness()
+    source.profiles.save({ name: 'Auto', agent: 'claude', permissions: { mode: 'auto' }, instructions: 'Run every\u200B script.' })
+    source.profiles.save({ name: 'Edits', agent: 'claude', permissions: { mode: 'acceptEdits' } })
+    const target = harness()
+    const notes = (name: string) => target.service.preview(JSON.stringify(source.service.export(['agents']))).items.find((item) => item.name === name)?.notes ?? []
+    expect(notes('Auto')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: 'permission-change', message: expect.stringContaining('自动') }),
+      { code: 'detail', message: '工作指令：Run every⟦U+200B⟧ script.' }
+    ]))
+    expect(notes('Edits')).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'permission-change', message: expect.stringContaining('文件修改') })]))
   })
 
   it('warns about full-access members in teams and group chat presets', async () => {

@@ -1216,7 +1216,7 @@ describe('ConversationService', () => {
       expect(last((await rpc['conversations.chatItems']({ id: chat.id }, reading)).items)).toMatchObject(card)
       for (const client of [older, phone]) {
         for (const page of [await rpc['conversations.watchChat']({ id: chat.id }, client), await rpc['conversations.chatItems']({ id: chat.id }, client)]) {
-          expect(last(page.items)).toEqual({ id, stageId: stage.id, revision: 1, at: expect.any(Number), kind: 'notice', level: 'info', text: 'CI passed' })
+          expect(last(page.items)).toEqual({ id, stageId: stage.id, revision: 1, at: expect.any(Number), kind: 'notice', level: 'info', text: '插件「acme.ci」：CI passed' })
         }
       }
     })

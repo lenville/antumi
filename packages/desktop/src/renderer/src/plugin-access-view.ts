@@ -7,7 +7,7 @@ export function scopeText(scope: PluginAccessScope): string {
 
 export type AccessLine = { id: string; text: string; why?: string }
 // antumi is enforced by core; declared is the plugin's own word, which Antumi does not hold it to;
-// brings, of what a version adds, is code and MCP servers, which Antumi runs or hands its agents.
+// brings is what neither says: code, MCP servers, sign-ins, variables, skills and slash commands.
 export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[] }
 
 function reason(grant: PluginAccessGrant): string | undefined {
@@ -29,7 +29,11 @@ export function accessView(access: PluginAccess | PluginAccessAdded): AccessView
     ],
     brings: [
       ...(added.code ? [{ id: 'code', text: t('PluginAccess.addedCode') }] : []),
-      ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: server.url }) : t('PluginAccess.addedMcpScript', { name: server.name }) }))
+      ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: server.url }) : t('PluginAccess.addedMcpScript', { name: server.name }) })),
+      ...(added.signInOrigins ?? []).map((origin) => ({ id: `sign-in:${origin}`, text: t('PluginAccess.addedSignIn', { origin }) })),
+      ...(added.env ?? []).map((name) => ({ id: `env:${name}`, text: t('PluginAccess.addedEnv', { name }) })),
+      ...(added.skills ?? []).map((path) => ({ id: `skill:${path}`, text: t('PluginAccess.addedSkill', { path }) })),
+      ...(added.chatCommands ?? []).map((name) => ({ id: `command:${name}`, text: t('PluginAccess.addedChatCommand', { name }) }))
     ]
   }
 }

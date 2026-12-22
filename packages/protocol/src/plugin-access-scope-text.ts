@@ -5,7 +5,7 @@ import type { UiLocale } from './localization'
 // build until it has wording; the desktop shows these, core names them in a refusal.
 export const PLUGIN_ACCESS_SCOPE_TEXT = {
   'tasks:read': { zh: '读取任务', en: 'Read tasks' },
-  'tasks:write': { zh: '创建和启动任务', en: 'Create and start tasks' },
+  'tasks:write': { zh: '创建、启动和验收任务', en: 'Create, start and accept tasks' },
   'conversations:read': { zh: '读取会话列表和状态', en: 'Read the conversation list and status' },
   'conversations:content': { zh: '读取会话内容', en: 'Read conversation content' },
   'conversations:send': { zh: '向智能体发消息，让它执行操作', en: 'Message agents, which can then act' },

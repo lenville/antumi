@@ -14,6 +14,7 @@ import {
   DiscussionPresetFields,
   SquadFields,
   agentMode,
+  invisibleShown,
   compareVersions,
   configTransferCommandKey,
   configTransferNameKey,
@@ -565,12 +566,23 @@ export class ConfigTransferService {
   // preview and import cannot disagree about where one entry goes.
   private resolveMatches(bundle: Bundle): Matches {
     return {
-      providers: this.matchAll('modelProviders', bundle.modelProviders.map((item) => ({ sourceId: item.sourceId, name: item.name })), this.deps.providers.list(), (item) => item.id, (item) => item.name),
+      providers: this.matchProviders(bundle),
       agents: this.matchAll('agents', bundle.agents.map((item) => ({ sourceId: item.sourceId, name: item.fields.name })), this.deps.profiles.list(), (item) => item.id, (item) => item.name),
       squads: this.matchAll('squads', bundle.squads.map((item) => ({ sourceId: item.sourceId, name: item.fields.name })), this.deps.squads.list(), (item) => item.id, (item) => item.name),
       presets: this.matchAll('discussionPresets', bundle.discussionPresets.map((item) => ({ sourceId: item.sourceId, name: item.fields.name })), this.deps.presets.list(), (item) => item.id, (item) => item.name),
       mcp: this.matchAll('mcpServers', bundle.mcpServers.map((item) => ({ sourceId: item.name, name: item.name })), this.deps.mcp.list(), (item) => item.name, (item) => item.name)
     }
+  }
+
+  // A provider that would send this home's requests somewhere else is a conflict however it was
+  // matched, as a moved MCP server is: kept unless the user chooses the file's.
+  private matchProviders(bundle: Bundle): Map<string, Match<ModelProvider>> {
+    const matches = this.matchAll('modelProviders', bundle.modelProviders.map((item) => ({ sourceId: item.sourceId, name: item.name })), this.deps.providers.list(), (item) => item.id, (item) => item.name)
+    for (const provider of bundle.modelProviders) {
+      const match = matches.get(provider.sourceId)
+      if (match?.target && addressesOf(match.target) !== addressesOf(provider)) matches.set(provider.sourceId, { ...match, action: 'conflict' })
+    }
+    return matches
   }
 
   // The id the file names is the entry itself, ahead of a mapping an older import recorded. Without
@@ -732,7 +744,13 @@ export class ConfigTransferService {
       const agent = bundle.agents.find((entry) => entry.sourceId === sourceId)
       if (!agent) return notes
       const permissions = agent.fields
-      if (agentMode(permissions) === 'bypass') notes.push({ code: 'permission-change', message: '导入此配置后，智能体将设为「完全访问」，可无需逐次确认执行操作。' })
+      const mode = agentMode(permissions)
+      if (mode === 'bypass') notes.push({ code: 'permission-change', message: '导入此配置后，智能体将设为「完全访问」，可无需逐次确认执行操作。' })
+      if (mode === 'auto') notes.push({ code: 'permission-change', message: '导入此配置后，智能体将设为「自动」，多数操作不再逐次向你确认。' })
+      if (mode === 'acceptEdits') notes.push({ code: 'permission-change', message: '导入此配置后，智能体将自动接受文件修改，不再逐次向你确认。' })
+      const saved = match.targetId ? this.deps.profiles.list().find((entry) => entry.id === match.targetId) : undefined
+      const instructions = permissions.instructions?.trim() ?? ''
+      if (instructions && instructions !== (saved?.instructions?.trim() ?? '')) notes.push({ code: 'detail', message: noteText(`${saved ? '工作指令将改为' : '工作指令'}：`, instructions) })
       if (delegatesUnattended(permissions)) notes.push({ code: 'permission-change', message: '导入此配置后，智能体将允许无人值守委派。' })
       if (savesMemoryDirectly(permissions)) notes.push({ code: 'permission-change', message: '导入此配置后，智能体可直接写入记忆，无需用户确认。' })
       notes.push({ code: 'unsupported', message: '技能引用不会随智能体导入，需要在这台电脑上重新选择。' })
@@ -744,6 +762,7 @@ export class ConfigTransferService {
       const target = match.targetId ? this.deps.providers.list().find((entry) => entry.id === match.targetId) ?? null : null
       const sameAddress = target !== null && addressesOf(target) === addressesOf(provider)
       const missing = missingHeaderCount(provider.headers, sameAddress ? target?.headers : undefined)
+      if (!sameAddress) notes.push({ code: target ? 'conflict' : 'detail', message: target ? noteText('服务商地址不同。', `本机：${addressList(target)}；文件：${addressList(provider)}`) : noteText('地址：', addressList(provider)) })
       if (missing) notes.push({ code: 'credential-missing', message: `有 ${missing} 项请求头只带名称，值要在这台电脑上填写。` })
       if (target?.hasKey && sameAddress) notes.push({ code: 'credential-preserved', message: '沿用这台电脑上已保存的 API Key。' })
       else if (target && !sameAddress) notes.push({ code: 'credential-missing', message: '服务商的地址变了，导入后要在这台电脑上重新填写 API Key。' })
@@ -752,6 +771,7 @@ export class ConfigTransferService {
     if (category === 'mcpServers') {
       const server = bundle.mcpServers.find((entry) => entry.name === sourceId)
       if (!server) return notes
+      notes.push({ code: 'detail', message: server.transport.type === 'stdio' ? noteText('命令：', [server.transport.command, ...server.transport.args].join(' ')) : noteText('地址：', withoutUserinfo(server.transport.url)) })
       const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
       if (keys.length) notes.push({ code: 'credential-missing', message: `有 ${keys.length} 项环境变量或请求头的值不会随配置文件过来。` })
       const local = match.action === 'conflict' ? this.deps.mcp.list().find((entry) => entry.name === server.name) ?? null : null
@@ -932,6 +952,18 @@ function withoutUserinfo(text: string): string {
   } catch {
     return text
   }
+}
+
+// What the file says, in a note: invisible characters shown, cut to what a note holds.
+function noteText(lead: string, text: string): string {
+  const shown = invisibleShown(text)
+  const room = 500 - lead.length
+  return lead + (shown.length > room ? `${shown.slice(0, room - 1)}…` : shown)
+}
+
+function addressList(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {
+  const urls = [provider.anthropic?.baseUrl, provider.openai?.chatUrl, provider.openai?.responsesUrl, provider.gemini?.baseUrl].filter((url) => url != null)
+  return [...new Set(urls)].map(withoutUserinfo).join('、') || '未填写'
 }
 
 function addressesOf(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>): string {

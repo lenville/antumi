@@ -258,10 +258,14 @@ describe('plugins loaded in place from a directory', () => {
     // Edited while core was not running.
     await pluginFixture(directory, { source: null, pages: [{ id: 'demo', label: 'Demo', entry: 'page/index.html' }], extra: { name: 'Edited' } })
     plugins = await create()
-    expect(info('demo.source')).toMatchObject({ dev: true, name: 'Edited', problem: null })
+    // Nothing of the author's runs, or is even read, before the switch is known to be on.
+    expect(info('demo.source')).toMatchObject({ dev: true, enabled: true, problem: expect.stringContaining('开发者模式') })
+    expect(info('demo.source')?.name).not.toBe('Edited')
+    await expect(plugins.pageCall('demo.source', 'demo', 'echo', 1)).rejects.toThrow()
     expect(open()).toHaveLength(0)
     plugins.setDeveloperMode(true)
     expect(open()).toHaveLength(1)
+    await vi.waitFor(() => expect(info('demo.source')).toMatchObject({ dev: true, name: 'Edited', problem: null }))
     await expect(plugins.pageCall('demo.source', 'demo', 'echo', 1)).resolves.toEqual({ result: 1 })
     // A restart with the directory gone lists the plugin with the problem and keeps the record.
     await plugins.close()

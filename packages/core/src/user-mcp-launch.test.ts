@@ -68,6 +68,17 @@ describe('the launcher of a user\'s MCP server', () => {
     expect(await exchange('echo', [{ jsonrpc: '2.0', id: 1, method: 'ping' }], 1)).toEqual([{ jsonrpc: '2.0', id: 1, result: { token: 'secret-token', bundled: null } }])
   })
 
+  it('gives a plugin\'s script none of the environment it is started in but the PATH', async () => {
+    vi.stubEnv('ACME_SECRET', 'user-secret')
+    const script = path.join(home, 'server.mjs')
+    writeFileSync(script, 'process.stdin.once("data", () => { process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { path: Boolean(process.env.PATH), secret: process.env.ACME_SECRET ?? null, home: process.env.HOME ?? null } }) + "\\n"); process.exit(0) })')
+    const paths = antumiPaths(home)
+    const store = new McpServerStore(paths.mcpServers, new CredentialStore(paths.credentials))
+    await store.load()
+    await store.applyPlugin('acme.docs', [{ name: 'docs', transport: { type: 'stdio', command: process.execPath, args: [script], cwd: null, envKeys: [] } }])
+    expect(await exchange('docs', [{ jsonrpc: '2.0', id: 1, method: 'ping' }], 1)).toEqual([{ jsonrpc: '2.0', id: 1, result: { path: true, secret: null, home: null } }])
+  })
+
   it('hands an agent that may only read the server\'s read-only tools, and refuses a call to any other', async () => {
     const script = `require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
       const m = JSON.parse(line)
