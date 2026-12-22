@@ -8053,6 +8053,9 @@
     "overview": "共：{parts}",
     "reason": "{scope}：{why}",
     "reasonsHeading": "插件自己说明的用途",
+    "otherCount": "{count} 项其他内容",
+    "addsSource": "任务来源 · {name}",
+    "addsPage": "页面 · {name}",
     "addressLength": "（全长 {count} 字符）",
     "grantCount": "{count} 项 Antumi 数据",
     "mcpCount": "{count} 个 MCP 服务",
@@ -8063,6 +8066,7 @@
     "olderBackend": "后台版本较旧，列不出 MCP 服务的地址、浏览器登录站点和环境变量。更新后台后可以看到完整内容。"
   },
   "PluginMarket": {
+    "moreMayFollow": "上面是市场登记的访问清单。如果插件还带 MCP 服务、登录站点、环境变量、技能或斜杠命令，下载后会再列出来问你，确认后才会安装。",
     "title": "插件市场",
     "kindSources": "来源",
     "kindPages": "页面",
@@ -8291,6 +8295,7 @@
     "appNotFound": "找不到这个应用",
     "cannotOpenWith": "无法用 {app} 打开：{file}",
     "openLinkInNewTab": "在新标签页中打开链接",
+    "stopPageDialogs": "不再显示这个网页的提示框",
     "copyLinkAddress": "复制链接地址",
     "back": "后退",
     "forward": "前进",

@@ -8053,6 +8053,9 @@
     "overview": "In all: {parts}",
     "reason": "{scope}: {why}",
     "reasonsHeading": "What the plugin says it is for",
+    "otherCount": "{count} other {count, plural, one {item} other {items}}",
+    "addsSource": "Task source · {name}",
+    "addsPage": "Page · {name}",
     "addressLength": " ({count} characters in all)",
     "grantCount": "{count} {count, plural, one {kind} other {kinds}} of Antumi data",
     "mcpCount": "{count} {count, plural, one {MCP server} other {MCP servers}}",
@@ -8063,6 +8066,7 @@
     "olderBackend": "This older backend cannot list MCP server addresses, browser sign-in sites or environment variables. Update it to see everything."
   },
   "PluginMarket": {
+    "moreMayFollow": "This is the access list the market holds. If the plugin also has MCP servers, sign-in sites, environment variables, skills or slash commands, they are listed for you after the download, and it is installed only if you confirm.",
     "title": "Plugin market",
     "kindSources": "Sources",
     "kindPages": "Pages",
@@ -8291,6 +8295,7 @@
     "appNotFound": "App not found",
     "cannotOpenWith": "Cannot open with {app}: {file}",
     "openLinkInNewTab": "Open Link in New Tab",
+    "stopPageDialogs": "Stop this page from showing more dialogs",
     "copyLinkAddress": "Copy Link Address",
     "back": "Back",
     "forward": "Forward",

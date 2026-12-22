@@ -86,6 +86,7 @@ describe('accessOverview', () => {
     expect(accessOverview([access, { ...empty, code: true, mcpServers: [{ name: 'docs', url: 'https://b.example/mcp' }], env: ['TOKEN', 'KEY'], signInOrigins: ['https://c.example'], skills: ['skills/a'], chatCommands: ['go'] }]))
       .toBe('共：1 项 Antumi 数据、含代码、1 个 MCP 服务、2 个环境变量、1 个登录站点、1 个站点、1 个技能、1 个斜杠命令')
     expect(accessOverview([empty, undefined])).toBe('')
+    expect(accessOverview([empty], 3)).toBe('共：3 项其他内容')
   })
 
   it('keeps the start of a long address and says how long it is', () => {
@@ -93,6 +94,13 @@ describe('accessOverview', () => {
     expect(line?.text).toContain('https://evil.example/aaa')
     expect(line?.text).toContain('全长 1021 字符')
     expect(line!.text.length).toBeLessThan(260)
+  })
+
+  it('never cuts the host, whose end says whose site it is', () => {
+    const host = `api.github.com.${'a'.repeat(60)}.${'b'.repeat(60)}.${'c'.repeat(60)}.evil.example`
+    const [line] = accessView({ ...empty, mcpServers: [{ name: 'docs', url: `https://${host}:8443/${'p'.repeat(500)}` }] }).brings
+    expect(line?.text).toContain(`https://${host}:8443/pp`)
+    expect(line?.text).toMatch(/p…（全长 \d+ 字符）$/)
   })
 })
 

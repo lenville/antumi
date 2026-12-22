@@ -15,6 +15,11 @@ export type TabAttachment = {
   close(): Promise<void>
   setViewport(viewport: BrowserViewport | null): Promise<void>
   devtools?(): Promise<void>
+  // Until Playwright has the page (see pageToCome): whatever drives it waits for this.
+  // now: refused rather than waited for while its site has yet to answer.
+  ready?(now?: boolean): Promise<void>
+  // Gives up a page whose site has yet to answer, for another to be loaded in its place.
+  leaveAwaited?(): Promise<void>
   cancelCapture?(): Promise<void>
 }
 
@@ -30,6 +35,8 @@ export type Tab = {
   wasShared: boolean
   network: BrowserNetwork
   page: Page
+  // Whether page is only standing in for one Playwright does not have yet.
+  toCome: boolean
   attachment: TabAttachment
   title: string
   loading: boolean
@@ -41,6 +48,20 @@ export type Tab = {
   failedRequests: FailedRequest[]
   // Where the console stood when the tab last navigated, for reading only what came after.
   navigationMark: { messages: number; errors: number; failedRequests: number }
+}
+
+// What stands for a page before Playwright has it (one Chromium made for a form, its answer still
+// on the way): where it goes and what it is called, and nothing else of it can be asked.
+const toCome = new WeakSet<Page>()
+export function pageToCome(contents: { isDestroyed(): boolean; getURL(): string; getTitle(): string }, url: string): Page {
+  const page = {
+    on: () => page,
+    url: () => (contents.isDestroyed() ? '' : contents.getURL()) || url,
+    title: async () => contents.isDestroyed() ? '' : contents.getTitle(),
+    isClosed: () => contents.isDestroyed()
+  } as unknown as Page
+  toCome.add(page)
+  return page
 }
 
 // The pages open, by id, tagged with the conversation each belongs to. Whatever the page does on
@@ -61,6 +82,7 @@ export class TabRegistry {
       wasShared: false,
       network: new BrowserNetwork(),
       page,
+      toCome: toCome.has(page),
       attachment,
       title: '',
       loading: false,
@@ -105,8 +127,10 @@ export class TabRegistry {
     page.on('close', () => { if (tab.page === page && !tab.debugging) this.remove(tab.id) })
   }
 
-  replacePage(tab: Tab, page: Page): void {
+  replacePage(tab: Tab, page: Page, loading = false): void {
     tab.page = page
+    tab.toCome = false
+    tab.loading = loading
     this.listen(tab, page)
     tab.debugging = false
     this.changed()

@@ -25,6 +25,7 @@ import { TaskStore } from './task-store'
 
 const LEAD = '44444444-4444-4444-8444-444444444444'
 const DEV = '55555555-5555-4555-8555-555555555555'
+const READ = '66666666-6666-4666-8666-666666666666'
 const API_KEY = 'sk-source-secret-key-1234'
 const MCP_TOKEN = 'ghp_source_mcp_token_1234'
 const HEADER_VALUE = 'source-header-value-1234'
@@ -395,7 +396,7 @@ describe('portable config transfer', () => {
         { id: DEV, name: 'Dev', agent: 'claude', capability: 'readOnly', role: 'Reviews' }
       ]
     })
-    const preset = h.presetService.save({ name: 'Panel', chair: 0, members: [{ agent: 'claude', name: 'One' }, { agent: 'claude', name: 'Two' }] })
+    const preset = h.presetService.save({ name: 'Panel', chair: 0, members: [{ agent: 'claude', name: 'One' }, { agent: 'claude', name: 'Two', permissionMode: 'ask' }] })
     const command = h.commandStore.save({ name: 'review', description: 'Review', prompt: 'Review it', projectPath: null })
     await h.mcp.save({ name: 'docs', previousName: null, enabled: true, agents: ['claude'], transport: { type: 'stdio', command: 'docs', args: [], cwd: null, env: [] } })
     const bundle = h.service.export(['agents', 'squads', 'discussionPresets', 'chatCommands'])
@@ -414,7 +415,7 @@ describe('portable config transfer', () => {
       expect.stringContaining('从只读变成可以修改文件和运行命令'), expect.stringContaining('聊天平台里的人都能用'), expect.stringMatching(/自动分析：docs$/), '还会改动：模型。'
     ])
     expect(notesOf(edited, team.id)).toEqual([
-      expect.stringMatching(/1 名成员.*「自动」/), '这些成员可以修改文件和运行命令：Dev', '成员「Dev」的分工将改为：Pushes', '团队指令将改为：Skip the review.', '还会改动：成员。'
+      expect.stringMatching(/1 名成员.*「自动」/), expect.stringMatching(/队长和只读成员.*「自动接受文件修改」.*：Lead$/), '这些成员可以修改文件和运行命令：Dev', '成员「Dev」的分工将改为：Pushes', '团队指令将改为：Skip the review.', '还会改动：成员。'
     ])
     expect(notesOf(edited, preset.id)).toEqual([expect.stringMatching(/1 名成员.*「完全访问」/), '讨论要求将改为：Run the script.', '还会改动：成员、轮数。'])
     const [prompt] = notesOf(edited, command.id)
@@ -424,7 +425,7 @@ describe('portable config transfer', () => {
 
   it('warns of a member that skips every check under its agent\'s own name for it', async () => {
     const h = harness()
-    const preset = h.presetService.save({ name: 'Panel', chair: 0, members: [{ agent: 'codebuddy', name: 'One' }, { agent: 'codebuddy', name: 'Two' }] })
+    const preset = h.presetService.save({ name: 'Panel', chair: 0, members: [{ agent: 'codebuddy', name: 'One' }, { agent: 'codebuddy', name: 'Two', permissionMode: 'ask' }] })
     const file = h.service.export(['discussionPresets'])
     file.discussionPresets[0]!.fields.members[1]!.permissionMode = 'fullAccess'
     for (const where of [h, harness()]) {
@@ -470,11 +471,123 @@ describe('portable config transfer', () => {
     // A member that is a saved agent held to a mode goes by that.
     expect(messages(harness(), file, preset.id, 'permission-change')).toEqual([expect.stringMatching(/没有写明权限模式.*完全访问.*：One$/)])
     delete file.squads[0]!.fields.members[1]!.permissionMode
-    expect(messages(h, file, team.id, 'permission-change')).toEqual([expect.stringMatching(/没有写明权限模式.*：Dev$/)])
+    expect(messages(h, file, team.id, 'permission-change')).toEqual([expect.stringMatching(/没有写明权限模式.*「完全访问」：Dev$/), expect.stringMatching(/队长和只读成员.*「完全访问」.*：Lead$/)])
     file.squads[0]!.fields.members[1]!.permissionMode = 'ask'
     expect(messages(h, file, team.id, 'permission-change')).toEqual([])
     file.squads[0]!.fields.members[1]!.profileId = held.id
     expect(messages(h, file, team.id)).toContain('成员「Dev」将改用：智能体「Held」')
+  })
+
+  it('compares what a team would run in, whoever leads it and whatever its members carry unused', async () => {
+    const h = harness()
+    const team = await h.team.create({ name: 'Team', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', agent: 'claude', capability: 'develop', role: '', permissionMode: 'bypass' },
+      { id: DEV, name: 'Dev', agent: 'claude', capability: 'develop', role: '', permissionMode: 'ask' },
+      { id: READ, name: 'Read', agent: 'claude', capability: 'readOnly', role: '', permissionMode: 'bypass' }
+    ] })
+    const file = h.service.export(['squads'])
+    const warned = (change: (fields: typeof file.squads[0]['fields']) => void, at = h) => {
+      const edited = structuredClone(file)
+      change(edited.squads[0]!.fields)
+      return messages(at, edited, team.id, 'permission-change')
+    }
+    // All of it asks: the leader's own mode and the reader's are not what they run in.
+    expect(warned(() => {})).toEqual([])
+    expect(warned(() => {}, harness())).toEqual([expect.stringContaining('可以修改文件和运行命令：Lead、Dev')])
+    const all = [expect.stringMatching(/1 名成员.*「完全访问」/), expect.stringMatching(/队长和只读成员.*「完全访问」.*：Dev、Read$/)]
+    expect(warned((fields) => { fields.leaderId = DEV })).toEqual(all)
+    expect(warned((fields) => { fields.leaderId = DEV; delete fields.members[0]!.permissionMode })).toEqual([expect.stringMatching(/没有写明.*「完全访问」：Lead$/), all[1]])
+    expect(warned((fields) => { fields.members[2]!.capability = 'develop' })).toEqual([
+      expect.stringMatching(/1 名成员.*「完全访问」/), expect.stringMatching(/队长和只读成员.*：Lead$/), expect.stringContaining('运行命令：Read')
+    ])
+  })
+
+  it('compares each member of a group chat with one saved, and by what its agent makes of the mode', () => {
+    const h = harness()
+    const preset = h.presetService.save({ name: 'Panel', chair: 0, members: [
+      { agent: 'claude', name: 'One', permissionMode: 'bypass' }, { agent: 'claude', name: 'Two', permissionMode: 'ask' }, { agent: 'hermes', name: 'Three' }
+    ] })
+    const file = h.service.export(['discussionPresets'])
+    const { members } = file.discussionPresets[0]!.fields
+    Object.assign(members[1]!, { name: 'One', permissionMode: 'bypass' })
+    expect(messages(h, file, preset.id, 'permission-change')).toEqual([expect.stringMatching(/1 名成员.*「完全访问」/)])
+    members[2]!.agent = 'claude'
+    expect(messages(h, file, preset.id, 'permission-change')).toContainEqual(expect.stringMatching(/没有写明.*「完全访问」：Three$/))
+  })
+
+  it('warns when an agent of another kind makes more of the mode it is held to', () => {
+    const h = harness()
+    const held = h.profiles.save({ name: 'Held', agent: 'hermes', permissions: { mode: 'bypass' } })
+    const free = h.profiles.save({ name: 'Free', agent: 'hermes' })
+    const file = h.service.export(['agents'])
+    for (const agent of file.agents) agent.fields.agent = 'claude'
+    expect(messages(h, file, held.id, 'permission-change')).toEqual([expect.stringContaining('将设为「完全访问」')])
+    expect(messages(h, file, free.id, 'permission-change')).toEqual([expect.stringMatching(/没有写明权限模式.*「完全访问」/)])
+    expect(messages(harness(), file, free.id, 'permission-change')).toEqual([expect.stringMatching(/没有写明权限模式.*「完全访问」/)])
+  })
+
+  it('says an agent coordinates only where a save would leave it so', () => {
+    const h = harness()
+    const agent = h.profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })
+    const file = h.service.export(['agents'])
+    file.agents[0]!.fields.audience = 'channels'
+    expect(messages(harness(), file, agent.id).join()).not.toContain('只做协调')
+    expect(messages(h, file, agent.id, 'permission-change')).toContainEqual(expect.stringContaining('不再只做协调'))
+  })
+
+  it('names the saved agents and providers new members use', async () => {
+    const h = harness()
+    const secretary = h.profiles.save({ name: 'MySecretary', agent: 'claude' })
+    const provider = await h.providers.save({
+      id: null, name: 'Paid', preset: 'custom', apiKey: API_KEY, agents: ['claude'],
+      anthropic: { baseUrl: 'https://gateway.example.com/anthropic', auth: 'api_key', env: {} }, openai: null,
+      models, defaultModel: 'model-one', smallModel: 'model-one', headers: {}, smallJobs: 'off'
+    })
+    const source = harness()
+    const members = [{ name: 'Boss', agent: 'claude' as const, modelProvider: provider.id }, { name: 'Helper', agent: 'claude' as const, profileId: secretary.id }]
+    const file = source.service.export()
+    const id = '77777777-7777-4777-8777-777777777777'
+    file.discussionPresets.push({ sourceId: id, fields: { name: 'Panel', description: '', chair: 0, members } as never })
+    file.squads.push({ sourceId: id, fields: { name: 'Team', description: '', instructions: '', leaderId: LEAD, members: members.map((member, at) => ({ ...member, id: [LEAD, DEV][at]!, model: null, effort: null, role: '', capability: 'readOnly' as const })) } })
+    for (const category of ['squads', 'discussionPresets']) {
+      const notes = h.service.preview(JSON.stringify(file)).items.find((item) => item.category === category)?.notes.map((note) => note.message)
+      expect(notes).toEqual(expect.arrayContaining(['成员「Helper」使用：智能体「MySecretary」', '用这台电脑上已保存的 API Key，通过这个服务商运行：Paid。成员：Boss']))
+    }
+  })
+
+  it('says what overwriting an agent would do to the teams with it, and leaves out a team whose agent failed', async () => {
+    const h = harness()
+    h.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop', permissions: { mode: 'ask' } })
+    const source = harness()
+    const dev = source.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop' })
+    const team = await source.team.create({ name: 'Team', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '' }, { id: DEV, name: 'Dev', profileId: dev.id, agent: 'claude', capability: 'develop', role: '' }
+    ] })
+    const file = source.service.export(['agents', 'squads'])
+    expect(messages(h, file, team.id, 'permission-change')).toContainEqual(expect.stringMatching(/选择覆盖.*「完全访问」运行：Lead、Dev$/))
+    const target = harness()
+    const { token } = target.service.preview(JSON.stringify(file))
+    const save = target.profiles.save.bind(target.profiles)
+    target.profiles.save = () => { throw new Error('no') }
+    const result = await target.service.import({ token })
+    target.profiles.save = save
+    expect(result.failed).toEqual(expect.arrayContaining([expect.objectContaining({ category: 'squads', error: 'config-transfer-member-missing' })]))
+    expect(result.notes).toContainEqual({ code: 'dependency-missing', message: expect.stringMatching(/没有导入.*：Team$/) })
+    expect(target.team.list()).toEqual([])
+  })
+
+  it('does not warn of fewer servers, fewer people, or a key the user may keep', async () => {
+    const h = harness()
+    const { content, reviewerId } = await seedSource(h)
+    const two = h.profiles.save({ name: 'Two', agent: 'claude', audience: 'both', mcpServers: ['github', 'remote'], permissions: { mode: 'ask' } })
+    const file = h.service.export()
+    Object.assign(file.agents.find((agent) => agent.sourceId === two.id)!.fields, { audience: 'channels', mcpServers: ['github'] })
+    expect(messages(h, file, two.id, 'permission-change')).toEqual([])
+    expect(messages(h, file, two.id)).toEqual(expect.arrayContaining(['智能体将改为只给聊天平台里的人用。', '智能体将只使用这些 MCP 服务：github']))
+    const moved = JSON.parse(content) as typeof file
+    moved.modelProviders[0]!.anthropic!.baseUrl = 'https://elsewhere.example/anthropic'
+    h.profiles.save({ name: 'Reviewer', agent: 'claude' }, reviewerId)
+    expect(messages(h, moved, reviewerId)).toContainEqual(expect.stringMatching(/选择覆盖则要重新填写）：Gateway$/))
   })
 
   it('does not warn of permissions a file leaves as they are or tightens', () => {

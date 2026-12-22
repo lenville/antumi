@@ -20,11 +20,15 @@ function reason(grant: PluginAccessGrant): string | undefined {
 }
 
 // The host in the letters a browser would use (xn--), not lookalikes of another's.
-// A long one keeps its start, which says whose it is, and how long it all is.
+// A long one loses the end of its path only, and says how long it all is: whose site it is reads
+// from the end of the host (api.github.com.….evil.example), so that is always whole.
 const ADDRESS_SHOWN = 200
+const PATH_SHOWN = 40
 function address(url: string): string {
-  const reached = URL.canParse(url) ? new URL(url).href : shownText(url)
-  return reached.length > ADDRESS_SHOWN ? `${reached.slice(0, ADDRESS_SHOWN)}…${t('PluginAccess.addressLength', { count: reached.length })}` : reached
+  const parsed = URL.canParse(url) ? new URL(url) : null
+  const reached = parsed ? parsed.href : shownText(url)
+  const room = Math.max(ADDRESS_SHOWN, (parsed ? parsed.origin.length : 0) + PATH_SHOWN)
+  return reached.length > room ? `${reached.slice(0, room)}…${t('PluginAccess.addressLength', { count: reached.length })}` : reached
 }
 
 export function accessView(access: PluginAccess | PluginAccessAdded): AccessView {
@@ -53,11 +57,12 @@ export function accessView(access: PluginAccess | PluginAccessAdded): AccessView
 }
 
 // How much of each kind a dialog's list holds, for its first line: the package makes the list as
-// long as it likes, and what is below the edge is still counted here.
-export function accessOverview(lists: ReadonlyArray<PluginAccess | PluginAccessAdded | undefined>): string {
+// long as it likes, and what is below the edge is still counted here. others: how much the dialog
+// lists beside them (its pages, looks and when it runs).
+export function accessOverview(lists: ReadonlyArray<PluginAccess | PluginAccessAdded | undefined>, others = 0): string {
   const all: Array<Partial<PluginAccessAdded>> = lists.flatMap((list) => list ? [list] : [])
   const count = (kind: 'antumi' | 'mcpServers' | 'env' | 'signInOrigins' | 'network' | 'files' | 'processes' | 'skills' | 'chatCommands') => all.reduce((sum, list) => sum + (list[kind]?.length ?? 0), 0)
-  const said = (key: 'PluginAccess.grantCount' | 'PluginAccess.mcpCount' | 'PluginAccess.envCount' | 'PluginAccess.signInCount' | 'PluginAccess.siteCount' | 'PluginAccess.fileCount' | 'PluginAccess.processCount' | 'PluginAccess.skillCount' | 'PluginAccess.commandCount', number: number) => number > 0 ? [t(key, { count: number })] : []
+  const said = (key: 'PluginAccess.grantCount' | 'PluginAccess.mcpCount' | 'PluginAccess.envCount' | 'PluginAccess.signInCount' | 'PluginAccess.siteCount' | 'PluginAccess.fileCount' | 'PluginAccess.processCount' | 'PluginAccess.skillCount' | 'PluginAccess.commandCount' | 'PluginAccess.otherCount', number: number) => number > 0 ? [t(key, { count: number })] : []
   const parts = [
     ...said('PluginAccess.grantCount', count('antumi')),
     ...(all.some((list) => list.code) ? [t('PluginAccess.hasCode')] : []),
@@ -69,7 +74,8 @@ export function accessOverview(lists: ReadonlyArray<PluginAccess | PluginAccessA
     ...said('PluginAccess.fileCount', count('files')),
     ...said('PluginAccess.processCount', count('processes')),
     ...said('PluginAccess.skillCount', count('skills')),
-    ...said('PluginAccess.commandCount', count('chatCommands'))
+    ...said('PluginAccess.commandCount', count('chatCommands')),
+    ...said('PluginAccess.otherCount', others)
   ]
   return parts.length > 0 ? t('PluginAccess.overview', { parts: parts.join(t('labels.listSeparator')) }) : ''
 }

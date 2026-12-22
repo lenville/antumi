@@ -13,10 +13,10 @@ import {
   RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
   SquadFields,
-  agentMode,
   compareVersions,
   configTransferCommandKey,
   configTransferNameKey,
+  savedCoordinator,
   savedPermissions,
   unsafeConfigTransferPath,
   type AgentProfile,
@@ -41,7 +41,7 @@ import {
   type SavedChatCommand,
   type Squad
 } from '@antumi/protocol'
-import { agentNotes, commandNotes, mcpNotes, noteText, presetNotes, providerNotes, squadNotes, type AgentModes, type Referred } from './config-transfer-notes'
+import { agentNotes, commandNotes, mcpNotes, noteText, presetNotes, providerNotes, squadNotes, type Referred, type SavedAgent, type SavedAgents } from './config-transfer-notes'
 import { writePrivateJson } from '@antumi/protocol/node'
 import type { AgentProfileService } from './agent-profile-service'
 import type { ChatCommandStore } from './chat-commands'
@@ -128,7 +128,7 @@ type Landing = {
   agent(fields: ConfigTransferAgentFields, previous: AgentProfile | null): ConfigTransferAgentFields
   squad(squad: ConfigTransferSquad): ConfigTransferSquad['fields']
   preset(preset: ConfigTransferDiscussionPreset): ConfigTransferDiscussionPreset['fields']
-  modes: AgentModes
+  agents: SavedAgents
   referred: Referred
 }
 type LocalIds = { agents: Set<string>; squads: Set<string>; presets: Set<string>; providers: Set<string>; mcp: Set<string> }
@@ -405,6 +405,15 @@ export class ConfigTransferService {
     const agentTargets = new Map<string, string>()
     const squadTargets = new Map<string, string>()
     const mcpNames = new Set(this.deps.mcp.list().map((server) => server.name))
+    // Agents of the file that could not be saved. A team or group chat with one is not either: its
+    // member would be left without the mode the agent was held to.
+    const missingAgents = new Set<string>()
+    const whole = (name: string, members: ReadonlyArray<{ profileId?: string | null | undefined }>) => {
+      if (members.some(({ profileId }) => profileId && missingAgents.has(profileId) && !this.dependencyId('agents', agentTargets, local, profileId))) {
+        note('dependency-missing', noteText('成员用到的智能体没有导入成功，所以这个团队或群聊配置也没有导入：', name))
+        throw new Rejection('config-transfer-member-missing', '成员用到的智能体没有导入成功')
+      }
+    }
     const importedAgents: Array<{ source: ConfigTransferAgent; targetId: string; fields: AgentFields }> = []
     const kept = (category: ConfigTransferCategory, sourceId: string, name: string, match: Match<unknown>) => {
       if (match.targetId) this.deps.registry.set(category, sourceId, match.targetId, name)
@@ -476,6 +485,7 @@ export class ConfigTransferService {
         result.imported.push({ category: 'agents', sourceId: agent.sourceId, targetId: saved.id, action: previous ? 'updated' : 'created' })
         importedAgents.push({ source: agent, targetId: saved.id, fields })
       } catch (error) {
+        missingAgents.add(agent.sourceId)
         result.failed.push({ category: 'agents', sourceId: agent.sourceId, name: agent.fields.name, error: failure(error) })
       }
     }
@@ -489,6 +499,7 @@ export class ConfigTransferService {
         continue
       }
       try {
+        whole(squad.fields.name, squad.fields.members)
         const fields = this.squadFields(squad, agentTargets, providerTargets, local, note)
         const saved = match.target
           ? await this.deps.squads.update(match.target.id, fields)
@@ -524,6 +535,7 @@ export class ConfigTransferService {
         continue
       }
       try {
+        whole(preset.fields.name, preset.fields.members)
         const fields = this.presetFields(preset, agentTargets, providerTargets, local, note)
         const saved = this.deps.presets.save(fields, match.target?.id ?? preset.sourceId, { createWithId: match.target === null })
         if (match.action === 'conflict') kept('discussionPresets', preset.sourceId, preset.fields.name, match)
@@ -818,31 +830,32 @@ export class ConfigTransferService {
     const quiet = () => {}
     const profile = (id: string) => this.deps.profiles.list().find((entry) => entry.id === id)
     const arriving = (id: string) => bundle.agents.find((entry) => agents.get(entry.sourceId) === id)
-    const now = (id: string) => { const saved = profile(id); return saved ? agentMode(saved) : null }
+    const asSaved = (id: string): SavedAgent | null => {
+      const file = arriving(id)
+      if (!file) return profile(id) ?? null
+      const previous = profile(id) ?? null
+      return { ...this.agentFields(file.fields, previous, providers, local, mcpNames, move, quiet), agent: file.fields.agent, ...savedPermissions(previous, file.fields) }
+    }
+    const unsettled = (id: string) => { const file = arriving(id); return file !== undefined && this.matchOf(matches, 'agents', file.sourceId).action === 'conflict' }
     const providerSource = (id: string) => bundle.modelProviders.find((entry) => providers.get(entry.sourceId) === id)
     return {
       agent: (fields, previous) => {
         const { skills: _skills, ...saved } = this.agentFields(fields, previous, providers, local, mcpNames, move, quiet)
         return {
           ...fields, ...saved,
+          coordinator: savedCoordinator(previous, fields),
           callableProfiles: fields.callableProfiles.flatMap((id) => this.dependencyId('agents', agents, local, id) ?? []),
           callableSquads: fields.callableSquads.flatMap((id) => this.dependencyId('squads', squads, local, id) ?? [])
         }
       },
       squad: (squad) => SquadFields.parse(this.squadFields(squad, agents, providers, local, quiet)),
       preset: (preset) => DiscussionPresetFields.parse(this.presetFields(preset, agents, providers, local, quiet)),
-      modes: {
-        now,
-        then: (id) => {
-          const file = arriving(id)
-          if (!file || this.matchOf(matches, 'agents', file.sourceId).action === 'conflict') return now(id)
-          return agentMode(savedPermissions(profile(id) ?? null, file.fields))
-        }
-      },
+      agents: { now: (id) => profile(id) ?? null, then: (id) => unsettled(id) ? profile(id) ?? null : asSaved(id), overwritten: asSaved },
       referred: {
         provider: (id) => {
           const saved = this.deps.providers.list().find((entry) => entry.id === id)
-          return { name: saved?.name ?? providerSource(id)?.name ?? id, hasKey: saved?.hasKey === true }
+          const source = providerSource(id)
+          return { name: saved?.name ?? source?.name ?? id, hasKey: saved?.hasKey === true, moves: Boolean(saved && source && addressesOf(saved) !== addressesOf(source)) }
         },
         agent: (id) => profile(id)?.name ?? arriving(id)?.fields.name ?? id,
         squad: (id) => this.deps.squads.list().find((entry) => entry.id === id)?.name ?? bundle.squads.find((entry) => squads.get(entry.sourceId) === id)?.fields.name ?? id

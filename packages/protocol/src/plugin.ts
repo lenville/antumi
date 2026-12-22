@@ -301,6 +301,12 @@ export const PluginInspection = z.object({
   added: PluginAccessAdded.optional(),
   // What it brings that access and code do not say (its MCP servers and their addresses among them).
   brings: PluginAccessAdded.optional(),
+  // When it runs by itself and which messages it adds to, as PluginInfo has them; one a client
+  // cannot read costs that line, not the dialog.
+  events: PluginInfo.shape.events.catch(undefined),
+  schedules: PluginInfo.shape.schedules.catch(undefined),
+  mentions: PluginInfo.shape.mentions,
+  promptContext: PluginInfo.shape.promptContext,
   // The version installed from other files of the user's, which this package would take over from,
   // with its settings, sign-ins and data.
   takesOver: PluginVersion.optional()

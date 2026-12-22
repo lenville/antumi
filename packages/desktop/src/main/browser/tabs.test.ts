@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { describe, expect, it } from 'vitest'
 import type { Page } from 'playwright-core'
-import { TabRegistry, type TabAttachment } from './tabs'
+import { pageToCome, TabRegistry, type TabAttachment } from './tabs'
 
 // Only what the registry reads of a page.
 class FakePage extends EventEmitter {
@@ -81,6 +81,28 @@ describe('TabRegistry', () => {
     expect(registry.console(tab, true).messages.map((entry) => entry.text)).toEqual(['after'])
     expect(registry.console(tab, false).messages.map((entry) => entry.text)).toEqual(['before', 'after'])
     expect(registry.console(tab, true).errors).toEqual(['boom'])
+  })
+
+  it('has a page still to come as a tab from the start, and the real one in its place later', async () => {
+    const registry = new TabRegistry(() => {})
+    const contents = { gone: false, href: '', isDestroyed() { return this.gone }, getURL() { return this.href }, getTitle: () => 'Paid' }
+    const tab = registry.add('conv-a', pageToCome(contents, 'https://shop.example/pay'), attachment)
+    expect(tab.toCome).toBe(true)
+    // Where it was sent, until something answers.
+    expect(registry.describe(tab).url).toBe('https://shop.example/pay')
+    expect(registry.ofConversation('conv-a')).toEqual([tab])
+    contents.href = 'https://shop.example/done'
+    expect(registry.describe(tab).url).toBe('https://shop.example/done')
+    const page = new FakePage('https://shop.example/done', 'Paid')
+    registry.replacePage(tab, page.asPage(), true)
+    expect(tab).toMatchObject({ toCome: false, loading: true })
+    page.emit('load')
+    await expect.poll(() => registry.describe(tab)).toMatchObject({ title: 'Paid', loading: false })
+    page.close()
+    expect(registry.size).toBe(0)
+    const lost = registry.add('conv-a', pageToCome(contents, 'https://shop.example/pay'), attachment)
+    contents.gone = true
+    expect(() => registry.get(lost.id)).toThrow('标签页不存在')
   })
 
   it('carries the size a tab is held at', () => {

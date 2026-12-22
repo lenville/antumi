@@ -3,7 +3,7 @@ import { CommentCheckpoint, MAX_TASK_IMAGES, SourceCommentPage, SourceDeliveryIn
 import type { SourceService } from './source-service'
 import { SourceUpdateStore, type SourceItem, type SourceTargetRecord, type StoredComment } from './source-update-store'
 import { Rejection } from './rejection'
-import { withoutLostImagesNote } from './source-lost-images'
+import { sameIssueText } from './source-lost-images'
 
 export type SourceUpdateOwner = { target: SourceUpdateTarget; source: TaskSource; snapshot: SourceSnapshot | null; active: boolean; generation?: string; conversationId: string | null; sendBlocker: string | null }
 export type SourceDeliveryReceipt = { state: SourceDelivery['state']; error?: string | null }
@@ -19,6 +19,14 @@ type Hooks = {
   changed(summaries: SourceUpdateSummary[]): void
 }
 const key = (target: SourceUpdateTarget) => `${target.kind}:${target.id}`
+// Where the comments its agent has yet to see begin, for a target first given one: what it keeps of
+// the issue may be older than what was just read (a task held to the text the user approved).
+function readUpTo(kept: SourceSnapshot | null, now: SourceSnapshot): CommentCheckpoint | null {
+  const latest = now.commentState?.checkpoint ?? null
+  if (!kept || !latest || kept.fetchedAt >= now.fetchedAt) return latest
+  if (kept.commentState) return kept.commentState.checkpoint
+  return kept.fetchedAt < latest.createdAt ? { createdAt: kept.fetchedAt, ids: [] } : latest
+}
 const newer = (comment: StoredComment, baseline: CommentCheckpoint | null) => !!baseline && (comment.createdAt > baseline.createdAt || (comment.createdAt === baseline.createdAt && !baseline.ids.includes(comment.id)))
 const POLL_MS = 15 * 60_000
 // An issue an automatic run asked on and waits for is read this often, within the same limits.
@@ -133,8 +141,9 @@ export class SourceUpdates {
   initial(target: SourceUpdateTarget, source: TaskSource, snapshot: SourceSnapshot): void {
     const owner = this.hooks.owners().find((owner) => key(owner.target) === key(target))
     if (!owner) return
+    const known = this.store.target(target)?.baseline
     const record = this.ensure({ ...owner, source, snapshot })
-    if (!record.baseline && snapshot.commentState) this.store.saveTarget({ ...record, baseline: snapshot.commentState.checkpoint })
+    if (!known && snapshot.commentState) this.store.saveTarget({ ...record, baseline: readUpTo(owner.snapshot ?? null, snapshot) })
     const item = this.store.item(record.itemId)
     if (item && !item.checkpoint && snapshot.commentState) {
       this.store.saveComments(item.id, snapshot.commentState.comments)
@@ -155,8 +164,7 @@ export class SourceUpdates {
   issueMoved(target: SourceUpdateTarget, kept: string): boolean {
     const record = this.store.target(target)
     const now = record ? this.store.item(record.itemId)?.snapshot : null
-    const said = (markdown: string) => withoutLostImagesNote(markdown).trim()
-    return !!now && said(now.markdown) !== said(kept)
+    return !!now && !sameIssueText(now.markdown, kept)
   }
   private baseline(itemId: string, checkpoint: CommentCheckpoint): void {
     for (const target of this.store.targets().filter((target) => target.itemId === itemId && target.baseline === null && this.hooks.owners().some((owner) => key(owner.target) === key(target.target) && owner.active))) this.store.saveTarget({ ...target, baseline: checkpoint })

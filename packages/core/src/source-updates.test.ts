@@ -4,9 +4,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { SourceComment, SourceCommentOptions, SourceCommentPage, SourceDelivery, SourceSnapshot, SourceUpdateTarget } from '@antumi/protocol'
+import { MAX_SNAPSHOT_LENGTH, type SourceComment, type SourceCommentOptions, type SourceCommentPage, type SourceDelivery, type SourceSnapshot, type SourceUpdateTarget } from '@antumi/protocol'
 import { SourceUpdates, type SourceUpdateOwner, type SourceDeliveryReceipt } from './source-updates'
-import { lostImagesNote } from './source-lost-images'
+import { lostImagesNote, sameIssueText } from './source-lost-images'
 import { SourceUpdateStore, transferSourceUpdates } from './source-update-store'
 import { TaskStore } from './task-store'
 
@@ -227,6 +227,27 @@ describe('watched issue updates', () => {
     now += 20_000
     await updates.refresh(target)
     expect(updates.issueMoved(target, baseline.markdown)).toBe(false)
+  })
+  it('takes a text at the limit for the same whatever the note on lost images left of it', () => {
+    const text = 'x'.repeat(MAX_SNAPSHOT_LENGTH)
+    const kept = (body: string, lost: number) => { const note = lostImagesNote(lost); return body.slice(0, MAX_SNAPSHOT_LENGTH - note.length) + note }
+    for (const [left, right] of [[0, 2], [2, 0], [2, 1000]] as const) expect(sameIssueText(kept(text, left), kept(text, right))).toBe(true)
+    expect(sameIssueText(kept(text, 2), kept(`y${text}`, 0))).toBe(false)
+    expect(sameIssueText(kept(text, 2), 'x'.repeat(40_000))).toBe(false)
+    // Below the limit nothing was cut: words added after it are a change.
+    expect(sameIssueText(kept('short', 2), 'short and more')).toBe(false)
+  })
+  it('counts comments made since the text a held task keeps as yet to be seen, when that is its first read of them', () => {
+    const held: SourceUpdateTarget = { kind: 'task', id: 'held' }
+    const read = { ...baseline, fetchedAt: 9000, commentState: { comments: [comment('old'), comment('since', 6000)], checkpoint: { createdAt: 6000, ids: ['since'] } } }
+    owners.push({ target: held, source: { ...source, key: 'D-9' }, snapshot: { markdown: 'approved', images: [], fetchedAt: 5000 }, active: true, conversationId: 'chat', sendBlocker: null })
+    updates.initial(held, { ...source, key: 'D-9' }, read)
+    expect(Object.keys(updates.pending(held, 0).comments)).toEqual(['since'])
+    // One whose own text was just read has seen them all.
+    const fresh: SourceUpdateTarget = { kind: 'task', id: 'fresh' }
+    owners.push({ target: fresh, source: { ...source, key: 'D-8' }, snapshot: read, active: true, conversationId: 'chat', sendBlocker: null })
+    updates.initial(fresh, { ...source, key: 'D-8' }, read)
+    expect(updates.pending(fresh, 0).comments).toEqual({})
   })
   it('reads nothing from a source before it is started, whatever changes', async () => {
     fetchedKeys.length = 0

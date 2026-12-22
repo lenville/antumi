@@ -768,6 +768,18 @@ describe('plugin installation and activation', () => {
     expect(await plugins.install(wider, true, { id: next.id, version: next.version, sha256: next.sha256, added: next.added })).toMatchObject({ version: '1.1.0' })
   })
 
+  it('says before the install when a package would run by itself', async () => {
+    const directory = path.join(root, 'runs')
+    await pluginFixture(directory, { extra: { access: { antumi: [{ scope: 'tasks:read' }] } } })
+    const file = path.join(directory, 'manifest.json')
+    const manifest = JSON.parse(await readFile(file, 'utf8'))
+    const plain = await plugins.inspect({ kind: 'local', path: directory })
+    expect(plain).not.toHaveProperty('events')
+    Object.assign(manifest.contributes, { events: ['task.created'], schedules: [{ id: 'sync', every: 30 }] })
+    await writeFile(file, JSON.stringify(manifest))
+    expect(await plugins.inspect({ kind: 'local', path: directory })).toMatchObject({ events: ['task.created'], schedules: [{ id: 'sync', every: 30 }], sources: plain.sources })
+  })
+
   it('refuses a package naming an installed plugin\'s id from somewhere else, keeping its settings and data from it', async () => {
     await install('1.0.0')
     const saved = JSON.parse(await readFile(pointerFile(), 'utf8'))

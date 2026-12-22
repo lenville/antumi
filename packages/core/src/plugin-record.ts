@@ -51,5 +51,8 @@ export function inspection({ manifest, icon }: { manifest: PluginManifest; icon?
   const added = current && !current.dev ? pluginAccessAdded(current.manifest, manifest) : null
   const brings = pluginBrings(manifest)
   const takesOver = from !== null && current && !current.dev && current.origin.kind === 'local' && current.origin.path !== from ? current.manifest.version : null
-  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(added ? { added } : {}), ...(brings ? { brings } : {}), ...(takesOver ? { takesOver } : {}) }
+  const { sources, pages, events, schedules, mentions, promptContext } = manifest.contributes
+  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources, pages, contributions: pluginContributions(manifest),
+    ...(events?.length ? { events } : {}), ...(schedules?.length ? { schedules } : {}), ...(mentions?.length ? { mentions } : {}), ...(promptContext ? { promptContext } : {}),
+    ...(added ? { added } : {}), ...(brings ? { brings } : {}), ...(takesOver ? { takesOver } : {}) }
 }

@@ -1,11 +1,19 @@
 import {
+  agentBypassMode,
   agentDescriptor,
   agentMode,
   delegatesUnattended,
+  heldMode,
   invisibleShown,
+  leastAskingMode,
   permissionCategory,
+  restorePermissionMode,
   savedPermissions,
   savesMemoryDirectly,
+  squadMemberMode,
+  squadReaderMode,
+  squadTeamMode,
+  startModes,
   type AgentKind,
   type ChatPermissionMode,
   type ConfigTransferAgentFields,
@@ -73,7 +81,21 @@ const MODE_TEXT = { bypass: '完全访问', auto: '自动', acceptEdits: '自动
 const WIDTH: Record<DelegationMode, number> = { ask: 0, acceptEdits: 1, auto: 2, bypass: 3 }
 
 // What the entries an agent refers to are called, and whether a provider has its key on this computer.
-export type Referred = { provider(id: string): { name: string; hasKey: boolean }; agent(id: string): string; squad(id: string): string }
+// moves: the file has it at another address, which the user has yet to choose about and which would
+// leave that key behind.
+type ReferredProvider = { name: string; hasKey: boolean; moves: boolean }
+export type Referred = { provider(id: string): ReferredProvider; agent(id: string): string; squad(id: string): string }
+const providerLead = ({ hasKey, moves }: ReferredProvider) => !hasKey ? '通过这个服务商运行：'
+  : moves ? '通过这个服务商运行（保留本机地址时会用这台电脑上已保存的 API Key，选择覆盖则要重新填写）：'
+  : '用这台电脑上已保存的 API Key，通过这个服务商运行：'
+
+// How much a mode leaves to an agent of that kind: the mode itself where it has it, else the next one
+// down. None named is the mode its agent asks least in, in a run nobody watches, a team or a group chat.
+function widthFor(agent: AgentKind, onProvider: boolean, mode: DelegationMode | null): number {
+  const offered = offeredModes(agent, onProvider)
+  const own = mode === null ? leastAskingMode(agent, offered) : offered.find((each) => each === restorePermissionMode(agent, mode) || each === mode || category(each) === mode) ?? heldMode({ delegationMode: mode }, offered)
+  return own ? modeWidth(own) : 0
+}
 
 export function agentNotes(file: ConfigTransferAgentFields, current: ConfigTransferAgentFields | undefined, referred: Referred): ConfigTransferNote[] {
   const notes: ConfigTransferNote[] = []
@@ -83,24 +105,28 @@ export function agentNotes(file: ConfigTransferAgentFields, current: ConfigTrans
   const mode = agentMode(fields)
   const held = saved ? agentMode(saved) : null
   // Set to none, it goes by where it runs, which is everything allowed in a run nobody watches.
-  const wider = mode !== held && (mode === null || held === null || WIDTH[mode] > WIDTH[held])
+  const width = (of: { agent: AgentKind; modelProvider?: string | null | undefined }, at: DelegationMode | null) => widthFor(of.agent, Boolean(of.modelProvider), at)
+  // The same mode is wider under an agent that has it than under one that did not.
+  const wider = mode !== held ? mode === null || held === null || WIDTH[mode] > WIDTH[held] : saved !== undefined && width(fields, mode) > width(saved, held)
   if (held && held !== 'bypass' && !mode) notes.push(widened(`导入此配置后，智能体不再限定为「${MODE_TEXT[held]}」；没有人看着的运行里，Antumi 会替你批准它的操作。`))
+  if (!mode && width(fields, null) === WIDTH.bypass && (!saved || (!held && wider))) notes.push(widened('没有写明权限模式：在没有人看着的运行、团队和群聊里，会用这个 Agent 询问最少的模式，也就是「完全访问」。'))
   if (wider && mode === 'bypass') notes.push(widened('导入此配置后，智能体将设为「完全访问」，可无需逐次确认执行操作。'))
   if (wider && mode === 'auto') notes.push(widened('导入此配置后，智能体将设为「自动」，多数操作不再逐次向你确认。'))
   if (wider && mode === 'acceptEdits') notes.push(widened('导入此配置后，智能体将自动接受文件修改，不再逐次向你确认。'))
   if (fields.capability === 'develop' && saved?.capability !== 'develop') notes.push(widened(saved ? '导入此配置后，智能体将从只读变成可以修改文件和运行命令。' : '这个智能体可以修改文件和运行命令。'))
   if (saved?.capability === 'develop' && fields.capability !== 'develop') notes.push(detail('智能体将改为只读。'))
   const audience = fields.audience ?? 'user'
-  if (audience !== (saved?.audience ?? 'user')) notes.push(audience === 'user' ? detail(`智能体将改为${AUDIENCE.user}。`) : widened(`导入此配置后，智能体${AUDIENCE[audience]}。`))
+  if (audience !== (saved?.audience ?? 'user')) notes.push(audience === 'user' || saved?.audience === 'both' ? detail(`智能体将改为${AUDIENCE[audience]}。`) : widened(`导入此配置后，智能体${AUDIENCE[audience]}。`))
   if (!saved) notes.push(detail(noteText('所用的 Agent：', `${agentDescriptor(fields.agent).label}${fields.model ? `，模型 ${fields.model}` : ''}`)))
   if ((fields.modelProvider ?? null) !== (saved?.modelProvider ?? null)) {
     const provider = fields.modelProvider ? referred.provider(fields.modelProvider) : null
-    notes.push(detail(provider ? noteText(provider.hasKey ? '用这台电脑上已保存的 API Key，通过这个服务商运行：' : '通过这个服务商运行：', provider.name) : '将改用 Agent 自带的账号运行。'))
+    notes.push(detail(provider ? noteText(providerLead(provider), provider.name) : '将改用 Agent 自带的账号运行。'))
   }
   if (!saved && !fields.mcpServers) notes.push(detail('没有限定 MCP 服务，可以使用这台电脑上所有已启用的服务。'))
   else if (fields.mcpServers !== undefined && !same(fields.mcpServers, saved?.mcpServers)) {
     notes.push(fields.mcpServers === null ? widened('智能体将不再限定 MCP 服务，可以使用这台电脑上所有已启用的服务。')
       : fields.mcpServers.length === 0 ? detail('智能体将不使用任何 MCP 服务。')
+      : saved?.mcpServers && fields.mcpServers.every((name) => saved.mcpServers?.includes(name)) ? detail(noteText('智能体将只使用这些 MCP 服务：', fields.mcpServers.join('、')))
       : widened(noteText('智能体点名使用这些 MCP 服务，其中来自插件的也会带进自动分析：', fields.mcpServers.join('、'))))
   }
   notes.push(...textNote('描述（别的智能体据此决定委派给谁）', fields.description, saved?.description, saved !== undefined))
@@ -127,60 +153,129 @@ export function commandNotes({ fields }: ConfigTransferChatCommand, saved: Confi
   ]
 }
 
-type Member = { id?: string; profileId?: string | null; name: string; role?: string; capability?: 'readOnly' | 'develop'; permissionMode?: ChatPermissionMode | null }
-// The mode of a saved agent members are, as it is here now and as the import leaves it.
-export type AgentModes = { now(id: string): DelegationMode | null; then(id: string): DelegationMode | null }
-export type Around = { modes: AgentModes; referred: Referred }
-type ModeOf<T> = (member: T, agentMode: (id: string) => DelegationMode | null) => ChatPermissionMode | 'unset' | null
-const MODES = ['bypass', 'auto', 'acceptEdits'] as const
-// CodeBuddy's own name for skipping every check.
-const category = (mode: ChatPermissionMode) => mode === 'fullAccess' ? 'bypass' : permissionCategory(mode)
+// Saved agents by their ids here: as they are now, as the import leaves them, and as it does once the
+// user takes the file's for every one that is theirs to settle (a conflict).
+export type SavedAgent = { name: string; agent: AgentKind; modelProvider?: string | null | undefined; permissions?: ConfigTransferAgentFields['permissions']; delegationMode?: DelegationMode | null | undefined }
+export type SavedAgents = Record<'now' | 'then' | 'overwritten', (id: string) => SavedAgent | null>
+export type Around = { agents: SavedAgents; referred: Referred }
 
-// With none set (unset) core picks the one its agent asks least in: full access where it has that.
-function modeWidth(mode: ReturnType<ModeOf<Member>>): number {
-  if (mode === 'unset') return 2.5
-  const named = mode && category(mode)
-  return named && named in WIDTH ? WIDTH[named as DelegationMode] : 0
+type Member = { id?: string; profileId?: string | null; name: string; agent: AgentKind; modelProvider?: string | null; role?: string; capability?: 'readOnly' | 'develop'; permissionMode?: ChatPermissionMode | null }
+// A member as it would work: mode is what core would start it in, named whether anyone chose that,
+// follows whether it only goes along with the rest of its team.
+type Seat = { member: Member; mode: ChatPermissionMode; named: boolean; follows: boolean }
+type Seating = (agents: (id: string) => SavedAgent | null) => Seat[]
+const MODES = ['bypass', 'auto', 'acceptEdits'] as const
+// CodeBuddy's own name for skipping every check, and each agent's own for what it stands for.
+const category = (mode: ChatPermissionMode) => mode === 'fullAccess' ? 'bypass' : permissionCategory(mode)
+function modeWidth(mode: ChatPermissionMode): number {
+  const named = category(mode)
+  return named in WIDTH ? WIDTH[named as DelegationMode] : 0
 }
 
-// modeOf: what a member works in, null where it goes by something else than itself.
-function memberNotes<T extends Member>(members: readonly T[], saved: readonly T[] | undefined, { modes, referred }: Around, modeOf: ModeOf<T>): ConfigTransferNote[] {
-  const before = (member: T) => saved?.find((each) => member.id !== undefined ? each.id === member.id : each.name === member.name)
-  const opened = members.flatMap((member) => {
-    const mode = modeOf(member, modes.then)
-    const was = before(member)
-    return mode && modeWidth(mode) > (was ? modeWidth(modeOf(was, modes.now)) : 0) ? [{ member, mode }] : []
-  })
-  const notes = MODES.flatMap((mode) => {
-    const count = opened.filter((each) => each.mode !== 'unset' && category(each.mode) === mode).length
-    return count > 0 ? [widened(`导入此配置后，${count} 名成员的权限模式将设为「${MODE_TEXT[mode]}」。`)] : []
-  })
-  const unset = opened.filter((each) => each.mode === 'unset')
-  if (unset.length > 0) notes.push(widened(noteText('这些成员没有写明权限模式，会用各自的 Agent 询问最少的模式，支持时就是「完全访问」：', unset.map((each) => each.member.name).join('、'))))
-  const developing = members.filter((member) => member.capability === 'develop' && before(member)?.capability !== 'develop')
-  if (developing.length > 0) notes.push(widened(noteText('这些成员可以修改文件和运行命令：', developing.map((member) => member.name).join('、'))))
-  for (const member of members) {
-    const was = before(member)
-    if (was && (was.profileId ?? null) !== (member.profileId ?? null)) notes.push(detail(noteText(`成员「${invisibleShown(member.name)}」将改用：`, member.profileId ? `智能体「${referred.agent(member.profileId)}」` : '文件里单独写的设置')))
+// What an agent can start in here. auto hangs on its model, which only its catalog tells, so it is
+// taken to have it wherever some model does: a warning too many rather than one too few.
+function offeredModes(agent: AgentKind, onProvider: boolean): ChatPermissionMode[] {
+  const offered = startModes(agent, undefined, null, onProvider)
+  return agentDescriptor(agent).capabilities.autoMode && !offered.includes('auto') ? [...offered, 'auto'] : offered
+}
+const asAgent = (member: Member, saved: SavedAgent | null) => ({ ...member, agent: saved?.agent ?? member.agent, modelProvider: saved ? saved.modelProvider ?? null : member.modelProvider ?? null })
+
+// As a team starts (SquadService): each developer in its own mode, its leader and those who only read
+// in the widest of theirs. The start dialog lets full access through, so it counts here.
+function squadSeats(fields: ConfigTransferSquad['fields']): Seating {
+  return (agents) => {
+    const members = fields.members.map((member) => {
+      const saved = member.profileId ? agents(member.profileId) : null
+      return { member, as: asAgent(member, saved), own: (saved ? agentMode(saved) : null) ?? member.permissionMode ?? null, develops: member.capability === 'develop' && member.id !== fields.leaderId }
+    })
+    const modeOf = ({ as, own }: (typeof members)[number]) => squadMemberMode({ agent: as.agent, permissionMode: own }, offeredModes(as.agent, Boolean(as.modelProvider)))
+    const team = squadTeamMode(members.filter((each) => each.develops).map(modeOf))
+    return members.map((each) => ({
+      member: each.member, named: each.own !== null, follows: !each.develops,
+      mode: each.develops ? modeOf(each) : squadReaderMode(each.as.agent, team, true)
+    }))
   }
-  return [...notes, ...members.flatMap((member) => textNote(`成员「${invisibleShown(member.name)}」的分工`, member.role, before(member)?.role, saved !== undefined))]
+}
+
+// As a group chat starts (DiscussionService.memberMode): what is set here first, then the saved
+// agent's, then the mode its agent asks least in.
+function presetSeats(fields: ConfigTransferDiscussionPreset['fields']): Seating {
+  return (agents) => fields.members.map((member: Member) => {
+    const saved = member.profileId ? agents(member.profileId) : null
+    const { agent, modelProvider } = asAgent(member, saved)
+    const offered = offeredModes(agent, Boolean(modelProvider)).filter((mode) => agentDescriptor(agent).bypassWithReferences !== false || mode !== agentBypassMode(agent))
+    const picked = member.permissionMode ? restorePermissionMode(agent, member.permissionMode) : saved ? heldMode(saved, offered) : null
+    return { member, mode: picked ?? leastAskingMode(agent, offered) ?? agentDescriptor(agent).discussionMode, named: picked !== null, follows: false }
+  })
+}
+
+// The saved member each of the file's stands in place of, none twice: by id, where members have
+// one, else by name.
+function pairs(members: readonly Member[], saved: readonly Member[]): Map<Member, Member> {
+  const left = [...saved]
+  return new Map(members.flatMap((member) => {
+    const at = left.findIndex((each) => member.id !== undefined ? each.id === member.id : each.name === member.name)
+    return at < 0 ? [] : [[member, left.splice(at, 1)[0]!] as const]
+  }))
+}
+
+function memberNotes(seating: Seating, saved: Seating | undefined, { agents, referred }: Around): ConfigTransferNote[] {
+  const before = saved?.(agents.now) ?? []
+  const members = seating(agents.then).map((seat) => seat.member)
+  const was = pairs(members, before.map((seat) => seat.member))
+  const widthBefore = (member: Member) => {
+    const seat = before.find((each) => each.member === was.get(member))
+    return seat ? modeWidth(seat.mode) : 0
+  }
+  const opened = (at: SavedAgents['now']) => seating(at).filter((seat) => modeWidth(seat.mode) > widthBefore(seat.member))
+  const names = (seats: readonly { member: Member }[]) => seats.map(({ member }) => member.name).join('、')
+  const said = opened(agents.then)
+  const notes = MODES.flatMap((mode) => {
+    const seats = said.filter((seat) => category(seat.mode) === mode)
+    const named = seats.filter((seat) => seat.named && !seat.follows)
+    const unset = seats.filter((seat) => !seat.named && !seat.follows)
+    const following = seats.filter((seat) => seat.follows)
+    const text = MODE_TEXT[mode]
+    return [
+      ...(named.length > 0 ? [widened(`导入此配置后，${named.length} 名成员的权限模式将设为「${text}」。`)] : []),
+      ...(unset.length > 0 ? [widened(noteText(`这些成员没有写明权限模式，会用各自的 Agent 询问最少的模式，也就是「${text}」：`, names(unset)))] : []),
+      ...(following.length > 0 ? [widened(noteText(`队长和只读成员跟随团队里最宽的权限模式，也会以「${text}」运行，只靠指令约束：`, names(following)))] : [])
+    ]
+  })
+  // An agent whose fate the user has yet to choose is taken above to stay as it is here.
+  const more = opened(agents.overwritten).filter((seat) => !said.some((each) => each.member === seat.member && modeWidth(each.mode) >= modeWidth(seat.mode)))
+  for (const mode of MODES) {
+    const seats = more.filter((seat) => category(seat.mode) === mode)
+    if (seats.length > 0) notes.push(widened(noteText(`如果对这里用到的同名智能体选择覆盖，这些成员会以「${MODE_TEXT[mode]}」运行：`, names(seats))))
+  }
+  const developing = members.filter((member) => member.capability === 'develop' && was.get(member)?.capability !== 'develop')
+  if (developing.length > 0) notes.push(widened(noteText('这些成员可以修改文件和运行命令：', names(developing.map((member) => ({ member }))))))
+  for (const member of members) {
+    const prior = was.get(member)
+    if ((prior?.profileId ?? null) !== (member.profileId ?? null)) notes.push(detail(noteText(`成员「${invisibleShown(member.name)}」${prior ? '将改用' : '使用'}：`, member.profileId ? `智能体「${referred.agent(member.profileId)}」` : '文件里单独写的设置')))
+  }
+  // A member that is a saved agent runs on that agent's provider, which the agent's own entry tells.
+  const providers = new Map<string, Member[]>()
+  for (const member of members) {
+    const id = member.profileId ? null : member.modelProvider ?? null
+    const prior = was.get(member)
+    if (id && (prior?.profileId || (prior?.modelProvider ?? null) !== id)) providers.set(id, [...(providers.get(id) ?? []), member])
+  }
+  for (const [id, users] of providers) notes.push(detail(noteText(`${providerLead(referred.provider(id))}${referred.provider(id).name}。成员：`, names(users.map((member) => ({ member }))))))
+  return [...notes, ...members.flatMap((member) => textNote(`成员「${invisibleShown(member.name)}」的分工`, member.role, was.get(member)?.role, saved !== undefined))]
 }
 
 export function squadNotes(fields: ConfigTransferSquad['fields'], saved: ConfigTransferSquad['fields'] | undefined, around: Around): ConfigTransferNote[] {
-  // As squadMemberOwnMode has it: the saved agent's first. Those who only read go by the team's.
-  const modeOf: ModeOf<Member> = (member, agentMode) => (member.profileId ? agentMode(member.profileId) : null) ?? member.permissionMode ?? (member.capability === 'develop' ? 'unset' : null)
   return [
-    ...memberNotes<Member>(fields.members, saved?.members, around, modeOf),
+    ...memberNotes(squadSeats(fields), saved && squadSeats(saved), around),
     ...textNote('团队指令', fields.instructions, saved?.instructions, saved !== undefined),
     ...changedNote({ name: '名称', description: '描述', members: '成员', leaderId: '队长' }, fields, saved)
   ]
 }
 
 export function presetNotes(fields: ConfigTransferDiscussionPreset['fields'], saved: ConfigTransferDiscussionPreset['fields'] | undefined, around: Around): ConfigTransferNote[] {
-  // As a group chat has it: what is set here first, then the saved agent's.
-  const modeOf: ModeOf<Member> = (member, agentMode) => member.permissionMode ?? (member.profileId ? agentMode(member.profileId) : null) ?? 'unset'
   return [
-    ...memberNotes<Member>(fields.members, saved?.members, around, modeOf),
+    ...memberNotes(presetSeats(fields), saved && presetSeats(saved), around),
     ...textNote('讨论要求', fields.requirements, saved?.requirements, saved !== undefined),
     ...changedNote({ name: '名称', description: '描述', members: '成员', chair: '主持人', format: '形式', maxRounds: '轮数', anonymous: '是否匿名' }, fields, saved)
   ]

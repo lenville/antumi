@@ -77,6 +77,11 @@ export function popupTitle({ origin, url }: { origin: string; url: string }, wid
   return { title: last(count), minWidth: Math.max(smallest(platform), needs(least)) }
 }
 
+// A page's own alert boxes: none from a tab, whose alerts are answered for it at once
+// while the system's box would stay, naming no site, and stop the app where no window holds it. A
+// popup's hold its window, under its title, and from the second on the user can stop them.
+export const TAB_DIALOGS = { disableDialogs: true } as const
+
 // A window of its own on the session of the tab that opened it, so a login there is a login on the
 // site. It comes up once it has something to paint. inherited is what Electron made of the page's
 // own features string (frame, alwaysOnTop, title and the rest): only what ties the window to its

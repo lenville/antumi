@@ -43,6 +43,11 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
   debug.on('message', onMessage)
 
   const browserLevel = (id: number, method: string): void => {
+    // Its opener can close a page while Playwright is still being told of it.
+    if (webContents.isDestroyed()) {
+      send({ id, error: { code: -32000, message: 'the tab is closed' } })
+      return
+    }
     switch (method) {
       case 'Browser.getVersion':
         send({ id, result: { protocolVersion: '1.3', product: `Chrome/${process.versions.chrome}`, revision: '', userAgent: webContents.getUserAgent(), jsVersion: process.versions.v8 } })
@@ -77,10 +82,13 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
     response.end()
   })
   const wss = new WebSocketServer({ noServer: true })
+  let port = 0
+  // A connection already on its way still arrives after the server is told to close.
+  let closed = false
   server.on('upgrade', (request, socket, head) => {
     // Playwright sends no Origin; a browser always does. The Host must be the loopback address.
-    const host = `127.0.0.1:${addressOf(server).port}`
-    if (request.url !== `/devtools/browser/${token}` || request.headers.origin !== undefined || request.headers.host !== host) {
+    const host = `127.0.0.1:${port}`
+    if (closed || request.url !== `/devtools/browser/${token}` || request.headers.origin !== undefined || request.headers.host !== host) {
       socket.destroy()
       return
     }
@@ -102,7 +110,12 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
         }
         debug.sendCommand(method, params ?? {}, sessionId === rootSession ? undefined : sessionId).then(
           (result) => send({ id, sessionId, result }),
-          (error: unknown) => send({ id, sessionId, error: { code: -32000, message: error instanceof Error ? error.message : String(error) } })
+          (error: unknown) => {
+            const message = error instanceof Error ? error.message : String(error)
+            // A tab's alert is answered before Playwright gets to it (TAB_DIALOGS), which is no error.
+            if (method === 'Page.handleJavaScriptDialog' && /no dialog is showing/i.test(message)) send({ id, sessionId, result: {} })
+            else send({ id, sessionId, error: { code: -32000, message } })
+          }
         )
       })
       ws.on('close', () => {
@@ -114,9 +127,9 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
     server.once('error', reject)
     server.listen(0, '127.0.0.1', () => resolve())
   })
-  let closed = false
+  port = addressOf(server).port
   return {
-    endpoint: `ws://127.0.0.1:${addressOf(server).port}/devtools/browser/${token}`,
+    endpoint: `ws://127.0.0.1:${port}/devtools/browser/${token}`,
     close: () => {
       if (closed) return
       closed = true

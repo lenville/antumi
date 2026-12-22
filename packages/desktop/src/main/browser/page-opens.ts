@@ -15,9 +15,9 @@ export function openCredit(of: { byUser: boolean; key: boolean; popup: boolean }
   return { ...of, left: of.key ? OPENS_PER_KEY : OPENS_PER_CLICK }
 }
 // An agent's clicks may come faster than a page answers them, so the one before leaves the next what
-// it has yet to open. Only that one's: a row of clicks does not save up.
+// it has yet to open. Only that one's: a row of clicks does not save up, nor do keys at all.
 export function followingCredit(before: OpenCredit, next: OpenCredit): OpenCredit {
-  return before.key || next.key ? next : { ...next, left: next.left + Math.min(before.left, OPENS_PER_CLICK) }
+  return next.key ? next : { ...next, left: next.left + Math.min(before.left, OPENS_PER_CLICK) }
 }
 // A tab or window about to open. place holds it in the counts until the tab is there (opened), or is
 // not to be or the window is gone (forget): a page that closes itself meanwhile leaves its family standing.

@@ -86,7 +86,6 @@ describe('tabs pages open', () => {
     for (let n = 0; n < 10; n++) credit = followingCredit(credit, click(false))
     expect(credit.left).toBe(6)
     expect(followingCredit(credit, key(false)).left).toBe(1)
-    expect(followingCredit(key(false), click(false)).left).toBe(3)
   })
 
   it('opens the link each of an agent\'s clicks asks for, however many stand and whatever ad comes first', () => {

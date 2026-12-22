@@ -7402,6 +7402,9 @@ export interface MessageValues {
   "PluginAccess.overview": { parts: unknown }
   "PluginAccess.reason": { scope: unknown; why: unknown }
   "PluginAccess.reasonsHeading": NoValues
+  "PluginAccess.otherCount": { count: number | string }
+  "PluginAccess.addsSource": { name: unknown }
+  "PluginAccess.addsPage": { name: unknown }
   "PluginAccess.addressLength": { count: unknown }
   "PluginAccess.grantCount": { count: number | string }
   "PluginAccess.mcpCount": { count: number | string }
@@ -7410,6 +7413,7 @@ export interface MessageValues {
   "PluginAccess.skillCount": { count: number | string }
   "PluginAccess.commandCount": { count: number | string }
   "PluginAccess.olderBackend": NoValues
+  "PluginMarket.moreMayFollow": NoValues
   "PluginMarket.title": NoValues
   "PluginMarket.kindSources": NoValues
   "PluginMarket.kindPages": NoValues
@@ -7618,6 +7622,7 @@ export interface MessageValues {
   "Native.appNotFound": NoValues
   "Native.cannotOpenWith": { app: unknown; file: unknown }
   "Native.openLinkInNewTab": NoValues
+  "Native.stopPageDialogs": NoValues
   "Native.copyLinkAddress": NoValues
   "Native.back": NoValues
   "Native.forward": NoValues

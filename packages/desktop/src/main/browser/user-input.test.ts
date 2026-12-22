@@ -42,5 +42,10 @@ describe('UserInputs', () => {
     expect(credit()).toBeNull()
     inputs.note('t', 'mouseDown', false, 0)
     expect(credit()).toEqual({ byUser: true, key: false, popup: true, left: 3 })
+    // A key pressed before the page answers the click takes nothing from it.
+    press('Tab')
+    expect(credit()).toEqual({ byUser: true, key: false, popup: true, left: 3 })
+    credit()!.left = 0
+    expect(credit()).toMatchObject({ key: true, left: 1 })
   })
 })

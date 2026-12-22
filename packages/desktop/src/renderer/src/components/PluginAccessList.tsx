@@ -21,11 +21,12 @@ function Brings({ lines }: { lines: AccessLine[] }) {
 // Both parts of an access list, the enforced one first. `added` shows only what is there, for the
 // items an update brings (code and MCP servers among them); otherwise an empty part says so instead
 // of vanishing. brings: what a first install brings besides, listed even with no access list.
-// overview: how much there is of each kind comes first, as a dialog asks about all of it.
-export function PluginAccessList({ access, added, brings, overview }: { access: PluginAccess | PluginAccessAdded | undefined; added?: boolean; brings?: PluginAccessAdded; overview?: boolean }) {
+// overview: how much there is of each kind comes first, as a dialog asks about all of it; others is
+// how much that dialog lists after this.
+export function PluginAccessList({ access, added, brings, overview, others = 0 }: { access: PluginAccess | PluginAccessAdded | undefined; added?: boolean; brings?: PluginAccessAdded; overview?: boolean; others?: number }) {
   const remote = useBackendLocationShown()
   const brought = brings ? accessView(brings).brings : []
-  const total = overview ? accessOverview([access, brings]) : ''
+  const total = overview ? accessOverview([access, brings], others) : ''
   if (!access) return <>
     <p className="plugin-access-empty">{t('PluginAccess.missing')}</p>
     {total && <p className="plugin-access-total">{total}</p>}
@@ -52,14 +53,15 @@ export function PluginAccessList({ access, added, brings, overview }: { access: 
   </div></>
 }
 
-export function PluginContributionList({ contributions, skipped, known }: { contributions: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; known?: (item: PluginContribution) => string | undefined }) {
+export function PluginContributionList({ contributions, skipped, known, others = [] }: { others?: readonly string[]; contributions: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; known?: (item: PluginContribution) => string | undefined }) {
   const rows = contributionRows(contributions, skipped, known)
-  if (rows.length === 0) return null
+  if (rows.length + others.length === 0) return null
   return <div className="plugin-access">
     <section>
       <h3>{t('PluginAccess.contributionsHeading')}</h3>
       <ul className="plugin-access-lines">
         {rows.map((row) => <li key={row.id}>{row.kind} · {row.name}{row.skipped !== undefined && <span className="plugin-access-skipped"> · {t('PluginAccess.skippedReason', { reason: row.skipped })}</span>}</li>)}
+        {others.map((line) => <li key={line}>{line}</li>)}
       </ul>
     </section>
   </div>

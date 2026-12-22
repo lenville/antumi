@@ -1,21 +1,33 @@
 import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
-import { t } from '../i18n'
+import { t, translation } from '../i18n'
 import { pluginName } from '../plugin-name'
 import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
-import { PluginAccessList, PluginContributionList } from './PluginAccessList'
+import { pluginRunsLines } from '../plugin-events-view'
+import { PluginAccessList, PluginContributionList, PluginRunsList } from './PluginAccessList'
 import { shownText } from './shown-text'
 
 const listsAll = (rpc: RpcConnection) => rpc.features.includes('plugin-brings')
 
-// What a package brings that PluginInspection.brings leaves out, its pets and looks. Of a core that
-// sends none (before plugin-brings) its contributions are all that is known, by name, and the
+const LOOKS: ReadonlyArray<PluginInspection['contributions'][number]['kind']> = ['pet', 'markdownTheme', 'palette']
+const looksOf = (inspection: PluginInspection) => inspection.contributions.filter((item) => LOOKS.includes(item.kind))
+const placesOf = (inspection: PluginInspection) => [
+  ...inspection.sources.map((source) => t('PluginAccess.addsSource', { name: shownText(source.name) })),
+  ...inspection.pages.map((page) => t('PluginAccess.addsPage', { name: shownText(translation(page.translations)?.label ?? page.label) }))
+]
+const otherCount = (inspection: PluginInspection) => looksOf(inspection).length + placesOf(inspection).length + pluginRunsLines(inspection).length
+
+const OlderBackend = () => <p className="plugin-access-empty">{t('PluginAccess.olderBackend')}</p>
+
+// What a package brings that PluginInspection.brings leaves out: its pets and looks, its pages and
+// sources, and when it runs by itself. Of a core that sends none (before plugin-brings) its contributions are all that is known, by name, and the
 // dialog says what it cannot tell.
 function Unlisted({ rpc, inspection }: { rpc: RpcConnection; inspection: PluginInspection }) {
-  if (listsAll(rpc)) return <PluginContributionList contributions={inspection.contributions.filter((item) => ['pet', 'markdownTheme', 'palette'].includes(item.kind))} />
+  const all = listsAll(rpc)
   return <>
-    <PluginContributionList contributions={inspection.contributions} />
-    <p className="plugin-access-empty">{t('PluginAccess.olderBackend')}</p>
+    <PluginContributionList contributions={all ? looksOf(inspection) : inspection.contributions} others={placesOf(inspection)} />
+    <PluginRunsList lines={pluginRunsLines(inspection)} />
+    {!all && <OlderBackend />}
   </>
 }
 
@@ -32,21 +44,21 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
   // Another package of the user's own files, taking the place of the one installed.
   const takesOver = inspection.takesOver ? `\n${t('PluginAccess.takesOver', { version: inspection.takesOver })}` : ''
   const confirmed = await askConfirm(added
-    ? { title: t('PluginAccess.installNewTitle', { name, version: inspection.version }), message: t('PluginAccess.installNewBody') + takesOver, confirm: t('PluginAccess.installConfirmAccess'), content: <><PluginAccessList access={added} added overview={listsAll(rpc)} /><Unlisted rpc={rpc} inspection={inspection} /></> }
+    ? { title: t('PluginAccess.installNewTitle', { name, version: inspection.version }), message: t('PluginAccess.installNewBody') + takesOver, confirm: t('PluginAccess.installConfirmAccess'), content: <><PluginAccessList access={added} added overview={listsAll(rpc)} others={otherCount(inspection)} /><Unlisted rpc={rpc} inspection={inspection} /></> }
     : {
         title: t('PluginAccess.installTitle', { name }),
         message: t('PluginAccess.installBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode') }) + takesOver,
         confirm: t('PluginAccess.installConfirm'),
         // A package with code and no list says so; one of data alone has nothing to declare.
         content: <>
-          <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} overview={listsAll(rpc)} />
+          <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} overview={listsAll(rpc)} others={otherCount(inspection)} />
           <Unlisted rpc={rpc} inspection={inspection} />
         </>
       })
   if (!confirmed) return null
   const shownAdded = added ?? inspection.brings
   const approval = { ...inspectionApproval(inspection), ...(shownAdded ? { added: shownAdded } : {}) }
-  return withApproval(inspection.id, approval, (shown, acceptAccess) => rpc.call('plugins.install', { source, ...consent(shown, acceptAccess) }), askWidened(name, 'install', inspection.version))
+  return withApproval(inspection.id, approval, (shown, acceptAccess) => rpc.call('plugins.install', { source, ...consent(shown, acceptAccess) }), askWidened(rpc, name, 'install', inspection.version))
 }
 
 // Registers a directory the author picked, to run from where it is. The access list is shown as for
@@ -57,7 +69,7 @@ export async function installDevAfterReview(rpc: RpcConnection, path: string): P
     title: t('PluginDev.confirmTitle', { name: shownText(pluginName(inspection)) }),
     message: t('PluginDev.confirmBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), path }),
     confirm: t('PluginDev.confirm'),
-    content: <><PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} overview={listsAll(rpc)} /><Unlisted rpc={rpc} inspection={inspection} /></>
+    content: <><PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} overview={listsAll(rpc)} others={otherCount(inspection)} /><Unlisted rpc={rpc} inspection={inspection} /></>
   })
   if (!confirmed) return null
   return rpc.call('plugins.installDev', { path })
@@ -74,12 +86,13 @@ export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketE
         title: t('PluginAccess.installTitle', { name }),
         message: t('PluginMarket.pinnedBody', { version: entry.version, code: entry.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), at: entry.scanned.at }),
         confirm: t('PluginAccess.installConfirm'),
-        content: <PluginAccessList access={entry.access} overview />
+        // The market's own list alone: what else the package has is only known once core has it.
+        content: <><PluginAccessList access={entry.access} overview={listsAll(rpc)} />{listsAll(rpc) ? <p className="plugin-access-empty">{t('PluginMarket.moreMayFollow')}</p> : <OlderBackend />}</>
       }
     : { title: t('PluginAccess.installTitle', { name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
   if (!confirmed) return null
   const approval = isPinnedPluginEntry(entry) ? marketApproval(entry) : undefined
-  return withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess) }), askWidened(name, 'first', isPinnedPluginEntry(entry) ? entry.version : ''))
+  return withApproval(entry.id, approval, (shown, acceptAccess) => rpc.call('plugins.installMarket', { id: entry.id, ...consent(shown, acceptAccess) }), askWidened(rpc, name, 'first', isPinnedPluginEntry(entry) ? entry.version : ''))
 }
 
 function consent(approval: PluginApproval | undefined, acceptAccess: boolean) {
@@ -91,15 +104,15 @@ const TITLE = { first: 'PluginAccess.installFirstTitle', install: 'PluginAccess.
 const BODY = { first: 'PluginAccess.installFirstBody', install: 'PluginAccess.installNewBody', update: 'PluginAccess.updateBody', switch: 'PluginAccess.switchBody' } as const
 const CONFIRM = { first: 'PluginAccess.installConfirmAccess', install: 'PluginAccess.installConfirmAccess', update: 'PluginAccess.updateConfirm', switch: 'PluginAccess.widenedSwitch' } as const
 
-function askAdded(name: string, kind: Kind, version: string, added: PluginAccessAdded): Promise<boolean> {
-  return askConfirm({ title: t(TITLE[kind], { name, version }), message: t(BODY[kind]), confirm: t(CONFIRM[kind]), content: <PluginAccessList access={added} added overview /> })
+function askAdded(rpc: RpcConnection, name: string, kind: Kind, version: string, added: PluginAccessAdded): Promise<boolean> {
+  return askConfirm({ title: t(TITLE[kind], { name, version }), message: t(BODY[kind]), confirm: t(CONFIRM[kind]), content: <><PluginAccessList access={added} added overview={listsAll(rpc)} />{!listsAll(rpc) && <OlderBackend />}</> })
 }
 
 // What core found a version to add beyond what was shown, listed; a core before approvals names
 // nothing, and the dialog can only say there is more.
-function askWidened(name: string, kind: Kind, version: string): (refusal: PluginWidenedRefusal | null) => Promise<boolean> {
+function askWidened(rpc: RpcConnection, name: string, kind: Kind, version: string): (refusal: PluginWidenedRefusal | null) => Promise<boolean> {
   return (refusal) => refusal
-    ? askAdded(name, kind, refusal.version, refusal.added)
+    ? askAdded(rpc, name, kind, refusal.version, refusal.added)
     : askConfirm({ title: t('PluginAccess.widenedTitle', { version }), message: t('PluginAccess.widenedBody', { name }), confirm: t(CONFIRM[kind]) })
 }
 
@@ -109,8 +122,8 @@ export async function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo):
   if (!rpc.features.includes('plugin-access')) return update(undefined, false)
   const name = shownText(pluginName(plugin))
   const approval = updateApproval(plugin)
-  if (approval?.added && !await askAdded(name, 'update', approval.version, approval.added)) return null
-  return withApproval(plugin.id, approval, update, askWidened(name, 'update', plugin.update?.latestVersion ?? ''))
+  if (approval?.added && !await askAdded(rpc, name, 'update', approval.version, approval.added)) return null
+  return withApproval(plugin.id, approval, update, askWidened(rpc, name, 'update', plugin.update?.latestVersion ?? ''))
 }
 
 export async function rollbackAfterReview(rpc: RpcConnection, plugin: PluginInfo, version: string): Promise<PluginInfo | null> {
@@ -120,7 +133,7 @@ export async function rollbackAfterReview(rpc: RpcConnection, plugin: PluginInfo
   // The kept version's manifest is core's to read; without that, the dialog cannot say what is added.
   const inspection = rpc.features.includes('plugin-version-inspect') ? await rpc.call('plugins.inspectVersion', { id: plugin.id, version }) : null
   const added = inspection ? inspection.added ?? (rpc.features.includes('plugin-approval') ? null : accessAdded(plugin.access, inspection.access)) : null
-  if (added && !await askAdded(name, 'switch', version, added)) return null
+  if (added && !await askAdded(rpc, name, 'switch', version, added)) return null
   const approval = inspection ? { ...inspectionApproval(inspection), ...(added ? { added } : {}) } : undefined
-  return withApproval(plugin.id, approval, rollback, askWidened(name, 'switch', version))
+  return withApproval(plugin.id, approval, rollback, askWidened(rpc, name, 'switch', version))
 }
