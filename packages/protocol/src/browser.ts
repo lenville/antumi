@@ -27,6 +27,8 @@ export const BrowserTab = z.object({
   url: z.string().max(4096),
   title: z.string().max(500),
   loading: z.boolean(),
+  // Where a form was sent whose answer has yet to come; url is the blank page there meanwhile.
+  waitingFor: z.string().max(4096).optional(),
   // The conversation's tab its tools act on when they name none: the one last used.
   active: z.boolean(),
   // The user is acting in the live view; the agent's calls on the tab are refused meanwhile.

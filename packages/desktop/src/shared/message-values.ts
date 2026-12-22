@@ -3448,6 +3448,13 @@ export interface MessageValues {
   "BrowserHistory.confirmClear": NoValues
   "BrowserHistory.cancel": NoValues
   "BrowserHistory.suggestions": NoValues
+  "BrowserPanel.dialogFrom": { site: unknown }
+  "BrowserPanel.dialogNoSite": NoValues
+  "BrowserPanel.dialogOk": NoValues
+  "BrowserPanel.dialogCancel": NoValues
+  "BrowserPanel.dialogStop": NoValues
+  "BrowserPanel.dialogMissed": { text: unknown }
+  "BrowserPanel.waitingFor": { address: unknown }
   "BrowserPanel.newTab": NoValues
   "BrowserPanel.closeTab": { value1: unknown }
   "BrowserPanel.youAreInControl": NoValues
@@ -7405,6 +7412,10 @@ export interface MessageValues {
   "PluginAccess.otherCount": { count: number | string }
   "PluginAccess.addsSource": { name: unknown }
   "PluginAccess.addsPage": { name: unknown }
+  "PluginAccess.addsPanel": { name: unknown }
+  "PluginAccess.addsOverview": { name: unknown }
+  "PluginAccess.addsCommand": { name: unknown }
+  "PluginAccess.unknownItems": { count: number | string }
   "PluginAccess.addressLength": { count: unknown }
   "PluginAccess.grantCount": { count: number | string }
   "PluginAccess.mcpCount": { count: number | string }
@@ -7552,6 +7563,7 @@ export interface MessageValues {
   "PluginPromptContext.when": { condition: unknown; label: unknown }
   "PluginPromptContext.paused": { error: unknown }
   "PluginPromptContext.resumed": NoValues
+  "Native.ok": NoValues
   "Native.about": NoValues
   "Native.services": NoValues
   "Native.hide": NoValues

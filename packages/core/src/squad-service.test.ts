@@ -942,6 +942,13 @@ describe('squad execution', () => {
       expect(current().memberModes).toEqual({ [id(2)]: 'ask', [id(3)]: 'bypass' })
     })
 
+    it('starts no team with a developer held to asking on an agent that never asks', async () => {
+      const profile = AgentProfile.parse({ id: id(5), name: 'Careful builder', agent: 'trae', capability: 'develop', permissions: { mode: 'ask' }, createdAt: 0, updatedAt: 0, archivedAt: null })
+      squads.setProfiles(() => profile)
+      store.update(squad.id, developers({ agent: 'trae', profileId: profile.id }))
+      await expect(squads.start(taskId, true, {}, squad.id)).rejects.toMatchObject({ reason: 'chat-option-invalid', message: expect.stringContaining('没有这个权限模式') as string })
+    })
+
     it('lets the user switch a member\'s mode in its conversation for the rest of the run, and nothing else', async () => {
       await start()
       const first = await dispatch(id(2))

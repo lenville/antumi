@@ -25,8 +25,12 @@ function readUpTo(kept: SourceSnapshot | null, now: SourceSnapshot): CommentChec
   const latest = now.commentState?.checkpoint ?? null
   if (!kept || !latest || kept.fetchedAt >= now.fetchedAt) return latest
   if (kept.commentState) return kept.commentState.checkpoint
-  return kept.fetchedAt < latest.createdAt ? { createdAt: kept.fetchedAt, ids: [] } : latest
+  const from = Math.max(0, kept.fetchedAt - CLOCK_MARGIN_MS)
+  return from < latest.createdAt ? { createdAt: from, ids: [] } : latest
 }
+// This computer's clock against the tracker's: a comment shown again is better than one never shown.
+const CLOCK_MARGIN_MS = 5 * 60_000
+const earlier = (one: CommentCheckpoint, other: CommentCheckpoint | null) => !!other && other.createdAt < one.createdAt ? other : one
 const newer = (comment: StoredComment, baseline: CommentCheckpoint | null) => !!baseline && (comment.createdAt > baseline.createdAt || (comment.createdAt === baseline.createdAt && !baseline.ids.includes(comment.id)))
 const POLL_MS = 15 * 60_000
 // An issue an automatic run asked on and waits for is read this often, within the same limits.
@@ -143,13 +147,14 @@ export class SourceUpdates {
     if (!owner) return
     const known = this.store.target(target)?.baseline
     const record = this.ensure({ ...owner, source, snapshot })
-    if (!known && snapshot.commentState) this.store.saveTarget({ ...record, baseline: readUpTo(owner.snapshot ?? null, snapshot) })
+    const from = !known && snapshot.commentState ? readUpTo(owner.snapshot ?? null, snapshot) : null
+    if (from) this.store.saveTarget({ ...record, baseline: from })
     const item = this.store.item(record.itemId)
+    // A read brings the newest comments only, so the next sync goes on from the earliest one missing.
     if (item && !item.checkpoint && snapshot.commentState) {
       this.store.saveComments(item.id, snapshot.commentState.comments)
-      this.store.saveItem({ ...item, snapshot, checkpoint: snapshot.commentState.checkpoint })
-      this.baseline(item.id, snapshot.commentState.checkpoint)
-    }
+      this.store.saveItem({ ...item, snapshot, checkpoint: earlier(this.baseline(item.id, snapshot), from) })
+    } else if (item?.checkpoint && earlier(item.checkpoint, from) !== item.checkpoint) this.store.saveItem({ ...item, checkpoint: from, continuation: null })
     const current = this.store.item(record.itemId)
     if (current) {
       if (snapshot.commentState) this.store.saveComments(current.id, snapshot.commentState.comments)
@@ -166,8 +171,18 @@ export class SourceUpdates {
     const now = record ? this.store.item(record.itemId)?.snapshot : null
     return !!now && !sameIssueText(now.markdown, kept)
   }
-  private baseline(itemId: string, checkpoint: CommentCheckpoint): void {
-    for (const target of this.store.targets().filter((target) => target.itemId === itemId && target.baseline === null && this.hooks.owners().some((owner) => key(owner.target) === key(target.target) && owner.active))) this.store.saveTarget({ ...target, baseline: checkpoint })
+  // Where each target that had none begins, and so the earliest comment an item is to be read from.
+  private baseline(itemId: string, snapshot: SourceSnapshot): CommentCheckpoint {
+    let first = CommentCheckpoint.parse(snapshot.commentState?.checkpoint)
+    const owners = this.hooks.owners().filter((owner) => owner.active)
+    for (const target of this.store.targets()) {
+      const owner = target.itemId === itemId && target.baseline === null ? owners.find((owner) => key(owner.target) === key(target.target)) : undefined
+      const baseline = owner && readUpTo(owner.snapshot, snapshot)
+      if (!baseline) continue
+      this.store.saveTarget({ ...target, baseline })
+      first = earlier(first, baseline)
+    }
+    return first
   }
   private records(owner: SourceUpdateOwner) {
     const target = this.ensure(owner)
@@ -355,12 +370,10 @@ export class SourceUpdates {
       const currentConnection = this.sources.updateConnection(item.source)
       if (this.stopped || !currentConnection || currentConnection.binding !== connection.binding) return
       if (!item.binding) item.binding = connection.binding
-      if (!item.checkpoint) {
-        this.store.saveComments(item.id, snapshot.commentState.comments)
-        item.checkpoint = snapshot.commentState.checkpoint
-        this.baseline(item.id, item.checkpoint)
-      }
-      this.baseline(item.id, snapshot.commentState.checkpoint)
+      if (!item.checkpoint) this.store.saveComments(item.id, snapshot.commentState.comments)
+      const from = this.baseline(item.id, snapshot)
+      const checkpointed = item.checkpoint
+      if (!checkpointed || earlier(checkpointed, from) !== checkpointed) item = { ...item, checkpoint: from, continuation: null }
       const before = this.arrivals?.listening() ? this.store.lastSequence(item.id) : null
       const checkpoint = CommentCheckpoint.parse(item.checkpoint)
       this.store.saveComments(item.id, snapshot.commentState.comments)

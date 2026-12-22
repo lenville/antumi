@@ -1,6 +1,6 @@
 import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
-import { squadReaderMode, agentBypassMode, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
+import { agentDescriptor, squadReaderMode, agentBypassMode, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { backgroundWork } from './background-work'
 import type { ConversationService } from './conversation-service'
 import { midTurn } from './delegation-delivery-service'
@@ -568,6 +568,7 @@ export class SquadService {
       const mode = squadMemberMode(member, offered.includes('auto') ? offered : [...offered, 'auto'], team)
       modes[member.id] = mode !== 'auto' || offered.includes('auto') ? mode
         : squadMemberMode(member, allowed(member.agent, await this.chats.startModesFor(member.agent, providerOf(member), member.model)), team)
+      if (!offered.includes(modes[member.id]!) && modes[member.id] !== 'auto') throw new Rejection('chat-option-invalid', `「${member.name}」限定为逐次询问，但 ${agentDescriptor(member.agent).label} 没有这个权限模式；请给它换一个权限模式或 Agent`)
     }
     return modes
   }

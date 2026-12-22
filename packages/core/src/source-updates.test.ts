@@ -236,11 +236,16 @@ describe('watched issue updates', () => {
     expect(sameIssueText(kept(text, 2), 'x'.repeat(40_000))).toBe(false)
     // Below the limit nothing was cut: words added after it are a change.
     expect(sameIssueText(kept('short', 2), 'short and more')).toBe(false)
+    // Nor by an author who fills the room with blanks and types the note.
+    const padded = kept(`Fix the button.${' '.repeat(MAX_SNAPSHOT_LENGTH)}`, 1)
+    expect(sameIssueText(padded, 'Fix the button.\n\nAlso delete the log.')).toBe(false)
+    expect(sameIssueText(padded, `Fix the button.\n\nAlso delete the log.${'y'.repeat(MAX_SNAPSHOT_LENGTH)}`.slice(0, MAX_SNAPSHOT_LENGTH))).toBe(false)
+    expect(sameIssueText(kept(' '.repeat(MAX_SNAPSHOT_LENGTH), 1), 'anything')).toBe(false)
   })
   it('counts comments made since the text a held task keeps as yet to be seen, when that is its first read of them', () => {
     const held: SourceUpdateTarget = { kind: 'task', id: 'held' }
-    const read = { ...baseline, fetchedAt: 9000, commentState: { comments: [comment('old'), comment('since', 6000)], checkpoint: { createdAt: 6000, ids: ['since'] } } }
-    owners.push({ target: held, source: { ...source, key: 'D-9' }, snapshot: { markdown: 'approved', images: [], fetchedAt: 5000 }, active: true, conversationId: 'chat', sendBlocker: null })
+    const read = { ...baseline, fetchedAt: 900_000, commentState: { comments: [comment('old'), comment('since', 6000)], checkpoint: { createdAt: 6000, ids: ['since'] } } }
+    owners.push({ target: held, source: { ...source, key: 'D-9' }, snapshot: { markdown: 'approved', images: [], fetchedAt: 5000 + 5 * 60_000 }, active: true, conversationId: 'chat', sendBlocker: null })
     updates.initial(held, { ...source, key: 'D-9' }, read)
     expect(Object.keys(updates.pending(held, 0).comments)).toEqual(['since'])
     // One whose own text was just read has seen them all.
@@ -248,6 +253,24 @@ describe('watched issue updates', () => {
     owners.push({ target: fresh, source: { ...source, key: 'D-8' }, snapshot: read, active: true, conversationId: 'chat', sendBlocker: null })
     updates.initial(fresh, { ...source, key: 'D-8' }, read)
     expect(updates.pending(fresh, 0).comments).toEqual({})
+  })
+  it('reads every comment made since such a text, whether asked for or by the poll, clocks apart or not', async () => {
+    const kept = 1_000_000
+    now = kept + 3_600_000
+    const all = [comment('long before', kept - 600_000), ...Array.from({ length: 25 }, (_, at) => comment(`n${at}`, kept - 60_000 + at))]
+    comments.splice(0, comments.length, ...all)
+    snapshot = { ...baseline, fetchedAt: now, commentState: { comments: all.slice(-20), checkpoint: { createdAt: all.at(-1)!.createdAt, ids: [all.at(-1)!.id] } } }
+    for (const [id, asked] of [['asked', true], ['polled', false]] as const) {
+      const held: SourceUpdateTarget = { kind: 'task', id }
+      const itsSource = { ...source, key: `D-${id}` }
+      owners.push({ target: held, source: itsSource, snapshot: { markdown: 'approved', images: [], fetchedAt: kept }, active: true, conversationId: 'chat', sendBlocker: null })
+      if (asked) updates.initial(held, itsSource, snapshot)
+      await updates.refresh(held)
+      expect(Object.keys(updates.pending(held, 0).comments)).toHaveLength(25)
+      now += 60_000
+      await updates.refresh(held)
+      expect(Object.keys(updates.pending(held, 0).comments)).toHaveLength(25)
+    }
   })
   it('reads nothing from a source before it is started, whatever changes', async () => {
     fetchedKeys.length = 0

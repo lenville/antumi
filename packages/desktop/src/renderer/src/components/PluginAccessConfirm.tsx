@@ -5,17 +5,24 @@ import { pluginName } from '../plugin-name'
 import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
 import { pluginRunsLines } from '../plugin-events-view'
 import { PluginAccessList, PluginContributionList, PluginRunsList } from './PluginAccessList'
-import { shownText } from './shown-text'
+import { shownName } from './shown-text'
 
 const listsAll = (rpc: RpcConnection) => rpc.features.includes('plugin-brings')
 
 const LOOKS: ReadonlyArray<PluginInspection['contributions'][number]['kind']> = ['pet', 'markdownTheme', 'palette']
 const looksOf = (inspection: PluginInspection) => inspection.contributions.filter((item) => LOOKS.includes(item.kind))
+const known = <Item,>(items: ReadonlyArray<Item | null> | undefined): Item[] => (items ?? []).filter((item): item is Item => item !== null)
+const VIEW_TEXT = { panel: 'PluginAccess.addsPanel', overview: 'PluginAccess.addsOverview' } as const
+// What a newer core lists that this version cannot read, by number: it cannot say more.
+const unknownOf = ({ events, schedules, commands, views, mentions }: PluginInspection) => [events, schedules, commands, views, mentions].reduce((sum, items) => sum + (items ?? []).filter((item) => item === null).length, 0)
 const placesOf = (inspection: PluginInspection) => [
-  ...inspection.sources.map((source) => t('PluginAccess.addsSource', { name: shownText(source.name) })),
-  ...inspection.pages.map((page) => t('PluginAccess.addsPage', { name: shownText(translation(page.translations)?.label ?? page.label) }))
+  ...inspection.sources.map((source) => t('PluginAccess.addsSource', { name: shownName(source.name) })),
+  ...inspection.pages.map((page) => t('PluginAccess.addsPage', { name: shownName(translation(page.translations)?.label ?? page.label) })),
+  ...known(inspection.views).map((view) => t(VIEW_TEXT[view.slot], { name: shownName(translation(view.translations)?.title ?? view.title) })),
+  ...known(inspection.commands).map((command) => t('PluginAccess.addsCommand', { name: shownName(translation(command.translations)?.title ?? command.title) }))
 ]
-const otherCount = (inspection: PluginInspection) => looksOf(inspection).length + placesOf(inspection).length + pluginRunsLines(inspection).length
+const runsOf = (inspection: PluginInspection) => pluginRunsLines({ events: known(inspection.events), schedules: known(inspection.schedules), mentions: known(inspection.mentions), promptContext: inspection.promptContext })
+const otherCount = (inspection: PluginInspection) => looksOf(inspection).length + placesOf(inspection).length + runsOf(inspection).length + unknownOf(inspection)
 
 const OlderBackend = () => <p className="plugin-access-empty">{t('PluginAccess.olderBackend')}</p>
 
@@ -24,9 +31,11 @@ const OlderBackend = () => <p className="plugin-access-empty">{t('PluginAccess.o
 // dialog says what it cannot tell.
 function Unlisted({ rpc, inspection }: { rpc: RpcConnection; inspection: PluginInspection }) {
   const all = listsAll(rpc)
+  const unknown = unknownOf(inspection)
   return <>
     <PluginContributionList contributions={all ? looksOf(inspection) : inspection.contributions} others={placesOf(inspection)} />
-    <PluginRunsList lines={pluginRunsLines(inspection)} />
+    <PluginRunsList lines={runsOf(inspection)} />
+    {unknown > 0 && <p className="plugin-access-empty">{t('PluginAccess.unknownItems', { count: unknown })}</p>}
     {!all && <OlderBackend />}
   </>
 }
@@ -40,7 +49,7 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
   // A core before approvals does not say what it adds to the installed version: work it out here.
   const installed = rpc.features.includes('plugin-approval') ? null : (await rpc.call('plugins.list', {})).find((plugin) => plugin.id === inspection.id)
   const added = inspection.added ?? (installed ? accessAdded(installed.access, inspection.access) : null)
-  const name = shownText(pluginName(inspection))
+  const name = shownName(pluginName(inspection))
   // Another package of the user's own files, taking the place of the one installed.
   const takesOver = inspection.takesOver ? `\n${t('PluginAccess.takesOver', { version: inspection.takesOver })}` : ''
   const confirmed = await askConfirm(added
@@ -66,7 +75,7 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
 export async function installDevAfterReview(rpc: RpcConnection, path: string): Promise<PluginInfo | null> {
   const inspection = await rpc.call('plugins.inspectDev', { path })
   const confirmed = await askConfirm({
-    title: t('PluginDev.confirmTitle', { name: shownText(pluginName(inspection)) }),
+    title: t('PluginDev.confirmTitle', { name: shownName(pluginName(inspection)) }),
     message: t('PluginDev.confirmBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), path }),
     confirm: t('PluginDev.confirm'),
     content: <><PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} overview={listsAll(rpc)} others={otherCount(inspection)} /><Unlisted rpc={rpc} inspection={inspection} /></>
@@ -80,7 +89,7 @@ export async function installDevAfterReview(rpc: RpcConnection, path: string): P
 // does not list a package's MCP servers and the like: core names them once it has the package, and
 // they are asked about then. Null: the user declined.
 export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketEntry): Promise<PluginInfo | null> {
-  const name = shownText(entry.name)
+  const name = shownName(entry.name)
   const confirmed = await askConfirm(isPinnedPluginEntry(entry)
     ? {
         title: t('PluginAccess.installTitle', { name }),
@@ -120,7 +129,7 @@ export async function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo):
   const update = (approval: PluginApproval | undefined, acceptAccess: boolean) => rpc.call('plugins.update', { id: plugin.id, ...consent(approval, acceptAccess) })
   // Older core neither reports nor asks: the call goes as it always did.
   if (!rpc.features.includes('plugin-access')) return update(undefined, false)
-  const name = shownText(pluginName(plugin))
+  const name = shownName(pluginName(plugin))
   const approval = updateApproval(plugin)
   if (approval?.added && !await askAdded(rpc, name, 'update', approval.version, approval.added)) return null
   return withApproval(plugin.id, approval, update, askWidened(rpc, name, 'update', plugin.update?.latestVersion ?? ''))
@@ -129,7 +138,7 @@ export async function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo):
 export async function rollbackAfterReview(rpc: RpcConnection, plugin: PluginInfo, version: string): Promise<PluginInfo | null> {
   const rollback = (approval: PluginApproval | undefined, acceptAccess: boolean) => rpc.call('plugins.rollback', { id: plugin.id, version, ...consent(approval, acceptAccess) })
   if (!rpc.features.includes('plugin-access')) return rollback(undefined, false)
-  const name = shownText(pluginName(plugin))
+  const name = shownName(pluginName(plugin))
   // The kept version's manifest is core's to read; without that, the dialog cannot say what is added.
   const inspection = rpc.features.includes('plugin-version-inspect') ? await rpc.call('plugins.inspectVersion', { id: plugin.id, version }) : null
   const added = inspection ? inspection.added ?? (rpc.features.includes('plugin-approval') ? null : accessAdded(plugin.access, inspection.access)) : null

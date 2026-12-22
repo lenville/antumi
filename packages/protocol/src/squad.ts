@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { ModelProviderId } from './model-provider-id'
 import { AgentProfile, DelegationMode } from './agent-profile'
 import { AgentKind } from './agent'
-import { agentMode, heldMode } from './agent-permissions'
+import { agentMode } from './agent-permissions'
 import { agentDescriptor } from './agents'
 import { ChatPermissionMode, COMMON_PERMISSION_MODES } from './chat'
 import { handedOutMode } from './delegation-policy'
@@ -162,16 +162,15 @@ export function squadMemberOwnMode(member: Pick<SquadMember, 'permissionMode' | 
 
 // What a develop member works in, the first of: its own mode; the team's (named by a client from
 // before members had modes, or by the conversation that handed the team out); either one as far as
-// its agent goes, never wider. Else the one its agent asks least in, else asking.
+// its agent goes, never wider: asking where its agent has nothing that narrow (TRAE CLI held to
+// asking), which its start then refuses. Else the one its agent asks least in, else asking.
 // offered: the modes its agent starts in where it runs, bypass only with leave.
 export function squadMemberMode(member: Pick<SquadMember, 'agent' | 'permissionMode' | 'profile'>, offered: readonly ChatPermissionMode[], team?: ChatPermissionMode | null): ChatPermissionMode {
   for (const mode of [squadMemberOwnMode(member), team]) {
     const named = DelegationMode.safeParse(mode)
     if (named.success) {
       const native = restorePermissionMode(member.agent, named.data)
-      if (offered.includes(native)) return native
-      const held = heldMode({ delegationMode: named.data }, offered)
-      if (held) return held
+      return offered.includes(native) ? native : ChatPermissionMode.parse(handedOutMode({ user: named.data, caller: null, allowsBypass: false, offered }))
     }
   }
   return leastAskingMode(member.agent, offered) ?? (offered.includes('ask') ? 'ask' : defaultStartMode(member.agent, offered))

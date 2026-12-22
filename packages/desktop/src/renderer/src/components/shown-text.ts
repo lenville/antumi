@@ -10,3 +10,10 @@ export function shownText(text: string): string {
     .replace(/\n(?:[^\S\n]*\n){2,}/g, (run) => `\n⟦${t('SourceFix.blankLines', { count: run.split('\n').length - 2 })}⟧\n`)
     .replace(/[^\S\n]{20,}/g, (run) => `⟦${t('SourceFix.blankRun', { count: run.length })}⟧`)
 }
+
+// A name the package gives something, in a list: as shownText has it, and no longer than a manifest
+// lets the untranslated ones be, so that none pushes the rest out of sight.
+const NAME_SHOWN = 64
+export function shownName(name: string): string {
+  return name.length > NAME_SHOWN ? `${shownText(name.slice(0, NAME_SHOWN))}…` : shownText(name)
+}

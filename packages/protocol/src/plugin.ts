@@ -173,6 +173,14 @@ const readableContributions = z.array(z.unknown()).transform((items) => items.fl
   const parsed = PluginContribution.safeParse(item)
   return parsed.success ? [parsed.data] : []
 }))
+// A list a newer core may put an entry this version cannot read into. In a listing such an entry is
+// left out; where the user is asked about a package it stays as null, to be counted.
+const read = <Schema extends z.ZodType>(schema: Schema, items: unknown[]) => items.map((item): z.output<Schema> | null => {
+  const parsed = schema.safeParse(item)
+  return parsed.success ? parsed.data : null
+})
+const readable = <Schema extends z.ZodType>(schema: Schema) => z.array(z.unknown()).transform((items) => read(schema, items).filter((item): item is Exclude<z.output<Schema>, null> => item !== null))
+const counted = <Schema extends z.ZodType>(schema: Schema) => z.array(z.unknown()).transform((items) => read(schema, items))
 export function pluginContributions(manifest: { contributes: Pick<PluginManifest['contributes'], 'skills' | 'chatCommands' | 'mcpServers' | 'pets' | 'markdownThemes' | 'palettes'> }): PluginContribution[] {
   const { skills = [], chatCommands = [], mcpServers = [], pets = [], markdownThemes = [], palettes = [] } = manifest.contributes
   return [
@@ -254,16 +262,13 @@ export const PluginInfo = z.object({
   dev: z.literal(true).optional(),
   // What the manifest declares to run in its backend, each absent when it declares none.
   settings: z.array(PluginSettingField).optional(),
-  events: z.array(PluginEventName).optional(),
-  schedules: z.array(PluginSchedule).optional(),
-  commands: z.array(PluginCommand).optional(),
+  events: readable(PluginEventName).optional(),
+  schedules: readable(PluginSchedule).optional(),
+  commands: readable(PluginCommand).optional(),
   menus: PluginMenus.optional(),
   // Its panels and overview cards (feature plugin-views), absent when it declares none. A client
   // leaves out one it cannot read (a slot a newer core adds) rather than the whole listing.
-  views: z.array(z.unknown()).transform((views) => views.flatMap((view) => {
-    const parsed = PluginViewDeclaration.safeParse(view)
-    return parsed.success ? [parsed.data] : []
-  })).optional(),
+  views: readable(PluginViewDeclaration).optional(),
   // A required setting is not filled in (feature plugin-settings): its calls would fail until it is.
   settingsMissing: z.literal(true).optional(),
   // Whether core keeps data for it (feature plugin-host), so uninstalling can ask about deleteData.
@@ -272,10 +277,7 @@ export const PluginInfo = z.object({
   // stopped delivering them: error is the last failure. plugins.resumeEvents starts them again.
   eventsPaused: z.object({ error: z.string().max(500), at: z.number() }).optional(),
   // Its `@` sources (feature plugin-mentions); one a client cannot read is left out, not the listing.
-  mentions: z.array(z.unknown()).transform((sources) => sources.flatMap((source) => {
-    const parsed = PluginMentionSource.safeParse(source)
-    return parsed.success ? [parsed.data] : []
-  })).optional(),
+  mentions: readable(PluginMentionSource).optional(),
   // What messages it adds context to (feature plugin-prompt-context), for the interface to say so.
   // Read loosely: a newer core may accept a pattern this version's checker would not.
   promptContext: z.object({
@@ -301,11 +303,13 @@ export const PluginInspection = z.object({
   added: PluginAccessAdded.optional(),
   // What it brings that access and code do not say (its MCP servers and their addresses among them).
   brings: PluginAccessAdded.optional(),
-  // When it runs by itself and which messages it adds to, as PluginInfo has them; one a client
-  // cannot read costs that line, not the dialog.
-  events: PluginInfo.shape.events.catch(undefined),
-  schedules: PluginInfo.shape.schedules.catch(undefined),
-  mentions: PluginInfo.shape.mentions,
+  // When it runs by itself, what it adds to the interface and which messages it adds to, as
+  // PluginInfo has them, but null for each one this version cannot read: the dialog says how many.
+  events: counted(PluginEventName).optional(),
+  schedules: counted(PluginSchedule).optional(),
+  commands: counted(PluginCommand).optional(),
+  views: counted(PluginViewDeclaration).optional(),
+  mentions: counted(PluginMentionSource).optional(),
   promptContext: PluginInfo.shape.promptContext,
   // The version installed from other files of the user's, which this package would take over from,
   // with its settings, sign-ins and data.

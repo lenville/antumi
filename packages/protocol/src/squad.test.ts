@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { agentDescriptor } from './agents'
 import { MAX_SQUAD_MEMBERS, Squad, SquadFields, agentSupportsSquadPlanning, agentSupportsReadOnly, checkSquadStart, squadMemberMode, squadMemberOwnMode, squadModes, squadReadOnlyIssues, squadTeamMode, squadTeamModes } from './squad'
-import type { AgentKind } from './agent'
+import { AGENT_KINDS, type AgentKind } from './agent'
 import { AgentProfile } from './agent-profile'
 import type { ChatPermissionMode } from './chat'
 import { startModes } from './unattended-permission'
@@ -106,6 +106,15 @@ describe('squad contracts', () => {
     expect(squadMemberMode(member('claude'), startModes('claude', undefined), 'ask')).toBe('ask')
     expect(squadMemberMode(member('cursor'), startModes('cursor', undefined).filter((mode) => mode !== 'bypass'), 'bypass')).toBe('auto')
     expect(squadMemberMode(member('claude', 'bypass'), ['ask', 'acceptEdits', 'plan'])).toBe('acceptEdits')
+    // Never wider than what is named, by either's word for it: refused as it starts where its agent has nothing that narrow.
+    expect(squadMemberMode(member('trae', 'ask'), startModes('trae', undefined))).toBe('ask')
+    expect(squadMemberMode(member('trae'), startModes('trae', undefined), 'ask')).toBe('ask')
+    expect(squadMemberMode(member('dsh', 'auto'), startModes('dsh', undefined))).toBe('workspace-write')
+    expect(squadMemberMode(member('dsh', 'bypass'), startModes('dsh', undefined))).toBe('danger-full-access')
+    const width: Record<string, number> = { ask: 0, 'workspace-write': 0, acceptEdits: 1, auto: 2, bypass: 3, 'danger-full-access': 3 }
+    for (const agent of AGENT_KINDS) for (const mode of ['ask', 'acceptEdits', 'auto'] as const) {
+      expect(width[squadMemberMode(member(agent, mode), startModes(agent, undefined))], `${agent} ${mode}`).toBeLessThanOrEqual(width[mode]!)
+    }
     // The saved agent's mode is the user's word, over the pick in the team.
     const profile = AgentProfile.parse({ id: id(9), name: 'Careful', agent: 'claude', capability: 'develop', permissions: { mode: 'ask' }, createdAt: 0, updatedAt: 0, archivedAt: null })
     expect(squadMemberOwnMode({ ...member('claude', 'bypass'), profile })).toBe('ask')

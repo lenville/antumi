@@ -5,6 +5,11 @@ import { HostError } from './host-error'
 // keyboard have no timeout of their own, and a page that stops painting never acks their input.
 export const ACTION_DEADLINE_MS = 60_000
 
+// Whether an action started at `since` has been refused by now.
+export function overdue(since: number, ms: number = ACTION_DEADLINE_MS): boolean {
+  return Date.now() - since >= ms
+}
+
 // The action's result, or a refusal once it is overdue. The action itself is not stopped: input
 // already sent can still land, so the agent is told to look before it acts again.
 export function withinDeadline<T>(action: Promise<T>, ms: number = ACTION_DEADLINE_MS): Promise<T> {

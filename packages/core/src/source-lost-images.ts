@@ -11,11 +11,11 @@ function withoutLostImagesNote(markdown: string): string {
 }
 
 // Whether two snapshots have the issue saying the same. The note takes its room from a text at the
-// limit, so of one that ends short for it only what it kept is compared.
+// limit, so of one that ends short for it only what it kept is compared, as it stands, and only with
+// a text as long: anyone may type the note and fill the room before it.
 export function sameIssueText(left: string, right: string): boolean {
-  const [one, other] = [left, right].map((markdown) => {
-    const text = withoutLostImagesNote(markdown)
-    return { text: text.trim(), cut: text !== markdown && markdown.length >= MAX_SNAPSHOT_LENGTH }
-  }) as [{ text: string; cut: boolean }, { text: string; cut: boolean }]
-  return one.text === other.text || (one.cut && other.text.startsWith(one.text)) || (other.cut && one.text.startsWith(other.text))
+  const [one, other] = [withoutLostImagesNote(left), withoutLostImagesNote(right)]
+  const cut = (whole: string, text: string) => text !== whole && whole.length >= MAX_SNAPSHOT_LENGTH
+  const long = Math.min(one.length, other.length) >= MAX_SNAPSHOT_LENGTH - lostImagesNote(1_000_000).length
+  return one.trim() === other.trim() || (long && ((cut(left, one) && other.startsWith(one)) || (cut(right, other) && one.startsWith(other))))
 }

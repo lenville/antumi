@@ -38,6 +38,11 @@ describe('what a plugin adds to a message, in words', () => {
     expect(promptContextText(declaration)).toBe('When you send a message containing “PROJ-” or matching “\\bTK-\\d+”, it adds context (Jira issue)')
   })
 
+  it('shows what would not show in a plugin\'s own words, and cuts a long name', () => {
+    expect(promptContextText({ label: `A\u202e${'b'.repeat(100)}`, match: { keywords: ['a\u200bb'], pattern: 'x\u200by' } })).not.toMatch(/[\u200b\u202e]|b{70}/)
+    expect(pluginRunsLines({ mentions: [{ id: 'issues', label: 'a\u200bb' }] }).join('')).not.toContain('\u200b')
+  })
+
   it('is listed with the events and the @ sources, each only where core understands it', () => {
     const plugin = { events: ['turn.ended' as const], promptContext: declaration, mentions: [{ id: 'issues', label: '工单' }, { id: 'docs', label: '文档' }] }
     expect(pluginRunsLines(plugin)).toEqual(['一轮对话结束时', promptContextText(declaration), '可在输入框用 @ 引用：工单、文档'])

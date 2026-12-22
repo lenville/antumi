@@ -562,6 +562,12 @@ ipcMain.handle('antumi:browser-show', (event, tabId: unknown) => {
   if (!owner) return
   const id = typeof tabId === 'string' ? tabId : null
   slot.show(owner, id, id ? (browserHost?.viewOf(id) ?? null) : null, id ? (browserHost?.viewportOf(id) ?? null) : null)
+  if (id) browserHost?.shown(id)
+})
+const DialogAnswer = z.object({ tabId: z.string(), id: z.number(), ok: z.boolean(), stop: z.boolean() })
+ipcMain.on('antumi:browser-dialog-answer', (_event, answer: unknown) => {
+  const parsed = DialogAnswer.safeParse(answer)
+  if (parsed.success) browserHost?.answerDialog(parsed.data.tabId, parsed.data.id, parsed.data.ok, parsed.data.stop)
 })
 ipcMain.on('antumi:browser-bounds', (event, bounds: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender)

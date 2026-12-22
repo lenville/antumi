@@ -41,7 +41,7 @@ import {
   type SavedChatCommand,
   type Squad
 } from '@antumi/protocol'
-import { agentNotes, commandNotes, mcpNotes, noteText, presetNotes, providerNotes, squadNotes, type Referred, type SavedAgent, type SavedAgents } from './config-transfer-notes'
+import { agentNotes, commandNotes, joinedNotes, mcpNotes, noteText, presetNotes, providerNotes, squadNotes, type Referred, type SavedAgent, type SavedAgents } from './config-transfer-notes'
 import { writePrivateJson } from '@antumi/protocol/node'
 import type { AgentProfileService } from './agent-profile-service'
 import type { ChatCommandStore } from './chat-commands'
@@ -349,7 +349,7 @@ export class ConfigTransferService {
           name: item.name,
           action: match.action,
           targetId: match.targetId,
-          notes: this.itemNotes(category, bundle, item.sourceId, match, mcpPlans.get(item.sourceId) ?? null, landing)
+          notes: this.itemNotes(category, bundle, item.sourceId, matches, match, mcpPlans.get(item.sourceId) ?? null, landing)
         })
       }
     }
@@ -406,10 +406,11 @@ export class ConfigTransferService {
     const squadTargets = new Map<string, string>()
     const mcpNames = new Set(this.deps.mcp.list().map((server) => server.name))
     // Agents of the file that could not be saved. A team or group chat with one is not either: its
-    // member would be left without the mode the agent was held to.
+    // member would be left without the mode the agent was held to, or be the agent as it still is
+    // here, which is not what the user was told it runs as.
     const missingAgents = new Set<string>()
     const whole = (name: string, members: ReadonlyArray<{ profileId?: string | null | undefined }>) => {
-      if (members.some(({ profileId }) => profileId && missingAgents.has(profileId) && !this.dependencyId('agents', agentTargets, local, profileId))) {
+      if (members.some(({ profileId }) => profileId && missingAgents.has(profileId))) {
         note('dependency-missing', noteText('成员用到的智能体没有导入成功，所以这个团队或群聊配置也没有导入：', name))
         throw new Rejection('config-transfer-member-missing', '成员用到的智能体没有导入成功')
       }
@@ -759,13 +760,22 @@ export class ConfigTransferService {
     return { transport, incomplete, enabled, moved }
   }
 
-  private itemNotes(category: ConfigTransferCategory, bundle: Bundle, sourceId: string, match: Match<unknown>, mcp: McpPlan | null, landing: Landing): ConfigTransferNote[] {
+  private itemNotes(category: ConfigTransferCategory, bundle: Bundle, sourceId: string, matches: Matches, match: Match<unknown>, mcp: McpPlan | null, landing: Landing): ConfigTransferNote[] {
     const notes: ConfigTransferNote[] = []
     if (category === 'agents') {
       const agent = bundle.agents.find((entry) => entry.sourceId === sourceId)
       if (!agent) return notes
       const saved = match.targetId ? this.deps.profiles.list().find((entry) => entry.id === match.targetId) : undefined
       notes.push(...agentNotes(landing.agent(agent.fields, saved ?? null), saved && agentExportFields(saved), landing.referred))
+      if (match.targetId) {
+        // One the file replaces for certain is compared as its own entry.
+        const settled = (matched: Match<{ id: string }> | undefined) => matched?.action === 'update' ? matched.targetId : null
+        const squads = new Set(bundle.squads.map((entry) => settled(matches.squads.get(entry.sourceId))))
+        const presets = new Set(bundle.discussionPresets.map((entry) => settled(matches.presets.get(entry.sourceId))))
+        notes.push(...joinedNotes(match.targetId, this.deps.squads.list().filter((each) => !squads.has(each.id) && each.archivedAt === null).map(squadExportFields),
+          this.deps.presets.list().filter((each) => !presets.has(each.id)).map((each) => DiscussionPresetFields.parse(each)), landing.agents))
+      }
+      if (this.nameTaken(bundle, matches, sourceId)) notes.push({ code: 'conflict', message: '这台电脑上另一个智能体已经用了这个名字：它不会导入成功，用到它的团队和群聊配置也不会导入。请先给其中一个改名。' })
       notes.push({ code: 'unsupported', message: '技能引用不会随智能体导入，需要在这台电脑上重新选择。' })
       if (agent.fields.projectPaths?.length) notes.push({ code: 'path-missing', message: '项目目录可以在这台电脑上重新选择；没有映射也没有本机目录时会去掉项目目录。' })
     }
@@ -812,6 +822,20 @@ export class ConfigTransferService {
       notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
     }
     return notes
+  }
+
+  // Whether an agent's new name is another's here by the time it is saved, which the save refuses.
+  // The file's are saved in its order, so one renamed before it leaves its old name free.
+  private nameTaken(bundle: Bundle, matches: Matches, sourceId: string): boolean {
+    const names = new Map(this.deps.profiles.list().map((entry) => [entry.id, entry.name]))
+    for (const agent of bundle.agents) {
+      const match = matches.agents.get(agent.sourceId)
+      if (match?.action !== 'update' || !match.targetId) continue
+      const taken = [...names].some(([id, name]) => id !== match.targetId && sameName(name, agent.fields.name))
+      if (agent.sourceId === sourceId) return taken
+      if (!taken) names.set(match.targetId, agent.fields.name)
+    }
+    return false
   }
 
   // The file's entries as an import saves them here, so what is compared with this home's is what it

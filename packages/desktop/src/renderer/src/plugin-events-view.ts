@@ -1,5 +1,6 @@
 import type { PluginEventName, PluginInfo, PluginSchedule } from '@antumi/protocol'
 import { type MessageKey, t, translation } from './i18n'
+import { shownName, shownText } from './components/shown-text'
 
 const EVENT_TEXT = {
   'task.created': 'PluginEvents.taskCreated',
@@ -35,12 +36,12 @@ const MAX_SHOWN_PATTERN = 40
 // The messages a plugin adds context to, in words: what they contain or match.
 export function promptContextText(declaration: NonNullable<PluginInfo['promptContext']>): string {
   const { keywords = [], pattern } = declaration.match
-  const shown = keywords.slice(0, MAX_SHOWN_KEYWORDS).map((keyword) => t('PluginPromptContext.quoted', { text: keyword })).join('')
+  const shown = keywords.slice(0, MAX_SHOWN_KEYWORDS).map((keyword) => t('PluginPromptContext.quoted', { text: shownText(keyword) })).join('')
   const conditions = [
     keywords.length > 0 ? t('PluginPromptContext.keywords', { keywords: keywords.length > MAX_SHOWN_KEYWORDS ? `${shown}${t('PluginPromptContext.more')}` : shown }) : null,
-    pattern !== undefined ? t('PluginPromptContext.pattern', { pattern: pattern.length > MAX_SHOWN_PATTERN ? `${pattern.slice(0, MAX_SHOWN_PATTERN)}…` : pattern }) : null
+    pattern !== undefined ? t('PluginPromptContext.pattern', { pattern: pattern.length > MAX_SHOWN_PATTERN ? `${shownText(pattern.slice(0, MAX_SHOWN_PATTERN))}…` : shownText(pattern) }) : null
   ].filter((part) => part !== null).join(t('PluginPromptContext.or'))
-  const label = translation(declaration.translations)?.label ?? declaration.label
+  const label = shownName(translation(declaration.translations)?.label ?? declaration.label)
   return t('PluginPromptContext.when', { condition: conditions, label })
 }
 
@@ -55,7 +56,7 @@ export function pluginRunsLines(plugin: Pick<PluginInfo, 'events' | 'schedules' 
   return [
     ...(features.events ? [...(plugin.events ?? []).map(eventText), ...(plugin.schedules ?? []).map(scheduleText)] : []),
     ...(features.promptContext && plugin.promptContext ? [promptContextText(plugin.promptContext)] : []),
-    ...(mentions.length > 0 ? [t('PluginMention.sources', { labels: mentions.map((source) => translation(source.translations)?.label ?? source.label).join(t('labels.listSeparator')) })] : [])
+    ...(mentions.length > 0 ? [t('PluginMention.sources', { labels: mentions.map((source) => shownName(translation(source.translations)?.label ?? source.label)).join(t('labels.listSeparator')) })] : [])
   ]
 }
 

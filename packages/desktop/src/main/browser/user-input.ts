@@ -1,6 +1,6 @@
 import { openCredit, type OpenCredit } from './page-opens'
 
-const USER_INPUT = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'gestureTap'])
+export const USER_INPUT: ReadonlySet<string> = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'gestureTap'])
 // Often enough to keep a tab the user is working in theirs, which core holds for a few seconds.
 const TELL_EVERY_MS = 1_000
 // A page's window.open answers the click that asked for it at once; one long after came of itself.

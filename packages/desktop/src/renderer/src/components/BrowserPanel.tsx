@@ -3,12 +3,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import type { BrowserTab, BrowserViewport } from '@antumi/protocol'
 import { openUserBrowserTab, selectBrowserTab, useConversationAgents, useConversationNames, useConversationProfiles } from '../browser-state'
 import { perform, useCore } from '../core-store'
-import { canShowNativeBrowser, onBrowserFocused, reportBrowserBounds, showNativeBrowserTab } from '../desktop-bridge'
+import { answerBrowserDialog, canShowNativeBrowser, onBrowserDialog, onBrowserFocused, reportBrowserBounds, showNativeBrowserTab, type TabDialogs } from '../desktop-bridge'
 import { useBrowserBackdrop } from '../browser-occlusion'
 import { BookmarksButton, BookmarkStar } from './BrowserBookmarks'
 import { ProfileAvatar } from './AgentAvatar'
 import { ChatPicker } from './ChatPicker'
 import { AgentIcon, ArrowLeftIcon, ArrowRightIcon, CameraIcon, CloseIcon, CustomSizeIcon, FitPanelIcon, GlobeIcon, LaptopIcon, MonitorIcon, PhoneIcon, PlusIcon, RefreshIcon, TabletIcon } from './icons'
+import { shownText } from './shown-text'
 import { Spinner } from './Spinner'
 import { BrowserCaptureButton, BrowserDeveloperButton, BrowserShareButton } from './BrowserActions'
 import { BrowserDownloadsButton, useBrowserDownloads } from './BrowserDownloads'
@@ -71,6 +72,7 @@ function tabState(tab: BrowserTab, focused: boolean): string {
   if (tab.debugging) return t('BrowserActions.debugging')
   if (tab.userDriving) return t('BrowserPanel.youAreInControl')
   if (tab.agentActing) return t('BrowserPanel.agentIsInControl')
+  if (tab.waitingFor) return t('BrowserPanel.waitingFor', { address: shownText(tab.waitingFor.slice(0, 200)) })
   if (tab.loading) return t('BrowserPanel.loadingPage')
   return focused ? t('BrowserPanel.keyboardInputGoesToThePage') : t('BrowserPanel.watching')
 }
@@ -115,6 +117,23 @@ const WAKE_EVENTS = ['resize', 'scroll', 'pointerdown', 'pointerup', 'transition
 // rectangle until it settles and then stops: standing still costs no frames, which matters because
 // a panel left open otherwise holds the compositor awake for as long as it is on screen. Only a
 // change is reported. A tab held at a size stands centred here, framed, as main places it.
+// What a page asks, above it rather than over it, in Antumi's own words for whose page it is. The
+// page waits; nothing else does.
+function PageDialogBar({ tabId, asked }: { tabId: string; asked: NonNullable<TabDialogs['asked']> }) {
+  const answer = (ok: boolean, stop = false) => answerBrowserDialog({ tabId, id: asked.id, ok, stop })
+  return <div className="browser-dialog" role="alertdialog" aria-labelledby="browser-dialog-from" aria-describedby="browser-dialog-text">
+    <div className="browser-dialog-said">
+      <span id="browser-dialog-from" className="muted">{asked.site ? t('BrowserPanel.dialogFrom', { site: asked.site }) : t('BrowserPanel.dialogNoSite')}</span>
+      <p id="browser-dialog-text">{shownText(asked.text)}</p>
+    </div>
+    <div className="browser-dialog-buttons">
+      {asked.again && <button type="button" className="link-button" onClick={() => answer(false, true)}>{t('BrowserPanel.dialogStop')}</button>}
+      {asked.kind === 'confirm' && <button type="button" className="button" onClick={() => answer(false)}>{t('BrowserPanel.dialogCancel')}</button>}
+      <button type="button" className="button" onClick={() => answer(true)}>{t('BrowserPanel.dialogOk')}</button>
+    </div>
+  </div>
+}
+
 function NativeStage({ tab }: { tab: BrowserTab }) {
   const stage = useRef<HTMLDivElement>(null)
   const [frame, setFrame] = useState<{ width: number; height: number } | null>(null)
@@ -189,6 +208,9 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
     if (!editing) setAddress(tab?.url ?? '')
   }, [tab?.url, editing])
   useEffect(() => onBrowserFocused((tabId, focused) => setFocusedTab((was) => (focused ? tabId : was === tabId ? null : was))), [])
+  const [dialogs, setDialogs] = useState<TabDialogs | null>(null)
+  useEffect(() => onBrowserDialog(setDialogs), [])
+  const pageDialogs = dialogs && dialogs.tabId === tab?.id ? dialogs : null
   // What is typed, once it differs from the page, is looked up in the history; Esc puts the list away until the next keystroke.
   const [picked, setPicked] = useState(-1)
   const [dismissed, setDismissed] = useState(false)
@@ -286,6 +308,7 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
             </button>}
             </div>
           </form>
+          {pageDialogs?.asked && <PageDialogBar key={pageDialogs.asked.id} tabId={tab.id} asked={pageDialogs.asked} />}
           <NativeStage tab={tab} />
           <div className="browser-status">
             <span>{tabState(tab, focused)}</span>
@@ -293,6 +316,7 @@ export function BrowserPanel({ scope, tabs, selectedId }: BrowserPanelTabs) {
               <button type="button" className="link-button" onClick={() => void perform((rpc) => rpc.call('browser.handBack', { tabId: tab.id }))}>{t('BrowserPanel.returnControlToAgent')}</button>
             )}
             {tab.permissionRefused && tab.userOwned && <span className="muted">{t('BrowserPanel.permissionRefusedSinceShared')}</span>}
+            {pageDialogs?.missed && <span className="browser-dialog-missed" title={shownText(pageDialogs.missed.text)}>{t('BrowserPanel.dialogMissed', { text: shownText(pageDialogs.missed.text) })}</span>}
             <span className="chat-dock-spacer" />
             {focused && <span className="muted">{t('BrowserPanel.escToReturnToAppShiftEscTo')}</span>}
           </div>

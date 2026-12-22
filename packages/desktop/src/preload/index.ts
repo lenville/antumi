@@ -176,6 +176,12 @@ contextBridge.exposeInMainWorld('antumi', {
     ipcRenderer.on('antumi:browser-focused', handler)
     return () => ipcRenderer.removeListener('antumi:browser-focused', handler)
   },
+  onBrowserDialog: (listener: (event: unknown) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, payload: unknown) => listener(payload)
+    ipcRenderer.on('antumi:browser-dialog', handler)
+    return () => ipcRenderer.removeListener('antumi:browser-dialog', handler)
+  },
+  answerBrowserDialog: (answer: unknown): void => ipcRenderer.send('antumi:browser-dialog-answer', answer),
   updateState: (): Promise<unknown> => ipcRenderer.invoke('antumi:update-state'),
   checkForUpdate: (): Promise<unknown> => ipcRenderer.invoke('antumi:update-check'),
   installUpdate: (confirmed?: string[]): Promise<unknown> => ipcRenderer.invoke('antumi:update-install', confirmed),

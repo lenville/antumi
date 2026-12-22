@@ -104,6 +104,8 @@ declare global {
       readBookmarks?(id: string): Promise<unknown>
       pickBookmarksFile?(): Promise<unknown>
       onBrowserFocused?(listener: (event: unknown) => void): () => void
+      onBrowserDialog?(listener: (event: unknown) => void): () => void
+      answerBrowserDialog?(answer: unknown): void
       onBrowserShortcut?(listener: (event: unknown) => void): () => void
       openPanelWindow?(kind: string, commands: unknown): Promise<unknown>
       focusPanelWindow?(kind: string): Promise<unknown>
@@ -549,6 +551,24 @@ export function onBrowserFocused(listener: (tabId: string, focused: boolean) => 
       if (parsed.success) listener(parsed.data.tabId, parsed.data.focused)
     }) ?? (() => {})
   )
+}
+
+const PageDialog = z.object({ kind: z.enum(['alert', 'confirm']), site: z.string(), text: z.string() })
+const TabDialogs = z.object({ tabId: z.string(), asked: PageDialog.extend({ id: z.number(), again: z.boolean() }).nullable(), missed: PageDialog.nullable() })
+export type TabDialogs = z.infer<typeof TabDialogs>
+
+// What the page of a tab on show asks the user, and what it last said that was answered for them.
+export function onBrowserDialog(listener: (dialogs: TabDialogs) => void): () => void {
+  return (
+    window.antumi?.onBrowserDialog?.((event) => {
+      const parsed = TabDialogs.safeParse(event)
+      if (parsed.success) listener(parsed.data)
+    }) ?? (() => {})
+  )
+}
+
+export function answerBrowserDialog(answer: { tabId: string; id: number; ok: boolean; stop: boolean }): void {
+  window.antumi?.answerBrowserDialog?.(answer)
 }
 
 const Shortcut = z.object({ kind: z.union([ShortcutAction, z.literal('settings')]) })

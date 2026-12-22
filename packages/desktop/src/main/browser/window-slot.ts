@@ -25,6 +25,8 @@ export interface SlotWindow {
   once(event: 'closed', listener: () => void): void
 }
 
+const PAGE_CHANNELS = new Set(['antumi:browser-focused', 'antumi:browser-dialog'])
+
 // Where the one tab on show sits. Whichever window asked for it last gets the view; a window that
 // lets go of the tab does not take it out of a different window. Bounds can arrive before the
 // show, so each window keeps its own rectangle. A dialog covers the view only in the window that
@@ -157,10 +159,10 @@ export class WindowSlot {
     return this.shown?.tabId ?? null
   }
 
-  // The page's focus stays with the window that shows it. Shortcuts that drive the app go to the
+  // The page's focus, and what it asks, stay with the window that shows it. Shortcuts that drive the app go to the
   // main window, which still has the chat.
   sendToRenderer(channel: string, payload: unknown): void {
-    const target = channel === 'antumi:browser-focused' ? (this.host ?? this.main) : (this.main ?? this.host)
+    const target = PAGE_CHANNELS.has(channel) ? (this.host ?? this.main) : (this.main ?? this.host)
     target?.webContents.send(channel, payload)
   }
 

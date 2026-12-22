@@ -9,6 +9,8 @@ type ConsoleEntry = BrowserConsole['messages'][number]
 type FailedRequest = BrowserConsole['failedRequests'][number]
 // How much of a page's console a tab keeps; the oldest goes first.
 const CONSOLE_LIMIT = 200
+// How many of a page's dialogs an agent is told of after its action.
+const DIALOGS_TOLD = 5
 
 // The app's own hold on a tab's page, beyond what Playwright sees of it.
 export type TabAttachment = {
@@ -40,6 +42,10 @@ export type Tab = {
   attachment: TabAttachment
   title: string
   loading: boolean
+  // What the page's dialogs said that were answered without the user, the latest few, and how many
+  // there have been.
+  dialogs: string[]
+  dialogCount: number
   // The size the tab is held at, or null while it follows the panel.
   viewport: BrowserViewport | null
   createdAt: number
@@ -51,16 +57,20 @@ export type Tab = {
 }
 
 // What stands for a page before Playwright has it (one Chromium made for a form, its answer still
-// on the way): where it goes and what it is called, and nothing else of it can be asked.
-const toCome = new WeakSet<Page>()
+// on the way): where it is and what it is called, and nothing else of it can be asked. Until
+// something has come it is a blank page its opener can write in, and never goes by the address it
+// is waiting for: that would put another site's name over the opener's words.
+const toCome = new WeakMap<Page, () => string | null>()
 export function pageToCome(contents: { isDestroyed(): boolean; getURL(): string; getTitle(): string }, url: string): Page {
+  const at = () => (contents.isDestroyed() ? '' : contents.getURL())
   const page = {
     on: () => page,
-    url: () => (contents.isDestroyed() ? '' : contents.getURL()) || url,
-    title: async () => contents.isDestroyed() ? '' : contents.getTitle(),
+    url: () => at() || 'about:blank',
+    // Chromium calls it by the address it waits for too.
+    title: async () => at() ? contents.getTitle() : '',
     isClosed: () => contents.isDestroyed()
   } as unknown as Page
-  toCome.add(page)
+  toCome.set(page, () => (at() ? null : url))
   return page
 }
 
@@ -86,6 +96,8 @@ export class TabRegistry {
       attachment,
       title: '',
       loading: false,
+      dialogs: [],
+      dialogCount: 0,
       viewport,
       createdAt: Date.now(),
       messages: [],
@@ -120,6 +132,8 @@ export class TabRegistry {
     page.on('console', (message) => {
       push(tab, tab.messages, { level: message.type(), text: message.text().slice(0, 4000), at: Date.now() }, 'messages')
     })
+    // Heard so that Playwright leaves them alone; the app answers them (takePageDialogs).
+    page.on('dialog', () => {})
     page.on('pageerror', (error) => push(tab, tab.errors, error.message.slice(0, 4000), 'errors'))
     page.on('requestfailed', (request) => {
       push(tab, tab.failedRequests, { method: request.method(), url: request.url().slice(0, 4096), failure: request.failure()?.errorText.slice(0, 500) ?? '' }, 'failedRequests')
@@ -142,6 +156,15 @@ export class TabRegistry {
     if (tab.permissionRefused) return
     tab.permissionRefused = true
     this.changed()
+  }
+
+  // A dialog of the page's, in its console, and kept for the agent's answer when nobody saw it.
+  noteDialog(tab: Tab, dialog: { kind: string; text: string }, ok: boolean, seen: boolean): void {
+    const said = `${dialog.kind}(${JSON.stringify(dialog.text.slice(0, 300))})`
+    push(tab, tab.messages, { level: 'dialog', text: dialog.kind === 'confirm' ? `${said} → ${ok}` : said, at: Date.now() }, 'messages')
+    if (seen) return
+    tab.dialogs = [...tab.dialogs, said].slice(-DIALOGS_TOLD)
+    tab.dialogCount++
   }
 
   setDebugging(tab: Tab, active: boolean): void {
@@ -220,6 +243,7 @@ export class TabRegistry {
   }
 
   describe(tab: Tab): HostTab {
+    const waitingFor = toCome.get(tab.page)?.()
     return {
       id: tab.id,
       conversationId: tab.conversationId,
@@ -229,6 +253,7 @@ export class TabRegistry {
       url: tab.page.url().slice(0, 4096),
       title: tab.title.slice(0, 500),
       loading: tab.loading,
+      ...(waitingFor ? { waitingFor: waitingFor.slice(0, 4096) } : {}),
       active: this.activeByConversation.get(owner(tab.conversationId)) === tab.id,
       viewport: tab.viewport,
       createdAt: tab.createdAt

@@ -521,9 +521,124 @@ describe('portable config transfer', () => {
     const free = h.profiles.save({ name: 'Free', agent: 'hermes' })
     const file = h.service.export(['agents'])
     for (const agent of file.agents) agent.fields.agent = 'claude'
-    expect(messages(h, file, held.id, 'permission-change')).toEqual([expect.stringContaining('将设为「完全访问」')])
+    // Allowed everything on a kind with no mode for it, Antumi answers for it here already.
+    expect(messages(h, file, held.id, 'permission-change')).toEqual([])
     expect(messages(h, file, free.id, 'permission-change')).toEqual([expect.stringMatching(/没有写明权限模式.*「完全访问」/)])
     expect(messages(harness(), file, free.id, 'permission-change')).toEqual([expect.stringMatching(/没有写明权限模式.*「完全访问」/)])
+  })
+
+  it('goes by how an agent runs, not by what its mode is called', () => {
+    const warned = (from: Record<string, unknown>, to: Record<string, unknown>) => {
+      const h = harness()
+      const agent = h.profiles.save({ name: 'Dev', agent: 'claude', ...from })
+      const file = h.service.export(['agents'])
+      Object.assign(file.agents[0]!.fields, to, 'permissions' in to ? { delegationMode: (to.permissions as { mode: string } | null)?.mode ?? null } : {})
+      return messages(h, file, agent.id, 'permission-change')
+    }
+    const held = (mode: string) => ({ permissions: { mode } })
+    // It only ever asks there, whatever it is held to.
+    expect(warned({ agent: 'openclaw', ...held('auto') }, { agent: 'claude', ...held('acceptEdits') })).toEqual([expect.stringContaining('自动接受文件修改')])
+    expect(warned({ agent: 'kiro' }, { agent: 'hermes' })).toEqual([expect.stringMatching(/没有写明.*「自动」/)])
+    expect(warned({ agent: 'hermes', ...held('auto') }, held('bypass'))).toEqual([expect.stringContaining('「完全访问」')])
+    // Whether a model takes auto is not known here, so another one may be what brings it.
+    expect(warned({ model: 'one', ...held('auto') }, { model: 'two' })).toEqual([expect.stringContaining('「自动」')])
+    expect(warned(held('auto'), { description: 'Same' })).toEqual([])
+    // Held to a mode it has nothing as narrow as, it does not start, let alone wider.
+    expect(warned(held('ask'), { agent: 'trae' })).toEqual([])
+    expect(warned(held('auto'), { agent: 'dsh' })).toEqual([])
+    const made = harness()
+    const hermes = made.profiles.save({ name: 'New', agent: 'hermes' })
+    expect(messages(harness(), made.service.export(['agents']), hermes.id, 'permission-change')).toEqual([expect.stringContaining('替你批准')])
+  })
+
+  it('says of an agent what it does to the teams and group chats here that the file leaves out', async () => {
+    const h = harness()
+    const dev = h.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop', permissions: { mode: 'ask' } })
+    await h.team.create({ name: 'Here', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '' }, { id: DEV, name: 'Coder', profileId: dev.id, agent: 'claude', capability: 'develop', role: '' }
+    ] })
+    h.presetService.save({ name: 'Panel', chair: 0, members: [{ agent: 'claude', name: 'One', permissionMode: 'ask' }, { profileId: dev.id, agent: 'claude', name: 'Two' }] })
+    const file = h.service.export(['agents'])
+    const about = (at = file, code?: string) => messages(h, at, dev.id, code).filter((message) => message.includes('这台电脑上的'))
+    expect(about()).toEqual([])
+    file.agents[0]!.fields.permissions = null
+    file.agents[0]!.fields.delegationMode = null
+    expect(about()).toEqual([
+      expect.stringMatching(/^导入此配置后，这台电脑上的团队「Here」里.*「完全访问」运行：Lead、Coder$/), expect.stringMatching(/^导入.*群聊配置「Panel」里.*「完全访问」运行：Two$/)
+    ])
+    // Compared as its own entry once the file has it.
+    expect(about({ ...file, squads: h.service.export(['squads']).squads })).toHaveLength(1)
+    // Another's of the same name, which the user has yet to choose about.
+    const other = structuredClone(file)
+    other.agents[0]!.sourceId = '88888888-8888-4888-8888-888888888888'
+    expect(messages(h, other, other.agents[0]!.sourceId).filter((message) => message.includes('团队「Here」'))).toEqual([expect.stringMatching(/^如果对同名智能体选择覆盖，/)])
+  })
+
+  it('takes each agent the user may overwrite at its widest, as they choose one by one', async () => {
+    const h = harness()
+    h.profiles.save({ name: 'L', agent: 'hermes', permissions: { mode: 'ask' } })
+    h.profiles.save({ name: 'D', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass' } })
+    const source = harness()
+    const lead = source.profiles.save({ name: 'L', agent: 'claude', permissions: { mode: 'ask' } })
+    const dev = source.profiles.save({ name: 'D', agent: 'claude', capability: 'develop', permissions: { mode: 'ask' } })
+    const team = await source.team.create({ name: 'Team', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', profileId: lead.id, agent: 'claude', capability: 'readOnly', role: '' }, { id: DEV, name: 'Dev', profileId: dev.id, agent: 'claude', capability: 'develop', role: '' }
+    ] })
+    expect(messages(h, source.service.export(['agents', 'squads']), team.id, 'permission-change')).toEqual(expect.arrayContaining([
+      expect.stringMatching(/1 名成员.*「完全访问」/), expect.stringMatching(/「自动」.*：Lead$/), expect.stringMatching(/选择覆盖.*「完全访问」运行：Lead$/)
+    ]))
+  })
+
+  it('counts a member Antumi answers for as full access, a team that cannot start as none, and names a new leader', async () => {
+    const h = harness()
+    const one = h.profiles.save({ name: 'H1', agent: 'hermes', capability: 'develop', permissions: { mode: 'auto' } })
+    const two = h.profiles.save({ name: 'H2', agent: 'hermes', capability: 'develop', permissions: { mode: 'bypass' } })
+    const team = await h.team.create({ name: 'Team', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', agent: 'claude', capability: 'readOnly', role: '' }, { id: DEV, name: 'Dev', profileId: one.id, agent: 'hermes', capability: 'develop', role: '' },
+      { id: READ, name: 'Read', agent: 'claude', capability: 'readOnly', role: '' }
+    ] })
+    const file = h.service.export(['squads'])
+    const { fields } = file.squads[0]!
+    fields.members[1]!.profileId = two.id
+    expect(messages(h, file, team.id, 'permission-change')).toEqual([expect.stringMatching(/1 名成员.*「完全访问」/)])
+    fields.members[1]!.profileId = one.id
+    fields.leaderId = READ
+    expect(messages(h, file, team.id)).toEqual(expect.arrayContaining(['这些成员可以修改文件和运行命令：Read', '队长将改为：Read']))
+    fields.leaderId = LEAD
+    const saved = h.profiles.list.bind(h.profiles)
+    h.profiles.list = () => saved().filter((each) => each.id !== one.id)
+    expect(messages(h, file, team.id, 'permission-change')).toContainEqual(expect.stringMatching(/没有写明.*：Dev$/))
+  })
+
+  it('says a name is taken here before the import finds out, and drops the team of an agent that stays as it is', async () => {
+    const h = harness()
+    const dev = h.profiles.save({ name: 'Dev', agent: 'claude', capability: 'develop' })
+    const other = h.profiles.save({ name: 'Other', agent: 'claude' })
+    const file = h.service.export(['agents'])
+    const entry = (id: string) => file.agents.find((agent) => agent.sourceId === id)!
+    const both = [entry(other.id), entry(dev.id)]
+    file.agents = [both[1]!]
+    both[1]!.fields.name = 'Other'
+    file.squads.push({ sourceId: '77777777-7777-4777-8777-777777777777', fields: { name: 'Team', description: '', instructions: '', leaderId: LEAD, members: [
+      { id: LEAD, name: 'Lead', agent: 'claude', model: null, effort: null, capability: 'readOnly', role: '' }, { id: DEV, name: 'Dev', profileId: dev.id, agent: 'claude', model: null, effort: null, capability: 'develop', role: '' }
+    ] } })
+    expect(messages(h, file, dev.id, 'conflict')).toEqual([expect.stringContaining('已经用了这个名字')])
+    const { token } = h.service.preview(JSON.stringify(file))
+    // As the real one does (AgentProfileService.save).
+    const save = h.profiles.save.bind(h.profiles)
+    h.profiles.save = (fields, id, ...rest) => {
+      if (h.profiles.list().some((each) => each.id !== id && each.name === fields.name)) throw new Error('profile-name-taken')
+      return save(fields, id, ...rest)
+    }
+    const result = await h.service.import({ token })
+    expect(result.failed.map((each) => each.category).sort()).toEqual(['agents', 'squads'])
+    expect(h.team.list()).toEqual([])
+    // One renamed before it leaves its old name free.
+    both[0]!.fields.name = 'Third'
+    file.agents = both
+    expect(messages(h, file, dev.id, 'conflict')).toEqual([])
+    file.agents = [both[1]!, both[0]!]
+    expect(messages(h, file, dev.id, 'conflict')).toHaveLength(1)
   })
 
   it('says an agent coordinates only where a save would leave it so', () => {
@@ -551,7 +666,7 @@ describe('portable config transfer', () => {
     file.squads.push({ sourceId: id, fields: { name: 'Team', description: '', instructions: '', leaderId: LEAD, members: members.map((member, at) => ({ ...member, id: [LEAD, DEV][at]!, model: null, effort: null, role: '', capability: 'readOnly' as const })) } })
     for (const category of ['squads', 'discussionPresets']) {
       const notes = h.service.preview(JSON.stringify(file)).items.find((item) => item.category === category)?.notes.map((note) => note.message)
-      expect(notes).toEqual(expect.arrayContaining(['成员「Helper」使用：智能体「MySecretary」', '用这台电脑上已保存的 API Key，通过这个服务商运行：Paid。成员：Boss']))
+      expect(notes).toEqual(expect.arrayContaining(['成员「Helper」使用：智能体「MySecretary」', '用这台电脑上已保存的 API Key，通过这个服务商运行：「Paid」。成员：Boss']))
     }
   })
 

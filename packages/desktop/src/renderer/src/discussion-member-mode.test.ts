@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { startModes } from '@antumi/protocol'
-import { discussionModeBlocked, initialMemberMode, memberMode } from './discussion-member-mode'
+import { startModes, type AgentKind } from '@antumi/protocol'
+import { discussionModeBlocked, heldMemberMode, initialMemberMode, memberMode } from './discussion-member-mode'
 
 describe('group chat member modes', () => {
   it('starts in bypass where offered, else the careful unattended mode, else the read-only mode', () => {
@@ -26,5 +26,13 @@ describe('group chat member modes', () => {
     expect(discussionModeBlocked('dsh', 'bypass')).toBe(true)
     expect(initialMemberMode('dsh', usable)).toBe('workspace-write')
     expect(discussionModeBlocked('codex', 'bypass')).toBe(false)
+  })
+
+  it('starts a saved agent no wider than the user holds it to', () => {
+    const held = (agent: AgentKind, mode: 'ask' | 'auto' | null) => heldMemberMode(agent, startModes(agent, undefined), { delegationMode: undefined, permissions: mode && { mode } } as never)
+    expect(held('claude', 'ask')).toBe('ask')
+    expect(held('trae', 'ask')).toBe('plan')
+    expect(held('dsh', 'auto')).toBe('workspace-write')
+    expect(held('claude', null)).toBeNull()
   })
 })

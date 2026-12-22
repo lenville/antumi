@@ -6,7 +6,7 @@ import { accessOverview, accessSummary, accessView, contributionRows, type Acces
 
 function Lines({ lines }: { lines: AccessLine[] }) {
   return <ul className="plugin-access-lines">
-    {lines.map((line) => <li key={line.id}>{line.text}</li>)}
+    {lines.map((line, index) => <li key={`${index}:${line.id}`}>{line.text}</li>)}
   </ul>
 }
 
@@ -60,8 +60,8 @@ export function PluginContributionList({ contributions, skipped, known, others =
     <section>
       <h3>{t('PluginAccess.contributionsHeading')}</h3>
       <ul className="plugin-access-lines">
-        {rows.map((row) => <li key={row.id}>{row.kind} · {row.name}{row.skipped !== undefined && <span className="plugin-access-skipped"> · {t('PluginAccess.skippedReason', { reason: row.skipped })}</span>}</li>)}
-        {others.map((line) => <li key={line}>{line}</li>)}
+        {rows.map((row, index) => <li key={`${index}:${row.id}`}>{row.kind} · {row.name}{row.skipped !== undefined && <span className="plugin-access-skipped"> · {t('PluginAccess.skippedReason', { reason: row.skipped })}</span>}</li>)}
+        {others.map((line, index) => <li key={`${index}:${line}`}>{line}</li>)}
       </ul>
     </section>
   </div>
@@ -73,7 +73,7 @@ export function PluginRunsList({ lines }: { lines: readonly string[] }) {
   return <div className="plugin-access">
     <section>
       <h3>{t('PluginEvents.heading')}</h3>
-      <ul className="plugin-access-lines">{lines.map((line) => <li key={line}>{line}</li>)}</ul>
+      <ul className="plugin-access-lines">{lines.map((line, index) => <li key={`${index}:${line}`}>{line}</li>)}</ul>
     </section>
   </div>
 }

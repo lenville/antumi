@@ -255,3 +255,11 @@ it('lists a plugin whose contributions include a kind this version does not know
   expect(listed[0]?.skipped).toEqual([{ kind: 'chatCommand', name: 'review', reason: 'taken' }])
   expect(rpcNotifications['plugins.changed'].parse({ plugins: [{ ...record, contributions }] }).plugins[0]?.contributions).toHaveLength(2)
 })
+
+it('keeps the list of a newer core whose entries it cannot all read, counting them where the user is asked', () => {
+  const lists = { events: ['turn.ended', 'moon.rose'], schedules: [{ id: 'a', every: 5 }, { id: 'b', moon: 'full' }], commands: [{ id: 'run', title: 'Run' }, 7], views: [{ id: 'side', slot: 'panel', title: 'Side', render: 'declarative' }, { id: 'x', slot: 'ceiling', title: 'X', render: 'declarative' }] }
+  const inspected = PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [], pages: [], contributions: [], ...lists })
+  expect(inspected).toMatchObject({ events: ['turn.ended', null], schedules: [{ id: 'a' }, null], commands: [{ id: 'run' }, null], views: [{ id: 'side' }, null] })
+  const listed = PluginInfo.parse({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null, ...lists })
+  expect(listed).toMatchObject({ events: ['turn.ended'], schedules: [{ id: 'a' }], commands: [{ id: 'run' }], views: [{ id: 'side' }] })
+})

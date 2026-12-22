@@ -112,8 +112,8 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
           (result) => send({ id, sessionId, result }),
           (error: unknown) => {
             const message = error instanceof Error ? error.message : String(error)
-            // A tab's alert is answered before Playwright gets to it (TAB_DIALOGS), which is no error.
-            if (method === 'Page.handleJavaScriptDialog' && /no dialog is showing/i.test(message)) send({ id, sessionId, result: {} })
+            // A page's dialog is answered by the app (takePageDialogs) or gone with its page, which is no error.
+            if (method === 'Page.handleJavaScriptDialog') send({ id, sessionId, result: {} })
             else send({ id, sessionId, error: { code: -32000, message } })
           }
         )

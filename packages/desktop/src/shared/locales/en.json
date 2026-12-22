@@ -3665,6 +3665,13 @@
     "suggestions": "Pages from history"
   },
   "BrowserPanel": {
+    "dialogFrom": "The page at {site} says:",
+    "dialogNoSite": "A page with no address says:",
+    "dialogOk": "OK",
+    "dialogCancel": "Cancel",
+    "dialogStop": "Stop this page from showing more dialogs",
+    "dialogMissed": "The page showed a dialog, closed automatically: {text}",
+    "waitingFor": "Waiting for a response: {address}",
     "newTab": "New tab",
     "closeTab": "Close tab {value1}",
     "youAreInControl": "You are in control",
@@ -8056,6 +8063,10 @@
     "otherCount": "{count} other {count, plural, one {item} other {items}}",
     "addsSource": "Task source · {name}",
     "addsPage": "Page · {name}",
+    "addsPanel": "Side panel · {name}",
+    "addsOverview": "Overview card · {name}",
+    "addsCommand": "Command · {name}",
+    "unknownItems": "{count, plural, one {{count} more item is} other {{count} more items are}} unknown to this version of Antumi and cannot be listed. Update Antumi on this device to see everything.",
     "addressLength": " ({count} characters in all)",
     "grantCount": "{count} {count, plural, one {kind} other {kinds}} of Antumi data",
     "mcpCount": "{count} {count, plural, one {MCP server} other {MCP servers}}",
@@ -8066,7 +8077,7 @@
     "olderBackend": "This older backend cannot list MCP server addresses, browser sign-in sites or environment variables. Update it to see everything."
   },
   "PluginMarket": {
-    "moreMayFollow": "This is the access list the market holds. If the plugin also has MCP servers, sign-in sites, environment variables, skills or slash commands, they are listed for you after the download, and it is installed only if you confirm.",
+    "moreMayFollow": "This is the access list the market holds. If the plugin also has MCP servers, sign-in sites, environment variables, skills or slash commands, they are listed for you after the download, and it is installed only if you confirm. Its pages, task sources, panels, commands, looks and run times are not asked about; you can see them in the plugin once it is installed.",
     "title": "Plugin market",
     "kindSources": "Sources",
     "kindPages": "Pages",
@@ -8225,6 +8236,7 @@
     "resumed": "Added context resumed"
   },
   "Native": {
+    "ok": "OK",
     "about": "About Antumi",
     "services": "Services",
     "hide": "Hide Antumi",

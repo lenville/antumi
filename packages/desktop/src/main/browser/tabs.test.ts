@@ -88,11 +88,14 @@ describe('TabRegistry', () => {
     const contents = { gone: false, href: '', isDestroyed() { return this.gone }, getURL() { return this.href }, getTitle: () => 'Paid' }
     const tab = registry.add('conv-a', pageToCome(contents, 'https://shop.example/pay'), attachment)
     expect(tab.toCome).toBe(true)
-    // Where it was sent, until something answers.
-    expect(registry.describe(tab).url).toBe('https://shop.example/pay')
+    // A blank page its opener may write in, so never by the address it waits for.
+    expect(registry.describe(tab)).toMatchObject({ url: 'about:blank', waitingFor: 'https://shop.example/pay' })
+    await registry.refreshTitle(tab)
+    expect(registry.describe(tab).title).toBe('')
     expect(registry.ofConversation('conv-a')).toEqual([tab])
     contents.href = 'https://shop.example/done'
     expect(registry.describe(tab).url).toBe('https://shop.example/done')
+    expect(registry.describe(tab).waitingFor).toBeUndefined()
     const page = new FakePage('https://shop.example/done', 'Paid')
     registry.replacePage(tab, page.asPage(), true)
     expect(tab).toMatchObject({ toCome: false, loading: true })
@@ -103,6 +106,16 @@ describe('TabRegistry', () => {
     const lost = registry.add('conv-a', pageToCome(contents, 'https://shop.example/pay'), attachment)
     contents.gone = true
     expect(() => registry.get(lost.id)).toThrow('标签页不存在')
+  })
+
+  it('keeps what the page\'s dialogs said, those nobody saw for the agent', () => {
+    const registry = new TabRegistry(() => {})
+    const tab = registry.add(null, new FakePage().asPage(), attachment)
+    registry.noteDialog(tab, { kind: 'confirm', text: 'Delete\nit?' }, true, true)
+    expect(tab.dialogCount).toBe(0)
+    for (let i = 0; i < 7; i++) registry.noteDialog(tab, { kind: 'alert', text: String(i) }, false, false)
+    expect(tab).toMatchObject({ dialogCount: 7, dialogs: ['alert("2")', 'alert("3")', 'alert("4")', 'alert("5")', 'alert("6")'] })
+    expect(registry.console(tab, false).messages[0]).toMatchObject({ level: 'dialog', text: 'confirm("Delete\\nit?") → true' })
   })
 
   it('carries the size a tab is held at', () => {

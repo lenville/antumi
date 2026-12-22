@@ -1,11 +1,11 @@
 import { mkdir, rm } from 'node:fs/promises'
 import path from 'node:path'
-import { app, BrowserWindow, clipboard, Menu, net, screen, session, shell, WebContentsView, type BrowserWindowConstructorOptions, type DownloadItem, type Event, type HandlerDetails, type Session, type WebContents, type WindowOpenHandlerResponse } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, Menu, net, screen, session, shell, WebContentsView, type BrowserWindowConstructorOptions, type DownloadItem, type Event, type HandlerDetails, type Session, type WebContents, type WindowOpenHandlerResponse } from 'electron'
 import { type Browser, chromium, type Page } from 'playwright-core'
 import { BROWSER_HOST_PROTOCOL_VERSION, writePrivateJson, type BrowserHostResult } from '@antumi/protocol/node'
 import { BROWSER_VIEWPORT, normalizeBrowserUrl, type BrowserNavigateTo, type BrowserStatus, type BrowserViewport } from '@antumi/protocol'
 import * as actions from './actions'
-import { withinDeadline } from './action-deadline'
+import { overdue, withinDeadline } from './action-deadline'
 import { HostError } from './host-error'
 import { HostGate } from './host-gate'
 import { startHostServer, type HostServer } from './host-server'
@@ -19,10 +19,11 @@ import { bindBrowserShortcuts } from './browser-shortcuts'
 import { browserContextMenuTemplate, type BrowserContextMenuLabels } from './browser-context-menu'
 import { BrowserCapture } from './browser-capture'
 import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
-import { OPENED_BY_INPUT_MS, UserInputs } from './user-input'
+import { OPENED_BY_INPUT_MS, USER_INPUT, UserInputs } from './user-input'
+import { TabDialogs, takePageDialogs } from './page-dialogs'
 import { pluginSessionRequest } from './plugin-session-request'
 import { followingCredit, openCredit, type OpenCredit, PageOpens, type TakenOpen } from './page-opens'
-import { opensAsPopup, popupTitle, popupWindowOptions, POPUPS_PER_TAB, TAB_DIALOGS } from './popup-window'
+import { opensAsPopup, popupTitle, popupWindowOptions, POPUPS_PER_TAB, PAGE_DIALOGS } from './popup-window'
 
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
 const PARTITION = 'persist:antumi-browser'
@@ -97,6 +98,10 @@ export type BrowserHost = {
   server: HostServer
   viewOf(tabId: string): WebContentsView | null
   viewportOf(tabId: string): BrowserViewport | null
+  // The panel has put a tab on show, in this window or another: it is told what the tab's page asks.
+  shown(tabId: string): void
+  // The user's answer to a page's dialog; stop: and to any more of them.
+  answerDialog(tabId: string, id: number, ok: boolean, stop: boolean): void
   shutdown(): Promise<void>
 }
 
@@ -135,12 +140,29 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // A popup's download is the tab's that opened it.
   const openerOf = (webContentsId: number) => popups.get(webContentsId)?.tab ?? null
   const downloadTabOf = (webContentsId: number) => tabOf(webContentsId) ?? openerOf(webContentsId)
-  const onDownload = (_event: Event, item: DownloadItem, contents: WebContents | null) => {
-    // Null once the page it came to is gone.
+  const onDownload = (event: Event, item: DownloadItem, contents: WebContents | null) => {
+    // Null once the page it came to is gone. Left to itself, a download nobody took asks the user
+    // where to put it.
     const tab = contents && downloadTabOf(contents.id)
     if (tab) downloads.start(item, tab)
+    else event.preventDefault()
   }
-  tabSession.on('will-download', onDownload)
+  const downloading = new Set<Session>()
+  const takeDownloads = (from: Session) => {
+    if (downloading.has(from)) return
+    downloading.add(from)
+    from.on('will-download', onDownload)
+  }
+  takeDownloads(tabSession)
+  const tabDialogs = new TabDialogs((state) => slot.sendToRenderer('antumi:browser-dialog', state))
+  // Tabs whose page the user chose to stay on when last asked: a page that keeps trying to leave is
+  // held there unasked, until they, or Antumi, do something with it.
+  const stayed = new Set<string>()
+  // Tabs being opened, not yet in the registry: what closes their conversation's tabs, their
+  // plugin's or all of them closes these too.
+  type Opening = { conversationId: string | null; userOwned: boolean; partition: string; dropped: boolean }
+  const opening = new Set<Opening>()
+  const drop = (which: (each: Opening) => boolean) => { for (const each of opening) if (which(each)) each.dropped = true }
   // Asked only in a tab the user opened and has never shared, and granted only if it still is one
   // once they answer: sharing it while the question waited takes the answer back.
   const asked = askPermission && askingOnce(askPermission)
@@ -183,6 +205,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const contents = view?.webContents
     awake.set(tabId, (awake.get(tabId) ?? 0) + 1)
     contents?.setBackgroundThrottling(false)
+    // Nothing can be done with a page that waits for an answer.
+    tabDialogs.dismiss(tabId)
     if (view) slot.wake(view)
     try {
       return await withinDeadline(run())
@@ -206,6 +230,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     pluginPartitions.delete(tab.id)
     awake.delete(tab.id)
     captures.delete(tab.id)
+    stayed.delete(tab.id)
+    tabDialogs.forget(tab.id)
     slot.tabClosed(tab.id)
     registry.remove(tab.id)
   }
@@ -216,6 +242,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // another site's frame are: 'input-event' tells only of the page's own.
   const watchInput = (tab: Tab, contents: WebContents) => {
     const heard = (type: string) => {
+      if (USER_INPUT.has(type) && !agentActing.has(tab.id)) stayed.delete(tab.id)
       if (userInputs.note(tab.id, type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })
     }
     contents.on('before-mouse-event', (_event, mouse) => heard(mouse.type))
@@ -268,6 +295,24 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     popup.on('page-title-updated', (event) => { event.preventDefault(); retitle() })
     contents.on('did-navigate', retitle)
     retitle()
+    // Its page's dialogs hold this window alone, and name the frame they are from. From the second on
+    // the user can stop them, whichever of its frames would ask next.
+    let asked = 0
+    let stopped = false
+    takePageDialogs(contents, async ({ kind, site, text }, signal) => {
+      if (stopped || popup.isDestroyed()) return false
+      // One raised before anything is painted, which it never is while its page waits.
+      if (!popup.isVisible()) popup.show()
+      const { response, checkboxChecked } = await dialog.showMessageBox(popup, {
+        message: text,
+        detail: site,
+        signal,
+        ...(asked++ > 0 ? { checkboxLabel: label('Native.stopPageDialogs') } : {}),
+        ...(kind === 'confirm' ? { buttons: [label('Native.ok'), label('Native.cancel')], defaultId: 0, cancelId: 1 } : { buttons: [label('Native.ok')], defaultId: 0, cancelId: 0 })
+      })
+      if (checkboxChecked) stopped = true
+      return response === 0
+    })
     // The user closing it closes it, whatever its page would rather.
     contents.on('will-prevent-unload', (event) => event.preventDefault())
     popup.once('ready-to-show', () => { if (!popup.isDestroyed()) popup.show() })
@@ -307,7 +352,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (!http && url !== 'about:blank') return { action: 'deny' }
       if ((popupsOfTab.get(tab.id)?.size ?? 0) >= POPUPS_PER_TAB) return { action: 'deny' }
       const taken = pageOpens.spend(tab.id, click, at)
-      if (taken) return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: { safeDialogs: true, safeDialogsMessage: label('Native.stopPageDialogs') } }, createWindow: (options) => openPopup(tab, opener, details.features, options, taken).webContents }
+      if (taken) return { action: 'allow', overrideBrowserWindowOptions: { webPreferences: PAGE_DIALOGS }, createWindow: (options) => openPopup(tab, opener, details.features, options, taken).webContents }
     }
     if (!http) return { action: 'deny' }
     // A page opens only a few a minute unless the user, or the agent, clicked for it.
@@ -317,7 +362,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     if (details.postBody) return {
       action: 'allow',
       outlivesOpener: true,
-      overrideBrowserWindowOptions: { webPreferences: TAB_DIALOGS },
+      overrideBrowserWindowOptions: { webPreferences: PAGE_DIALOGS },
       createWindow: (options) => {
         const made = madePage(options)
         openLinkTab(tab, url, taken, made)
@@ -330,9 +375,11 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   }
 
   const open = async (conversationId: string | null, viewport: BrowserViewport | null, userOwned = conversationId === null, partition = PARTITION, made: MadePage | null = null): Promise<Tab> => {
+    if (closing) throw new HostError('browser-unavailable', '内置浏览器正在关闭')
+    const coming: Opening = { conversationId, userOwned, partition, dropped: false }
     // Off the panel a tab rests as a hidden page does (see WindowSlot), its frames and timers held
     // back, so a video or an animation left open costs nothing; keepAwake lifts that for the agent.
-    const view = new WebContentsView(made ? { webContents: made.contents, webPreferences: TAB_DIALOGS } : { webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, ...TAB_DIALOGS } })
+    const view = new WebContentsView(made ? { webContents: made.contents, webPreferences: PAGE_DIALOGS } : { webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, ...PAGE_DIALOGS } })
     view.setBounds({ x: 0, y: 0, ...BROWSER_VIEWPORT })
     const contents = view.webContents
     gate.install(contents.session)
@@ -370,12 +417,19 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let page: Page
     if (made) page = pageToCome(contents, made.url)
     else {
-      await contents.loadURL('about:blank')
-      page = await connect().catch((error: unknown) => {
-        contents.close()
+      opening.add(coming)
+      try {
+        await contents.loadURL('about:blank')
+        page = await connect()
+        if (viewport) await applyViewport(contents, viewport)
+        if (coming.dropped) throw new HostError('browser-tab-not-found', '标签页已关闭')
+      } catch (error) {
+        await unlink()
+        if (!contents.isDestroyed()) contents.close()
         throw error
-      })
-      if (viewport) await applyViewport(contents, viewport)
+      } finally {
+        opening.delete(coming)
+      }
     }
     let tab: Tab
     const capture = new BrowserCapture(() => tab.page)
@@ -388,7 +442,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         if (!views.has(tab.id)) { await unlink(); return }
         // A size chosen before there was a page to hold to it. Not loaded again for its device: that
         // would send the form a second time.
-        if (tab.toCome && tab.viewport) await applyViewport(contents, tab.viewport, tab.viewport)
+        if (tab.toCome && tab.viewport) {
+          await applyViewport(contents, tab.viewport, tab.viewport).catch(async (error: unknown) => { await unlink(); throw error })
+          if (!views.has(tab.id)) { await unlink(); return }
+        }
         registry.replacePage(tab, resumed, contents.isLoading())
       })().finally(() => { restoring = null })
       return restoring
@@ -399,7 +456,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // Resolves once Playwright has the page; one whose connection failed is tried again. now: for the
     // user's own say, which is better refused than kept waiting on a server.
     const ready = async (now = false) => {
-      if (link || tab.debugging) return
+      // Linked, but its page not in place yet: there is still the size to hold it to.
+      if ((link && !tab.toCome) || tab.debugging) return
       if (now && awaited()) throw new HostError('browser-unavailable', '页面还在等待网站回应，打开后再试')
       await restore()
     }
@@ -422,7 +480,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       await unlink()
       if (!contents.isDestroyed()) contents.close()
     }
-    tab = registry.add(conversationId, page, {
+    tab = registry.add(coming.conversationId, page, {
       close,
       devtools,
       ready,
@@ -463,6 +521,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         openLink: (url) => openLinkTab(tab, url, null),
         copyText: (text) => clipboard.writeText(text),
         navigate: (step) => {
+          stayed.delete(tab.id)
           if (step === 'back') contents.navigationHistory.goBack()
           else if (step === 'forward') contents.navigationHistory.goForward()
           else contents.reload()
@@ -481,11 +540,23 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // A page that asks before it is left (an editor with unsaved work) has its leaving called off
     // by Electron without a word unless this answers; the dialog Playwright is told of is gone by
     // the time it replies. Back, reload and the page's own links then all did nothing. The user is
-    // asked, as Chrome asks.
+    // asked, as Chrome asks, once: a page that keeps leaving would have the box, which holds up the
+    // whole app, come back for ever.
     watchInput(tab, contents)
     contents.on('will-prevent-unload', (event) => {
+      if (stayed.has(tab.id)) return
       if (confirmLeave()) event.preventDefault()
+      else stayed.add(tab.id)
     })
+    // The user is asked what the page asks while they look at it; otherwise, and while anything drives
+    // the tab, which could not go on, the answer is no, and both they and the agent are told.
+    takePageDialogs(contents, async (said, signal) => {
+      const asks = slot.shownTabId() === tab.id && !awake.has(tab.id)
+      const ok = await tabDialogs.answer(tab.id, said, asks, signal)
+      registry.noteDialog(tab, said, ok, asks && !awake.has(tab.id))
+      return ok
+    })
+    contents.on('did-navigate', () => tabDialogs.moved(tab.id))
     contents.on('focus', () => slot.sendToRenderer('antumi:browser-focused', { tabId: tab.id, focused: true }))
     contents.on('blur', () => slot.sendToRenderer('antumi:browser-focused', { tabId: tab.id, focused: false }))
     if (made) {
@@ -501,11 +572,29 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     return tab
   }
 
+  // What a page's dialogs said during an action, ahead of the page as it stands.
+  const withDialogs = (tab: Tab, before: number, snapshot: string): string => {
+    const count = tab.dialogCount - before
+    if (count <= 0) return snapshot
+    const told = tab.dialogs.slice(-count)
+    const heading = `页面弹出了 ${count} 个提示框，已自动关闭（confirm 按取消处理）`
+    return [heading, ...(told.length < count ? [`只列出最后 ${told.length} 个`] : []), ...told, '', snapshot].join('\n')
+  }
+  // One that waited past its deadline for the page has been refused already: it is not to be done
+  // to whatever page comes now.
+  const stillWanted = (since: number) => {
+    if (overdue(since)) throw new HostError('browser-action-timeout', '等待页面超时，操作没有执行')
+  }
+
   const goto = async (tab: Tab, to: BrowserNavigateTo): Promise<Navigation> => {
+    const since = Date.now()
+    const dialogsBefore = tab.dialogCount
+    stayed.delete(tab.id)
     // A page still to come has no history; going elsewhere gives it up.
     if (tab.toCome && 'history' in to && views.get(tab.id)?.webContents.getURL() === '') return { tab: registry.describe(tab), outcome: 'done', snapshot: null }
     if ('url' in to) await tab.attachment.leaveAwaited?.()
     await tab.attachment.ready?.()
+    stillWanted(since)
     const { page } = tab
     try {
       if ('url' in to) await page.goto(normalizeBrowserUrl(to.url), { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS })
@@ -521,7 +610,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (!/Timeout/i.test(message)) throw new HostError('browser-navigation-failed', (message.split('\n')[0] ?? message).replace(/^page\.\w+: /, ''))
     }
     await registry.refreshTitle(tab)
-    return { tab: registry.describe(tab), outcome: 'done', snapshot: await actions.snapshot(page) }
+    return { tab: registry.describe(tab), outcome: 'done', snapshot: withDialogs(tab, dialogsBefore, await actions.snapshot(page)) }
   }
 
   // A link opened from a tab gets a tab of the same owner's; one the user opened is theirs to take,
@@ -553,6 +642,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const inputs = asks === 'key' ? agentKeys : agentClicks
     const credit = openCredit({ byUser: false, key: asks === 'key', popup: false })
     const before = inputs.get(tabId)
+    const since = Date.now()
+    const dialogsBefore = registry.all().find((each) => each.id === tabId)?.dialogCount ?? 0
     const input: AgentInput = { until: Infinity, credit: before && Date.now() < before.until ? followingCredit(before.credit, credit) : credit }
     // Its own mark only: one that overran may end while the next is at work.
     const ended = () => {
@@ -563,6 +654,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       const tab = registry.get(tabId)
       registry.touch(tab)
       await tab.attachment.ready?.()
+      stillWanted(since)
       agentActing.set(tabId, action)
       if (asks) inputs.set(tabId, input)
       try {
@@ -572,7 +664,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         ended()
       }
       await registry.refreshTitle(tab)
-      return { tab: registry.describe(tab), snapshot: await actions.snapshot(tab.page) }
+      return { tab: registry.describe(tab), snapshot: withDialogs(tab, dialogsBefore, await actions.snapshot(tab.page)) }
     }).finally(ended)
   }
 
@@ -581,7 +673,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     closing = true
     for (const requests of pluginRequests.values()) for (const request of requests) request.abort()
     gate.cancelAll()
-    tabSession.removeListener('will-download', onDownload)
+    for (const each of downloading) each.removeListener('will-download', onDownload)
+    drop(() => true)
     downloads.dispose()
     await Promise.all(registry.all().map((tab) => tab.attachment.close()))
     await server?.close()
@@ -594,8 +687,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       const current = session.fromPartition(partition)
       siteUserAgents(current)
       guardTabPermissions(current, isPopup)
+      takeDownloads(current)
       if (request.action === 'disconnect') {
         for (const controller of pluginRequests.get(key) ?? []) controller.abort()
+        drop((each) => each.partition === partition)
         await Promise.all(registry.all().filter((tab) => pluginPartitions.get(tab.id) === partition).map((tab) => tab.attachment.close()))
         await current.clearStorageData()
         await current.clearCache()
@@ -639,6 +734,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       return { ok: true }
     },
     'tabs.closeAll': async ({ conversationId }) => {
+      // As of those there already: the user's own goes back to them.
+      for (const each of opening) if (each.conversationId === conversationId && each.userOwned) each.conversationId = null
+      drop((each) => each.conversationId === conversationId)
       for (const tab of registry.ofConversation(conversationId)) {
         if (tab.userOwned) registry.share(tab, null)
         else await tab.attachment.close().catch(() => {})
@@ -722,6 +820,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         return null
       }
     },
+    shown: (tabId) => slot.sendToRenderer('antumi:browser-dialog', tabDialogs.state(tabId)),
+    answerDialog: (tabId, id, ok, stop) => tabDialogs.reply(tabId, id, ok, stop),
     shutdown
   }
 }

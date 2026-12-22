@@ -3665,6 +3665,13 @@
     "suggestions": "浏览历史中的页面"
   },
   "BrowserPanel": {
+    "dialogFrom": "{site} 的网页说：",
+    "dialogNoSite": "一个没有网址的网页说：",
+    "dialogOk": "确定",
+    "dialogCancel": "取消",
+    "dialogStop": "不再显示这个网页的提示框",
+    "dialogMissed": "网页弹出过提示框，已自动关闭：{text}",
+    "waitingFor": "正在等待回应：{address}",
     "newTab": "新标签页",
     "closeTab": "关闭标签页 {value1}",
     "youAreInControl": "你在操作",
@@ -8056,6 +8063,10 @@
     "otherCount": "{count} 项其他内容",
     "addsSource": "任务来源 · {name}",
     "addsPage": "页面 · {name}",
+    "addsPanel": "侧边面板 · {name}",
+    "addsOverview": "概览卡片 · {name}",
+    "addsCommand": "命令 · {name}",
+    "unknownItems": "另有 {count} 项内容是这个版本的 Antumi 不认识的，无法列出。更新这台设备上的 Antumi 后可以看到。",
     "addressLength": "（全长 {count} 字符）",
     "grantCount": "{count} 项 Antumi 数据",
     "mcpCount": "{count} 个 MCP 服务",
@@ -8066,7 +8077,7 @@
     "olderBackend": "后台版本较旧，列不出 MCP 服务的地址、浏览器登录站点和环境变量。更新后台后可以看到完整内容。"
   },
   "PluginMarket": {
-    "moreMayFollow": "上面是市场登记的访问清单。如果插件还带 MCP 服务、登录站点、环境变量、技能或斜杠命令，下载后会再列出来问你，确认后才会安装。",
+    "moreMayFollow": "上面是市场登记的访问清单。如果插件还带 MCP 服务、登录站点、环境变量、技能或斜杠命令，下载后会再列出来问你，确认后才会安装。它的页面、任务来源、面板、命令、外观和何时运行不会再问，装好后可以在插件里看到。",
     "title": "插件市场",
     "kindSources": "来源",
     "kindPages": "页面",
@@ -8225,6 +8236,7 @@
     "resumed": "已恢复补充上下文"
   },
   "Native": {
+    "ok": "确定",
     "about": "关于 Antumi",
     "services": "服务",
     "hide": "隐藏 Antumi",

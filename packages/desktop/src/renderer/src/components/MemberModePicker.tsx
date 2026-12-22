@@ -1,8 +1,8 @@
 import { useEffect } from 'react'
-import { permissionModesForClient, restorePermissionMode, ChatPermissionMode, heldMode, startModes, type AgentKind, type AgentProfile, type ChatModel } from '@antumi/protocol'
+import { permissionModesForClient, restorePermissionMode, ChatPermissionMode, startModes, type AgentKind, type AgentProfile, type ChatModel } from '@antumi/protocol'
 import { t } from '../i18n'
 import { useCore } from '../core-store'
-import { discussionModeBlocked, memberMode } from '../discussion-member-mode'
+import { discussionModeBlocked, heldMemberMode, memberMode } from '../discussion-member-mode'
 import { modeDescription, modeOptions, modeTone, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 
@@ -73,6 +73,6 @@ export function DiscussionMemberModePicker({ profile, ...props }: Props & { prof
       if (props.value && offered.includes(props.value)) return props.value
       if (picked && offered.includes(picked)) return picked
       const usable = offered.filter((mode) => !discussionModeBlocked(props.agent, mode))
-      return memberMode(props.agent, usable, profile ? heldMode(profile, usable) : null)
+      return memberMode(props.agent, usable, profile ? heldMemberMode(props.agent, usable, profile) : null)
     }} />
 }
