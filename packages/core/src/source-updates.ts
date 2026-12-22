@@ -51,6 +51,10 @@ export class SourceUpdates {
   private own: (source: TaskSource) => ReadonlySet<string> = () => new Set()
   setOwnComments(own: (source: TaskSource) => ReadonlySet<string>): void { this.own = own }
   setQuestions(questions: SourceUpdateQuestions): void { this.questions = questions }
+  // Told when a sync brought comments that are not Antumi's own (plugin events); listening says
+  // whether anyone wants to hear, so that nothing is looked up for no one.
+  private arrivals: { listening(): boolean; arrived(source: TaskSource): void } | undefined
+  setArrivals(arrivals: NonNullable<SourceUpdates['arrivals']>): void { this.arrivals = arrivals }
 
   start(): void {
     this.stopped = false
@@ -335,6 +339,7 @@ export class SourceUpdates {
         this.baseline(item.id, item.checkpoint)
       }
       this.baseline(item.id, snapshot.commentState.checkpoint)
+      const before = this.arrivals?.listening() ? this.store.lastSequence(item.id) : null
       const checkpoint = CommentCheckpoint.parse(item.checkpoint)
       this.store.saveComments(item.id, snapshot.commentState.comments)
       let continuation = item.continuation
@@ -353,6 +358,10 @@ export class SourceUpdates {
       const latest: SourceSnapshot = { ...snapshot, images: previousImages, imagesFetchedAt: item.snapshot?.imagesFetchedAt ?? item.snapshot?.fetchedAt }
       item = { ...item, snapshot: latest, refreshedAt: this.now(), failures: 0, retryAt: 0, blocked: false, problem: null }
       this.store.saveItem(item)
+      if (before !== null) {
+        const own = this.own(item.source)
+        if (this.store.comments(item.id).some((comment) => comment.sequence > before && !own.has(comment.id))) this.arrivals?.arrived(item.source)
+      }
       const owners = this.hooks.owners().filter((owner) => this.store.target(owner.target)?.itemId === item.id)
       for (const owner of owners) {
         if (owner.target.kind === 'task' && owner.active && owner.snapshot?.markdown !== latest.markdown) this.hooks.snapshot(owner.target, latest)

@@ -4,7 +4,7 @@ import { useCore } from '../core-store'
 import { conversationState, timeAgo } from '../conversation-state'
 import { DISCUSSION_FORMATS } from '../discussion-formats'
 import { discussionProgress, MEMBER_STATUS_LABEL } from '../discussions'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { agentLabel } from '../labels'
 import { conversationActivity } from '../work-activity'
 import { AgentIcon } from './icons'
@@ -67,7 +67,7 @@ function useBranch(conversation: Conversation): ProjectBranches | null | undefin
 }
 
 function when(at: number): string {
-  return new Date(at).toLocaleString(getLocale(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return new Date(at).toLocaleString(getLanguage(), { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
 // Beside the row, in the top layer, over whatever the row sits next to and never in the pointer's way.

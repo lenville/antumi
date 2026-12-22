@@ -122,6 +122,8 @@ describe('workedFor', () => {
 describe('subagentBrief', () => {
   it('reads what a subagent was told and its kind, or keeps an input cut short as it is', () => {
     expect(subagentBrief(JSON.stringify({ description: 'Find', prompt: 'Look for x', subagent_type: 'Explore' }))).toEqual({ kind: 'Explore', prompt: 'Look for x' })
+    expect(subagentBrief(JSON.stringify({ agent: 'explore', prompt: 'Check imports' }))).toEqual({ kind: 'explore', prompt: 'Check imports' })
+    expect(subagentBrief(JSON.stringify({ agent: 'other', subagent_type: 'Explore' })).kind).toBe('Explore')
     expect(subagentBrief('{"prompt": "cut sho')).toEqual({ kind: null, prompt: '{"prompt": "cut sho' })
     expect(subagentBrief(null)).toEqual({ kind: null, prompt: null })
   })

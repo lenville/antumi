@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_KINDS, createRpcClient, RpcRequest, type Environment, type EnvironmentCheck, type RpcConnection } from '@antumi/protocol'
 import { useCore } from './core-store'
-import { detectedAgents, installedAgents, otherInstalledAgent, startDisabledAgentsMirror } from './installed-agents'
+import { agentsInOrder, detectedAgents, installedAgents, otherInstalledAgent, reorderAgents, startDisabledAgentsMirror } from './installed-agents'
 import { usePreferences } from './preferences'
 
 const check = (tool: EnvironmentCheck['tool'], status: EnvironmentCheck['status']): EnvironmentCheck => ({ tool, status, version: null, path: null, signedIn: null })
@@ -29,6 +29,28 @@ describe('installedAgents', () => {
 
   it('keeps the agents found when every one is off, so there is always a choice', () => {
     expect(installedAgents(environment(check('claude', 'ok'), check('codex', 'missing')), ['claude'])).toEqual(['claude'])
+  })
+})
+
+describe('agentsInOrder', () => {
+  it('puts the agents the user moved first, then the rest in Antumi’s own order', () => {
+    expect(agentsInOrder(['claude', 'codex', 'gemini'], ['codex'])).toEqual(['codex', 'claude', 'gemini'])
+    expect(agentsInOrder(['claude', 'codex'], ['gemini', 'codex'])).toEqual(['codex', 'claude'])
+  })
+
+  it('orders what is installed by the saved order too', () => {
+    const both = environment(check('claude', 'ok'), check('codex', 'ok'))
+    expect(installedAgents(both, [], ['codex', 'claude'])).toEqual(['codex', 'claude'])
+  })
+})
+
+describe('reorderAgents', () => {
+  it('keeps every agent the new order leaves out where it was', () => {
+    usePreferences.setState({ agentOrder: [] })
+    reorderAgents(['codex', 'claude'])
+    expect(usePreferences.getState().agentOrder.slice(0, 2)).toEqual(['codex', 'claude'])
+    expect(new Set(usePreferences.getState().agentOrder)).toEqual(new Set(AGENT_KINDS))
+    usePreferences.setState({ agentOrder: [] })
   })
 })
 

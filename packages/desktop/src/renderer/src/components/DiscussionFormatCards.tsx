@@ -48,12 +48,13 @@ export function DiscussionFormatCards({ choices, value, resolved, disabled, onCh
             tabIndex={checked ? 0 : -1}
             className="discussion-draft-format-card"
             disabled={disabled}
+            data-tooltip={auto ? t('discussionFormats.autoDescription') : DISCUSSION_FORMATS[choice].description}
             onClick={() => onChange(choice)}
             onKeyDown={(event) => onKeyDown(event, index)}
           >
             <span className="discussion-draft-format-icon" aria-hidden="true"><Icon /></span>
             <span className="discussion-draft-format-name">{auto ? checked ? t('discussionFormats.autoWith', { format: DISCUSSION_FORMATS[resolved].label }) : t('discussionFormats.auto') : DISCUSSION_FORMATS[choice].label}</span>
-            <span className="discussion-draft-format-description">{auto ? t('discussionFormats.autoDescription') : DISCUSSION_FORMATS[choice].description}</span>
+            <span className="visually-hidden">{auto ? t('discussionFormats.autoDescription') : DISCUSSION_FORMATS[choice].description}</span>
           </button>
         )
       })}

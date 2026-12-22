@@ -25,6 +25,10 @@ export type Route =
   // sendBack: opened to send it back, its sentence box open.
   | { name: 'task'; id: string; sendBack?: boolean }
   | { name: 'newTask' }
+  // computer: the paired computer whose SSH settings this is.
+  | { name: 'ssh'; computer: string }
+  | { name: 'sshPair' }
+  | { name: 'sshKeys' }
   // app: opened from the computer list, so about the app alone, not the computer last connected.
   | { name: 'settings'; app?: boolean }
 
@@ -45,6 +49,9 @@ export type RootParamList = {
   quota: { target: string }
   task: { id: string; sendBack?: boolean }
   newTask: undefined
+  ssh: { computer: string }
+  sshPair: undefined
+  sshKeys: undefined
   settings: { app?: boolean } | undefined
 }
 

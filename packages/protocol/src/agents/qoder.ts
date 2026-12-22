@@ -43,6 +43,7 @@ const SHARED = {
 export const qoder: AgentDescriptor = {
   ...SHARED,
   label: 'Qoder（国际版）',
+  shortLabel: 'Qoder',
   cli: 'qoder',
   environment: {
     role: '聊天界面以 `qoder --acp` 运行 Qoder 国际版。',
@@ -67,6 +68,7 @@ export const qoder: AgentDescriptor = {
 export const qodercn: AgentDescriptor = {
   ...SHARED,
   label: 'Qoder CN（国内版）',
+  shortLabel: 'Qoder CN',
   cli: 'qodercn',
   proxyPolicy: 'noProxy',
   environment: {

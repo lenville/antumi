@@ -1,4 +1,5 @@
 import type { ModelProviderPreset } from '@antumi/protocol'
+import { readDeepSeekBalance } from './deepseek-balance'
 import { readGlmPlanUsage } from './glm-plan-usage'
 import { readMiniMaxPlanUsage } from './minimax-plan-usage'
 import type { PlanUsageReader } from './plan-usage-reader'
@@ -10,6 +11,7 @@ export { PlanUsageService, type PlanUsageTarget } from './plan-usage-service'
 // a reader (see plan-usage-reader.ts) in its own file and add a line here; the poller, the protocol
 // and the UI need no change.
 export const PLAN_USAGE_READERS: Partial<Record<ModelProviderPreset, PlanUsageReader>> = {
+  deepseek: readDeepSeekBalance,
   'minimax-cn': readMiniMaxPlanUsage,
   minimax: readMiniMaxPlanUsage,
   'zhipu-glm-coding': readGlmPlanUsage,

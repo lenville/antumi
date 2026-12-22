@@ -44,6 +44,7 @@ declare global {
       platform: string
       onFullScreenChange(listener: (fullScreen: boolean) => void): () => void
       getCoreEndpoint(): Promise<unknown>
+      onCoreReady?(listener: (endpoint: unknown) => void): () => void
       // Absent from a main older than the renderer.
       appVersion?(): Promise<unknown>
       wallpaperGet?(): Promise<unknown>
@@ -94,6 +95,7 @@ declare global {
       browserHomepage?(): Promise<unknown>
       browserBounds?(bounds: { x: number; y: number; width: number; height: number }): void
       browserOccluded?(occluded: boolean): Promise<unknown>
+      browserSnapshot?(): Promise<unknown>
       syncPanelShortcuts?(settings: ShortcutSettings): void
       // Moves the traffic lights to the lower title bar; absent from a main older than the renderer.
       compactTitleBar?(compact: boolean): void
@@ -126,6 +128,9 @@ declare global {
       setUpdateAutomatic?(automatic: boolean): Promise<unknown>
       setUpdatePrerelease?(prerelease: boolean): Promise<unknown>
       onUpdate?(listener: (state: unknown) => void): () => void
+      daemonBuild?(): Promise<unknown>
+      replaceStaleDaemon?(confirmed?: string[]): Promise<unknown>
+      onDaemonBuild?(listener: (state: unknown) => void): () => void
       // Where the backend runs (main's app-backend.ts); setting it restarts the app. Absent from a
       // main older than the renderer.
       backendLocation?(): Promise<unknown>
@@ -495,8 +500,18 @@ export function reportBrowserBounds(rect: { x: number; y: number; width: number;
   window.antumi?.browserBounds?.({ x: rect.x, y: rect.y, width: rect.width, height: rect.height })
 }
 
-export function setBrowserOccluded(occluded: boolean): void {
-  void window.antumi?.browserOccluded?.(occluded).catch(() => {})
+export function setBrowserOccluded(occluded: boolean): Promise<void> {
+  return Promise.resolve(window.antumi?.browserOccluded?.(occluded)).then(() => {}, () => {})
+}
+
+const BrowserSnapshot = z.object({ tabId: z.string(), image: z.string().startsWith('data:image/jpeg;base64,') })
+
+// A still picture of the tab on show, for the renderer to keep behind a dialog that hides the native
+// view. Null when main cannot show it, or the picture does not come back as a jpeg data URL.
+export async function browserSnapshot(): Promise<{ tabId: string; image: string } | null> {
+  const result = await window.antumi?.browserSnapshot?.().catch(() => null)
+  const parsed = BrowserSnapshot.safeParse(result)
+  return parsed.success ? parsed.data : null
 }
 
 // Whether main can read other browsers' bookmarks for import.

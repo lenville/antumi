@@ -8,6 +8,7 @@ import { setLocale } from '../i18n'
 import { usePreferences } from '../preferences'
 import { BackendLocationNotice } from './BackendLocationNotice'
 import { BackendLocationMenu } from './BackendLocationMenu'
+import { BackendLocationOverlay } from './BackendLocationOverlay'
 import { backendLocationOptions, BackendLocationSettings, confirmSwitch, locationOfOption, sshLocation } from './BackendLocationSettings'
 
 vi.mock('zustand', async (original) => {
@@ -42,7 +43,10 @@ beforeEach(() => {
   askConfirm.mockClear()
   askConfirmWithOption.mockClear()
 })
-afterEach(() => setLocale('zh-CN'))
+afterEach(() => {
+  vi.unstubAllGlobals()
+  setLocale('zh-CN')
+})
 
 describe('backend location settings', () => {
   it('shows nothing where the app cannot run its backend elsewhere', () => {
@@ -272,6 +276,24 @@ describe('backend location on a server', () => {
     askConfirmWithOption.mockResolvedValueOnce({ option: false })
     expect(await confirmSwitch({ kind: 'ssh', host: 'dev@box' })).toBe(true)
     expect(askConfirmWithOption).toHaveBeenLastCalledWith(expect.objectContaining({ message: expect.stringMatching(/^把后端换到服务器「dev@box」？ Antumi 会立即重启。/) }))
+  })
+
+  it('covers the page while the backend moves, naming the wait itself', () => {
+    vi.stubGlobal('window', { antumi: { platform: 'ohos' } })
+    useBackendLocation.setState({ state: { ...MAC, servers: [{ host: 'dev@box', name: '生产机' }] }, switchingTo: { kind: 'ssh', host: 'dev@box' } })
+    const html = renderToStaticMarkup(createElement(BackendLocationOverlay))
+    expect(html).toContain('role="status"')
+    expect(html).toContain('正在切换运行位置…')
+    expect(html).not.toContain('本机')
+    expect(html).not.toContain('生产机')
+    useBackendLocation.setState({ switchingTo: null })
+    expect(renderToStaticMarkup(createElement(BackendLocationOverlay))).toBe('')
+  })
+
+  it('leaves the desktop page uncovered, since the app restarts after a switch', () => {
+    vi.stubGlobal('window', { antumi: { platform: 'darwin' } })
+    useBackendLocation.setState({ switchingTo: { kind: 'ssh', host: 'dev@box' } })
+    expect(renderToStaticMarkup(createElement(BackendLocationOverlay))).toBe('')
   })
 })
 

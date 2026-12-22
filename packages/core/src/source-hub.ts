@@ -1,6 +1,6 @@
 import {
-  agentDescriptor, checkExecutorProfile, checkHubProfile, checkProposalProfile, executorProposal, routineProfileRun, sourceExecutors, sourceHubRun,
-  type AgentKind, type AgentProfile, type AutoInvestigationConfig, type ChatPermissionMode, type SourceExecutorBlocker, type SourceHubBlocker, type SourceTaskProposal, type UnattendedMode
+  agentBypassMode, agentDescriptor, hubLeader, checkExecutorProfile, checkHubProfile, checkProposalProfile, executorProposal, routineProfileRun, sourceExecutors, sourceHubRun,
+  type AgentKind, type AgentProfile, type AutoInvestigationConfig, type ChatPermissionMode, type SourceExecutorBlocker, type SourceHubBlocker, type SourceTaskProposal, type Squad, type UnattendedMode
 } from '@antumi/protocol'
 import { Rejection } from './rejection'
 
@@ -36,12 +36,20 @@ export type HubLaunch = {
 
 // How the hub starts: as the saved agent is now, on its agent, model and provider, in the mode
 // sourceHubRun gives; a bare hub as its settings say.
-export async function sourceHubLaunch(config: AutoInvestigationConfig, profiles: HubProfiles | null): Promise<HubLaunch> {
+export async function sourceHubLaunch(config: AutoInvestigationConfig, profiles: HubProfiles | null, squad?: Squad): Promise<HubLaunch> {
+  if (config.squadId) {
+    if (squad?.id !== config.squadId) throw new Rejection('invalid-configuration', '中枢团队不可用，请重新选择')
+    const leader = hubLeader(squad)
+    return {
+      agent: leader.agent, permissionMode: agentDescriptor(leader.agent).readOnlyMode, allowBypass: false, readOnly: true,
+      model: leader.model ?? undefined, effort: leader.effort ?? undefined, modelProvider: leader.modelProvider ?? undefined, profile: leader.profile
+    }
+  }
   const profile = hubProfile(config, profiles)
   if (!profile) {
     if (!config.agent) throw new Rejection('invalid-configuration', '请选择中枢 Agent')
     const permissionMode = config.permissionMode ?? agentDescriptor(config.agent).discussionMode
-    return { agent: config.agent, permissionMode, allowBypass: permissionMode === 'bypass', readOnly: false, model: config.model, effort: config.effort, modelProvider: config.modelProvider }
+    return { agent: config.agent, permissionMode, allowBypass: permissionMode === 'bypass' || permissionMode === agentBypassMode(config.agent), readOnly: false, model: config.model, effort: config.effort, modelProvider: config.modelProvider }
   }
   const { agent } = profile
   const run = sourceHubRun(profile, config.permissionMode)
@@ -50,7 +58,7 @@ export async function sourceHubLaunch(config: AutoInvestigationConfig, profiles:
     : run.kind === 'held' ? await profiles?.heldMode(profile) ?? run.mode
     : agentDescriptor(agent).discussionMode
   // Allowing everything is the user's word on the agent, whichever mode its agent has for it.
-  const allowBypass = permissionMode === 'bypass' || (run.kind === 'held' && run.mode === 'bypass')
+  const allowBypass = permissionMode === 'bypass' || permissionMode === agentBypassMode(agent) || (run.kind === 'held' && run.mode === 'bypass')
   return {
     agent, permissionMode, allowBypass, readOnly: run.kind === 'reads',
     model: profile.model ?? undefined, effort: profile.effort ?? undefined, modelProvider: profile.modelProvider ?? undefined, profile

@@ -44,4 +44,13 @@ describe('exclusivePanels', () => {
     const git: SidePanels = { ...closed, gitPanelOpen: true, utilityPanelOrder: ['browser', 'git'] }
     expect(exclusivePanels({ ...git, inspectorOpen: true }, git)).toEqual({ terminalPanelOpen: false, gitPanelOpen: false, utilityPanelOrder: ['browser'] })
   })
+
+  it('treats a plugin\'s panel as the terminal: either it or an inspector', () => {
+    const ci = 'plugin:acme.ci:status' as const
+    const inspector = { ...closed, inspectorOpen: true }
+    expect(exclusivePanels({ ...inspector, utilityPanelOrder: [ci] }, inspector)).toEqual({ inspectorOpen: false, conversationInspectorOpen: false })
+    const panel: SidePanels = { ...closed, utilityPanelOrder: ['browser', ci] }
+    expect(exclusivePanels({ ...panel, conversationInspectorOpen: true }, panel)).toEqual({ terminalPanelOpen: false, utilityPanelOrder: ['browser'] })
+    expect(exclusivePanels(panel, panel)).toBeNull()
+  })
 })

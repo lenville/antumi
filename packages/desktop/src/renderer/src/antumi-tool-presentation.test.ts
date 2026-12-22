@@ -33,6 +33,8 @@ describe('Antumi tool presentation', () => {
     expect(toolIconKind('antumi.antumi_skill_search')).toBe('search')
     expect(toolIconKind('antumi.antumi_chat_command_update')).toBe('edit')
     expect(toolLabel('antumi.antumi_agent_dispatch')).toBe('委派智能体')
+    expect(toolLabel('antumi.antumi_squad_steer')).toBe('转达给团队成员')
+    expect(antumiToolTitle(call('antumi.antumi_squad_steer', { text: 'Keep the API' }))).toBe('Keep the API')
     expect(toolLabel('antumi.antumi_squad_dispatch')).toBe('分派团队工作')
     expect(runSummary([{ name: 'antumi.antumi_agent_profile_create' }, { name: 'antumi.antumi_skill_search' }])).toBe('创建智能体 1 次，搜索技能 1 次')
   })

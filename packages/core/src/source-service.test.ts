@@ -917,6 +917,33 @@ describe('SourceService', () => {
     expect(automatic!.info('demo', 'default').config).toMatchObject({ enabled: true, agent: 'cursor', note: '先找相关测试' })
   })
 
+  it.each([false, true])('expedites a waiting retry once in the same conversation (failed refresh: %s)', async (offline) => {
+    const fixture = await automaticSetup()
+    demo.issues.push(issue('D-4'))
+    demo.fetchFails = 1
+    clock += 15 * 60_000
+    await service.refresh('demo', 'default')
+    await until(() => automatic!.store.runs()[0]?.status === 'retry-wait' ? true : undefined)
+    const run = automatic!.store.runs()[0]!
+    if (offline) {
+      clock += 11_000
+      demo.failNext = new SourceError('request-failed', 'timeout')
+      await service.refresh('demo', 'default')
+      clock += 11_000
+      demo.failNext = new SourceError('request-failed', 'still offline')
+      await expect(service.retryInvestigation(run.id)).rejects.toMatchObject({ reason: 'source-request-failed' })
+      expect(automatic!.pending(run.id)).toMatchObject({ status: 'retry-wait', attempts: 1 })
+      expect(fixture.begun).toHaveLength(0)
+      clock += 11_000
+    }
+    expect(run.retryAt).toBeGreaterThan(clock)
+    await Promise.all([service.retryInvestigation(run.id), automatic!.tick()])
+    await until(() => fixture.begun.length > 0 ? true : undefined)
+    expect(fixture.opened).toHaveLength(1)
+    expect(fixture.begun.map((entry) => entry.id)).toEqual([run.id])
+    expect(automatic!.pending(run.id)).toMatchObject({ attempts: 2, submitted: true })
+  })
+
   it('allows manual recovery of a prepared conversation after automatic investigation was disabled', async () => {
     const fixture = await automaticSetup()
     demo.issues.push(issue('D-4'))

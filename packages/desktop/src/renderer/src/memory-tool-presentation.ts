@@ -1,5 +1,6 @@
 import { MEMORY_NOTE_TOOL, antumiToolName, memoryToolKind, parseForgottenMemory, parseMemoryWrite, type ChatItem, type ChatToolStatus, type MemoryToolKind, type MemoryWriteSummary } from '@antumi/protocol'
 import { localized, t } from './i18n'
+import { joinClauses } from './text-punctuation'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 
@@ -90,7 +91,7 @@ export function memoryRunSummary<Call extends Pick<ToolItem, 'name' | 'output' |
     counts.already > 0 && t('memoryTools.runAlready', { count: counts.already }),
     counts.gone > 0 && t('memoryTools.runGone', { count: counts.gone })
   ]
-  return { text: said.filter(Boolean).join('，'), waiting: counts.waiting }
+  return { text: joinClauses(said), waiting: counts.waiting }
 }
 
 // What a memory call's row is called. agent: the saved agent a caller's entry was left with, by

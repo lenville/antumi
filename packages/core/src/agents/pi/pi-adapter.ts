@@ -36,7 +36,7 @@ export const pi: AgentAdapter = {
     packageName: '@earendil-works/pi-coding-agent',
     packageArgs: ['--ignore-scripts'],
     native: {
-      roots: { darwin: ['.pi/agent/bin', '.local/share/pi'], linux: ['.pi/agent/bin', '.local/share/pi'], win32: ['AppData/Local/pi'] },
+      roots: { darwin: ['.pi/agent/bin', '.local/share/pi'], linux: ['.pi/agent/bin', '.local/share/pi'], win32: ['.pi/agent/bin', 'AppData/Local/pi'] },
       args: ['update', '--self'],
       latestUrl: 'https://pi.dev/api/installer/releases/latest'
     }

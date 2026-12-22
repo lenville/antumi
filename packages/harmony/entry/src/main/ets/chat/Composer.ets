@@ -13,6 +13,7 @@ import { SavedCommand, Suggestion, Trigger, agentPicks, commandPicks, expandSave
   triggerAt } from '../model/mentions';
 import { PaletteColors } from '../model/palettes';
 import { effortName } from '../model/usage';
+import { serviceTierName } from '../model/service-tier';
 import { say } from '../model/words';
 import { CallTargets, Session } from '../session/session';
 import { LOCKED_KEY } from '../platform/AppLock';
@@ -128,6 +129,11 @@ export struct Composer {
       out.push({ key: 'mode', label: say('chip_mode'), value: modeName(conversation !== null ? conversation.agent : '', shown.permissionMode) });
     }
     if (shown.effort !== null) out.push({ key: 'effort', label: say('chip_effort'), value: effortName(shown.effort) });
+    // Only a faster or slower tier than Standard earns a chip, as the row is short.
+    if (shown.serviceTier !== null && shown.serviceTier !== 'default') {
+      const model = stage.models.find((each: ChatModel) => each.id === shown.model);
+      out.push({ key: 'serviceTier', label: say('chip_speed'), value: serviceTierName(model !== undefined ? model.serviceTiers : null, shown.serviceTier) });
+    }
     return out;
   }
 
@@ -165,7 +171,7 @@ export struct Composer {
 
   private lookUp(): void {
     const trigger = this.trigger();
-    const key = trigger === null ? '' : `${trigger.kind}:${trigger.start}:${trigger.query}`;
+    const key = trigger === null ? '' : `${trigger.kind}:${trigger.start}:${this.draft.slice(trigger.start, trigger.end)}`;
     if (key === this.suggestionsFor) return;
     this.suggestionsFor = key;
     if (this.lookTimer >= 0) clearTimeout(this.lookTimer);

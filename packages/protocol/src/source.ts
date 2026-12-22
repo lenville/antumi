@@ -244,7 +244,9 @@ export const AutoInvestigationConfig = z.object({
   // The saved agent the hub runs as (feature source-profiles): its instructions, memory and model,
   // on its agent, which core writes into agent. A client from before leaves it out and keeps it,
   // unless it picks another agent; null runs the bare agent.
-  profileId: z.string().uuid().nullable().optional()
+  profileId: z.string().uuid().nullable().optional(),
+  // GitHub's team hub (source-squads). Omitted by older clients, null to switch away.
+  squadId: z.string().uuid().nullable().optional()
 })
 export type AutoInvestigationConfig = z.infer<typeof AutoInvestigationConfig>
 

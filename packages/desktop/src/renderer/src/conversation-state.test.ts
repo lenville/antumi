@@ -19,7 +19,7 @@ describe('conversationState', () => {
     expect(label({ preparing: { step: 'issue', error: null } })).toMatchObject({ label: '拉取问题中', running: true, failed: false })
     expect(label({ preparing: { step: 'images', error: null } }).label).toBe('下载附件中')
     expect(conversationGlyph({ ...base, preparing: { step: 'issue', error: null } }, false)).toBe('running')
-    expect(label({ preparing: { step: 'issue', error: 'fetch failed', reason: 'source-request-failed' } })).toMatchObject({ label: '问题没拉取到', running: false, failed: true, detail: '连不上' })
+    expect(label({ preparing: { step: 'issue', error: 'fetch failed', reason: 'source-request-failed' } })).toMatchObject({ label: '问题没拉取到', running: false, failed: true, detail: '连不上（fetch failed）' })
     expect(label({ preparing: { step: 'issue', error: 'odd', reason: 'something-new' } }).detail).toBe('odd')
     expect(conversationGlyph({ ...base, preparing: { step: 'issue', error: 'x' } }, false)).toBe('failed')
   })

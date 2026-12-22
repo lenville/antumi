@@ -1,3 +1,4 @@
+import { PluginOriginPill } from './PluginOriginPill'
 import { useSourceUpdateSummary } from '../source-updates'
 import { useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { t, tr } from '../i18n'
@@ -19,6 +20,7 @@ import { ConversationChat } from './ConversationChat'
 import { ConversationInspector } from './ConversationInspector'
 import { ConversationStatus } from './ConversationStatus'
 import { beginHandoff, newConversationFrom, renameConversation, useReuseConversationSupported } from './ConversationActions'
+import { ConversationHandoffDialog } from './ConversationHandoffDialog'
 import { CloseIcon, CopyIcon, InspectorIcon, SplitIcon } from './icons'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { DEFAULT_SIDE_PANEL_RATIO } from './side-panel-size'
@@ -27,6 +29,7 @@ import { useOpenTodoCount, useTodosShown } from '../conversation-todos'
 import { CONVERSATION_DRAG_TYPE, draggedConversation } from '../conversation-drag'
 import type { ConversationPane } from './conversation-pane'
 import { canReuseConversation, type AgentKind, type Conversation } from '@antumi/protocol'
+import { PluginBadges } from './PluginBadges'
 
 // Where a fork came from: a way back while the source is still here.
 function ForkOrigin({ id }: { id: string }) {
@@ -46,7 +49,6 @@ export function useConversationPanel(conversation: Conversation | undefined) {
   const delegationSupported = useAgentCallsSupported(conversation)
   const { calls } = useAgentCalls(delegationSupported ? id : null)
   const helperSupported = useHelperSupported(conversation)
-  const helper = useHelper(helperSupported ? id : null)
   const plans = usePlans(id)
   const wire = useWireLogShown()
   const todosShown = useTodosShown()
@@ -58,8 +60,8 @@ export function useConversationPanel(conversation: Conversation | undefined) {
   // A managed workspace is Antumi's own scratch folder: nothing of the user's to compare, but the
   // inspector still shows the agent's plans.
   const inspectable = (conversation?.projectPaths.length ?? 0) > 0
-  const hasPanel = Boolean(calls?.length || helper || inspectable || plans.length > 0 || wire || todosShown || sourceUpdates || rulesVisible)
-  const hint = todoLeft > 0 ? t('ConversationView.inspectorToDos', { todoLeft: todoLeft }) : inspectable ? t('ConversationView.viewChanges') : plans.length > 0 ? t('ConversationView.viewPlan') : wire ? t('ConversationView.viewRawData') : t('chatTools.listToDos')
+  const hasPanel = Boolean(calls?.length || helperSupported || inspectable || plans.length > 0 || wire || todosShown || sourceUpdates || rulesVisible)
+  const hint = todoLeft > 0 ? t('ConversationView.inspectorToDos', { todoLeft: todoLeft }) : inspectable ? t('ConversationView.viewChanges') : plans.length > 0 ? t('ConversationView.viewPlan') : wire ? t('ConversationView.viewRawData') : todosShown || !helperSupported ? t('chatTools.listToDos') : t('HelperPanel.helper')
   return { hasPanel, wire, todoLeft, hint }
 }
 
@@ -77,6 +79,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
   }, [id])
   const [renaming, setRenaming] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [handoffOpen, setHandoffOpen] = useState(false)
   const reuseSupported = useReuseConversationSupported()
   const inspectorOpen = useCore((state) => state.conversationInspectorOpen)
   const [panelRatio, setPanelRatio] = useState(DEFAULT_SIDE_PANEL_RATIO)
@@ -153,16 +156,21 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         <ChatRulesChip conversation={conversation} onOpen={showConversationRules} />
         <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}
+        {conversation.plugin && <PluginOriginPill pluginId={conversation.plugin} />}
+        <PluginBadges kind="conversation" id={id} />
         {conversation.profile && <span className="muted">{conversation.profile.name}</span>}
         {conversation.channel && <span className="muted conversation-origin"><ChannelOrigin conversation={conversation} full /></span>}
         {conversation.forkedFromId && <ForkOrigin id={conversation.forkedFromId} />}
         {conversation.source && <span className="muted conversation-origin">{tr('ConversationView.investigate', { value1: conversation.source.name, value2: <SourceLink source={conversation.source} /> })}</span>}
         {conversation.autoInvestigationId && conversation.source && !archived && <SourceTaskDraftLink key={id} id={id} source={conversation.source} />}
         {conversation.routineId && (
-          <span className="muted conversation-origin">{tr('ConversationView.fromRoutine', { value1: routine ? `「${routine.title}」` : '', value2: <button type="button" className="link-button" onClick={() => setRoutinesOpen(true, 'routines')}>{t('ConversationView.backToRoutine')}</button> })}</span>
+          <span className="muted conversation-origin">
+            {tr('ConversationView.fromRoutine', { value1: routine ? t('labels.quoted', { text: routine.title }) : '', value2: <button type="button" className="link-button" onClick={() => setRoutinesOpen(true, 'routines')}>{t('ConversationView.backToRoutine')}</button> })}
+            {routine && <> · <button type="button" className="link-button" onClick={() => setHandoffOpen(true)}>{t('ConversationHandoff.handoff')}</button></>}
+          </span>
         )}
         {conversation.discussionId && (
-          <span className="muted conversation-origin" title={t('ConversationView.messagesSentHereGoOnlyToThisMember')}>{tr('ConversationView.memberOfGroupChat', { value1: discussion ? `「${discussion.title}」` : '', value2: <button type="button" className="link-button" onClick={() => conversation.discussionId && selectDiscussion(conversation.discussionId)}>{t('ConversationView.backToGroupChat')}</button> })}</span>
+          <span className="muted conversation-origin" title={t('ConversationView.messagesSentHereGoOnlyToThisMember')}>{tr('ConversationView.memberOfGroupChat', { value1: discussion ? t('labels.quoted', { text: discussion.title }) : '', value2: <button type="button" className="link-button" onClick={() => conversation.discussionId && selectDiscussion(conversation.discussionId)}>{t('ConversationView.backToGroupChat')}</button> })}</span>
         )}
       </div>
       <div className="toolbar">
@@ -191,8 +199,9 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
       </div>
     </header>
     <div className="terminal-body">
-      <ConversationChat conversation={conversation} onHandoff={conversation.discussionId || conversation.parentConversationId ? undefined : openHandoff} />
+      <ConversationChat conversation={conversation} onHandoff={conversation.discussionId || conversation.parentConversationId || conversation.profile || conversation.helperOf ? undefined : openHandoff} />
     </div>
+    {handoffOpen && routine && <ConversationHandoffDialog conversation={conversation} routine={routine} onClose={() => setHandoffOpen(false)} />}
     {dropping && <div className="split-drop" aria-hidden="true"><SplitIcon /><strong>{t('ConversationView.releaseToOpenInARightSplitPane')}</strong></div>}
   </section>
   if (pane) return view

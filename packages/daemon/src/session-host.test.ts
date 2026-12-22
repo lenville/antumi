@@ -379,7 +379,11 @@ describe('retiring for an update', () => {
   it('says what it is, refuses while anything runs, and leaves once nothing does', async () => {
     const leave = vi.fn()
     const { host, until, stdout, exited } = pipeHost({ version: '9.9.9', leave })
-    expect(host.handlers.info({})).toEqual({ version: '9.9.9', pid: process.pid, features: ['agent-cli-maintenance', 'clean-pipe', 'unset-env'] })
+    const info = await host.handlers.info({})
+    expect(info).toMatchObject({ version: '9.9.9', pid: process.pid, features: ['agent-cli-maintenance', 'clean-pipe', 'unset-env'] })
+    expect(typeof info.executable).toBe('string')
+    expect(info.executable?.length).toBeGreaterThan(0)
+    expect(typeof info.inode).toBe('string')
     const keep = `process.stdout.write('ready'); setTimeout(() => {}, 20_000)`
     const owner = 'conversation:11111111-1111-4111-8111-111111111111'
     const agent = host.handlers.spawnPipe({ command: process.execPath, args: ['-e', keep], cwd: process.cwd(), env: { ANTUMI_OWNER: owner } }).sessionId
@@ -482,5 +486,85 @@ describe('proxy launch environment', () => {
     expect(callbacks.env.has('npm_config_proxy')).toBe(false)
     if (process.platform !== 'win32') expect(callbacks.env.has('http_proxy')).toBe(false)
     callbacks.exit({ exitCode: 0 })
+  })
+})
+
+describe('PTY UTF-8 locale fallback', () => {
+  const localeKeys = ['LANG', 'LC_ALL', 'LC_CTYPE'] as const
+
+  function withLocaleEnv(values: Partial<Record<(typeof localeKeys)[number], string>>, run: () => void): void {
+    const saved = Object.fromEntries(localeKeys.map((key) => [key, process.env[key]]))
+    try {
+      for (const key of localeKeys) {
+        if (values[key] === undefined) delete process.env[key]
+        else process.env[key] = values[key]
+      }
+      run()
+    } finally {
+      for (const key of localeKeys) {
+        if (saved[key] === undefined) delete process.env[key]
+        else process.env[key] = saved[key]
+      }
+    }
+  }
+
+  it.skipIf(process.platform === 'win32')('sets a UTF-8 LANG when neither the daemon nor the launch specifies a non-C locale', () => {
+    const expected = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8'
+    for (const daemonLocale of [{}, { LANG: '' }, { LANG: 'C' }, { LANG: 'POSIX' }]) {
+      withLocaleEnv(daemonLocale, () => {
+        const host = createSessionHost(() => {})
+        host.handlers.spawn({ command: process.execPath, args: [], cwd: process.cwd(), env: {}, cols: 80, rows: 24 })
+        expect(callbacks.env.get('LANG')).toBe(expected)
+        callbacks.exit({ exitCode: 0 })
+      })
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')('preserves daemon locale when launch omits LANG, and honours explicit launch LANG or unsetEnv', () => {
+    const expected = process.platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8'
+    withLocaleEnv({ LANG: 'zh_CN.UTF-8' }, () => {
+      const host = createSessionHost(() => {})
+      host.handlers.spawn({ command: process.execPath, args: [], cwd: process.cwd(), env: { COLORTERM: 'truecolor' }, cols: 80, rows: 24 })
+      expect(callbacks.env.get('LANG')).toBe('zh_CN.UTF-8')
+      callbacks.exit({ exitCode: 0 })
+    })
+    withLocaleEnv({ LC_ALL: 'C' }, () => {
+      const host = createSessionHost(() => {})
+      host.handlers.spawn({ command: process.execPath, args: [], cwd: process.cwd(), env: {}, cols: 80, rows: 24 })
+      expect(callbacks.env.get('LC_ALL')).toBe('C')
+      expect(callbacks.env.has('LANG')).toBe(false)
+      callbacks.exit({ exitCode: 0 })
+    })
+    withLocaleEnv({}, () => {
+      const host = createSessionHost(() => {})
+      host.handlers.spawn({ command: process.execPath, args: [], cwd: process.cwd(), env: { LC_CTYPE: 'UTF-8' }, cols: 80, rows: 24 })
+      expect(callbacks.env.get('LC_CTYPE')).toBe('UTF-8')
+      expect(callbacks.env.has('LANG')).toBe(false)
+      callbacks.exit({ exitCode: 0 })
+    })
+    for (const explicit of ['C', 'POSIX', '']) {
+      withLocaleEnv({}, () => {
+        const host = createSessionHost(() => {})
+        host.handlers.spawn({ command: process.execPath, args: [], cwd: process.cwd(), env: { LANG: explicit }, cols: 80, rows: 24 })
+        expect(callbacks.env.get('LANG')).toBe(explicit)
+        callbacks.exit({ exitCode: 0 })
+      })
+    }
+    withLocaleEnv({ LANG: 'zh_CN.UTF-8' }, () => {
+      const host = createSessionHost(() => {})
+      host.handlers.spawn({ command: process.execPath, args: [], cwd: process.cwd(), env: {}, unsetEnv: ['LANG'], cols: 80, rows: 24 })
+      expect(callbacks.env.has('LANG')).toBe(false)
+      callbacks.exit({ exitCode: 0 })
+
+      host.handlers.spawn({ command: process.execPath, args: [], cwd: process.cwd(), env: { LANG: 'ja_JP.UTF-8' }, unsetEnv: ['LANG'], cols: 80, rows: 24 })
+      expect(callbacks.env.get('LANG')).toBe('ja_JP.UTF-8')
+      callbacks.exit({ exitCode: 0 })
+    })
+    withLocaleEnv({}, () => {
+      const host = createSessionHost(() => {})
+      host.handlers.spawn({ command: process.execPath, args: [], cwd: process.cwd(), env: {}, unsetEnv: ['HTTP_PROXY'], cols: 80, rows: 24 })
+      expect(callbacks.env.get('LANG')).toBe(expected)
+      callbacks.exit({ exitCode: 0 })
+    })
   })
 })

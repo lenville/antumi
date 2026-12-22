@@ -2,11 +2,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { AGENT_KINDS, agentDescriptor, createRpcClient, Routine, rpcSchemas, type ChatCatalog, type RpcConnection } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, createRpcClient, Routine, rpcSchemas, AgentProfile, Squad, type ChatCatalog, type RpcConnection } from '@antumi/protocol'
 import { routineCopySeed } from '../configuration-copy'
 import { useCore } from '../core-store'
 import { usePreferences } from '../preferences'
 import { ROUTINE_TEMPLATES } from '../routine-templates'
+import { filterPickerOptions } from './ChatPicker'
 import { RoutineEditor } from './RoutineEditor'
 
 const captured = vi.hoisted(() => ({ nodes: [] as { type: unknown; props: Record<string, unknown> }[] }))
@@ -65,10 +66,10 @@ const cronRoutine = Routine.parse({
 
 let sent: Array<{ id: number; method: string; params: unknown }> = []
 
-function connect() {
+function connect(extra: readonly string[] = []) {
   sent = []
   const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
-  const rpc: RpcConnection = { ...client, features: ['routines', 'routine-cron', 'routine-conversation-mode', 'provider-selection-v2', 'chat-options'], close: () => {}, closed: new Promise(() => {}) }
+  const rpc: RpcConnection = { ...client, features: ['routines', 'routine-cron', 'routine-conversation-mode', 'provider-selection-v2', 'chat-options', ...extra], close: () => {}, closed: new Promise(() => {}) }
   useCore.setState({ rpc, connection: 'connected' })
 }
 
@@ -102,6 +103,26 @@ const catalogWith = (...models: { id: string; efforts: string[] }[]): ChatCatalo
   models: models.map((model, index) => ({ ...model, label: model.id, description: null, isDefault: index === 0 }))
 })
 const firstInstalled = AGENT_KINDS.find((kind) => agentDescriptor(kind).capabilities.unattended) ?? 'claude'
+
+// A saved developer and a team, the kinds of entry the handoff picker lists (feature routine-handoff).
+const developer = AgentProfile.parse({
+  id: id(3), name: '后端开发', agent: 'codex', capability: 'develop', archivedAt: null, createdAt: 0, updatedAt: 0
+})
+const team = Squad.parse({
+  id: id(4), name: '修复小队', archivedAt: null, createdAt: 0, updatedAt: 0,
+  members: [
+    { id: id(5), name: '队长', agent: 'claude', capability: 'readOnly' },
+    { id: id(6), name: '开发', agent: 'codex', capability: 'develop' }
+  ],
+  leaderId: id(5)
+})
+const handoffRoutine = Routine.parse({
+  id: id(7), title: '每日代码审查', enabled: false,
+  schedule: { kind: 'daily', time: '16:00' },
+  target: { kind: 'new', agent: 'codex', projectPaths: ['/work/app'], text: '审查最近提交' },
+  handoff: { kind: 'agent', agent: 'codex', instruction: '修复审查发现的问题' },
+  nextRunAt: null, lastFiredAt: null, unread: 0, lastRun: null, createdAt: 1, updatedAt: 2
+})
 
 beforeEach(() => {
   useCore.setState(useCore.getInitialState(), true)
@@ -195,4 +216,31 @@ it('drops a copied routine effort its model no longer takes', () => {
   catalogs.value = catalogWith({ id: 'gpt-5', efforts: ['low'] })
   render(copyWith({ model: 'gpt-5', effort: 'high' }))
   expect(createdParams().target).not.toHaveProperty('effort')
+})
+
+it('searches the handoff target over saved agents, bare agents and teams', () => {
+  connect(['routine-handoff', 'routine-profiles'])
+  useCore.setState({ agentProfiles: { [developer.id]: developer }, squads: { [team.id]: team } })
+  captured.nodes = []
+  renderToStaticMarkup(createElement(RoutineEditor, { routine: handoffRoutine, seed: null, onClose: vi.fn() }))
+
+  const picker = node((props) => props.placeholder === '选择智能体或团队')
+  expect(picker.search).toEqual({ label: '搜索智能体或团队', empty: '没有匹配的智能体或团队' })
+  const options = picker.options as readonly { value: string; label: string }[]
+  const labels = options.map((option) => option.label)
+  expect(labels).toContain('后端开发')
+  expect(labels).toContain('修复小队')
+  expect(filterPickerOptions(options, '修复').map((option) => option.value)).toEqual([`squad:${team.id}`])
+  expect(filterPickerOptions(options, '后端').map((option) => option.label)).toContain('后端开发')
+  expect(filterPickerOptions(options, '找不到的名字')).toEqual([])
+})
+
+it('searches the runner picker over saved agents and bare agents', () => {
+  connect(['routine-profiles'])
+  useCore.setState({ agentProfiles: { [developer.id]: developer } })
+  render()
+  const picker = node((props) => props.placeholder === '由谁执行')
+  expect(picker.search).toEqual({ label: '搜索智能体', empty: '没有匹配的智能体' })
+  const options = picker.options as readonly { value: string; label: string }[]
+  expect(filterPickerOptions(options, '后端').map((option) => option.label)).toContain('后端开发')
 })

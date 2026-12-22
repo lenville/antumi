@@ -284,6 +284,14 @@ describe('a long paste kept as a file', () => {
     expect(mentionText(pasted, 'codex')).toBe(pasted.path)
     expect(mentionText({ ...pasted, path: '/Users/Jo Doe/p.txt' }, 'claude')).toBe('`/Users/Jo Doe/p.txt`')
   })
+
+  it('is named for the item a plugin gave, and still goes as a path', () => {
+    const given: MentionTarget = { ...pasted, pasted: { lines: 4, origin: { plugin: 'acme.track', title: 'PROJ-1 Fix search', source: 'issues', item: 'PROJ-1' } } }
+    expect(mentionLabel(given)).toBe('PROJ-1 Fix search')
+    expect(mentionText(given, 'claude')).toBe(pasted.path)
+    const written = writeMentionedText(readMentionedText(`see ${given.path}`, [{ start: 4, end: 4 + given.path.length, target: given }]), 'claude')
+    expect(written.references[0]?.target).toEqual(given)
+  })
 })
 
 it('keeps the exact team identity through serialization and draft restore', () => {

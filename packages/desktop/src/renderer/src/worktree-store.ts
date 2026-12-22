@@ -45,8 +45,8 @@ export function startWorktreeUpdates(): void {
   setInterval(() => refreshWorktrees(0), REFRESH_MS)
 }
 
-export async function cleanWorktrees(paths: readonly string[]): Promise<WorktreeCleanResult[] | null> {
-  const results = await perform((rpc) => rpc.call('worktrees.clean', { paths: [...paths] }))
+export async function cleanWorktrees(paths: readonly string[], deleteBranch = false): Promise<WorktreeCleanResult[] | null> {
+  const results = await perform((rpc) => rpc.call('worktrees.clean', { paths: [...paths], ...(deleteBranch && rpc.features.includes('worktree-branch-clean') ? { deleteBranch } : {}) }))
   await load()
   return results
 }

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { Rejection } from './rejection'
 import type { TaskCreationLink } from './task-store'
-import { AutoInvestigationConfig, AutoInvestigationRun, SourceId, SourceTaskDraft } from '@antumi/protocol'
+import { AutoInvestigationConfig, AutoInvestigationRun, SourceId, SourceTaskDraft, Squad } from '@antumi/protocol'
 import { SourceRunFacts } from './source-run-reconcile'
 
 export const InvestigationSettings = z.object({
@@ -13,6 +13,8 @@ export const InvestigationSettings = z.object({
 export type InvestigationSettings = z.infer<typeof InvestigationSettings>
 export const InvestigationRun = AutoInvestigationRun.extend({
   taskDraft: SourceTaskDraft.optional(),
+  // Freeze the team at claim so a retry or approval keeps the same leader and roster.
+  squad: Squad.optional(),
   issueTypeId: z.string().optional(),
   binding: z.string(), scope: z.string(), config: AutoInvestigationConfig.nullable(),
   submitted: z.boolean(), imagesPending: z.boolean().default(false), aliases: z.array(z.string()).default([]),

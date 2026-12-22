@@ -1,16 +1,18 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject, type HTMLAttributes } from 'react'
 import type { EditorView } from '@codemirror/view'
-import { forChannels, canDelegate, takesWork } from '@antumi/protocol'
-import type { AgentKind, AgentProfile, DelegationTarget, SquadCallTarget, ProjectFileMatch, RpcParams } from '@antumi/protocol'
+import { agentDescriptor, forChannels, canDelegate, takesWork, PluginMentionResolved, PluginMentionResults } from '@antumi/protocol'
+import type { AgentKind, AgentProfile, DelegationTarget, SquadCallTarget, PluginMentionItem, ProjectFileMatch, RpcParams } from '@antumi/protocol'
 import { ALL_GROUPS, type GroupFilter } from '../agent-groups'
 import { useCore, useFileMentionsSupported } from '../core-store'
+import { attachPluginText } from '../composer-files'
+import { isPluginMentionGroup, pluginMentionOrigin, pluginMentionResolve, pluginMentionSearch, pluginMentionTabs, type PluginMentionTab } from '../plugin-mention-sources'
 import { fileTarget, insertMention, matchConversations, matchProjects, matchesMentionAgent, mentionAgentQuery, mentionGroupName, mentionQuery, partitionMentionAgents, placeMention, type MentionAgentItem, type MentionedText, type MentionTarget } from '../chat-mentions'
 import type { SetText } from './ChatMentionField'
 import { projectName } from './ProjectPicker'
 import { baseName } from '../file-tree-rows'
 import { AgentAvatar } from './AgentAvatar'
-import { AgentIcon, ChatIcon, FolderIcon, SquadIcon } from './icons'
+import { AgentIcon, ChatIcon, FolderIcon, PuzzleIcon, SquadIcon } from './icons'
 import { FileTypeIcon } from './FileTypeIcon'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { agentLabel } from '../labels'
@@ -21,6 +23,8 @@ import './chat-mention-menu.css'
 
 // Long enough that a word typed at speed asks once.
 const SEARCH_DELAY_MS = 80
+// A plugin's search can start its process: a little longer, so a word typed at speed asks once.
+const PLUGIN_SEARCH_DELAY_MS = 200
 
 type InputProps = Pick<HTMLAttributes<HTMLDivElement>, 'aria-autocomplete' | 'aria-expanded' | 'aria-controls' | 'aria-activedescendant'> & {
   input: RefObject<EditorView | null>
@@ -28,8 +32,11 @@ type InputProps = Pick<HTMLAttributes<HTMLDivElement>, 'aria-autocomplete' | 'ar
 }
 
 // `opens`: what Tab puts after the @ to look inside a folder, its path under its project.
-type MentionGroup = 'files' | 'projects' | 'profiles' | 'conversations' | 'squads'
-type MentionEntry = { key: string; group: MentionGroup; target: MentionTarget | null; name: string; detail: string; opens: string | null; icon: ReactNode; disabled?: boolean; section?: string; badge?: string }
+type BuiltInGroup = 'files' | 'projects' | 'profiles' | 'conversations' | 'squads'
+// A plugin's source is a category of its own, `plugin:<plugin>:<source>`.
+type MentionGroup = BuiltInGroup | `plugin:${string}`
+type PluginPick = { tab: PluginMentionTab; item: PluginMentionItem }
+type MentionEntry = { key: string; group: MentionGroup; plugin?: PluginPick; target: MentionTarget | null; name: string; detail: string; opens: string | null; icon: ReactNode; disabled?: boolean; section?: string; badge?: string }
 type MentionSectionGroup = { id: string; label: string; rows: { entry: MentionEntry; index: number }[] }
 const NO_FILES: readonly ProjectFileMatch[] = []
 const NO_TARGETS: readonly DelegationTarget[] = []
@@ -127,12 +134,17 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   const agentGroups = useCore((s) => s.agentGroups)
   const conversation = useCore((s) => conversationId ? s.conversations[conversationId] : null)
   const tasks = useCore((state) => state.tasks)
-  const draftSupported = Boolean(draft && rpc?.features.includes('draft-mention-targets'))
+  const draftSupported = Boolean(draft && agent && agentDescriptor(agent).capabilities.antumiMcp !== false && rpc?.features.includes('draft-mention-targets'))
   const eligible = conversation ? canDelegate(conversation, Boolean(conversation.taskId && tasks[conversation.taskId]?.squadId), conversation.profile ? profiles[conversation.profile.id] ?? null : null) : draftSupported
   const delegates = Boolean(rpc?.features.includes('agent-profiles') && eligible)
   const teamsSupported = Boolean(rpc?.features.includes('squad-calls') && eligible)
   const directSupported = delegates && Boolean(rpc?.features.includes('direct-agent-calls'))
-  const supported = (fileMentions || references || delegates || teamsSupported) && agent !== null
+  // Each `@` source of an enabled plugin is a category of its own, after the built-in ones. Picking one
+  // of its items attaches its text as pasted text, which a core without pasted text cannot keep.
+  const pluginsList = useCore((s) => s.plugins)
+  const pluginsOn = Boolean(rpc?.features.includes('plugin-mentions') && rpc.features.includes('pasted-text'))
+  const pluginTabs = useMemo(() => pluginsOn ? pluginMentionTabs(pluginsList, getLanguage()) : [], [pluginsOn, pluginsList, getLanguage()])
+  const supported = (fileMentions || references || delegates || teamsSupported || pluginTabs.length > 0) && agent !== null
   const draftProfileId = draft?.profileId
   const draftMode = draft?.permissionMode
   const draftBypass = draft?.allowBypass
@@ -160,7 +172,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   )
   const baseProfileSections = useMemo(
     () => partitionMentionAgents(callable, direct, agentGroups, { ungrouped: t('AgentGroups.ungrouped'), engine: t('AgentProfiles.engine') }),
-    [callable, direct, agentGroups, getLocale()]
+    [callable, direct, agentGroups, getLanguage()]
   )
   const groupedProfiles = baseProfileSections.some((section) => section.label !== null)
   const searchableGroupNames = useMemo(
@@ -264,7 +276,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
         .filter((entry) => matchesMentionAgent(entry.item.name, mentionGroupName(section), query))
         .map((entry) => toEntry(entry, section.label))
     }))
-  }, [baseProfileSections, query, targets, display, now, getLocale()])
+  }, [baseProfileSections, query, targets, display, now, getLanguage()])
 
   const entries = useMemo(() => {
     if (query === null) return { profiles: [], files: [], projects: [], conversations: [], squads: [] }
@@ -290,19 +302,52 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
       name: entry.squad.name, disabled: entry.reason !== null, detail: entry.reason ?? [entry.squad.description, entry.squad.members.map((member) => [member.name, delegationQuotaText(entry.quotas.find((quota) => quota.memberId === member.id)?.quota ?? { state: 'unknown', window: null, stale: false }, display, now)].filter(Boolean).join(' ')).join(' · ')].filter(Boolean).join(' · '), opens: null, icon: <SquadIcon />
     })) : []
     return { profiles: profileRows, files: fileRows, projects: projectRows, conversations: conversationRows, squads: squadRows }
-  }, [profileSections, teams, teamsSupported, query, files, projects, cwd, rootsKey, roots.length, display, now, conversations, conversationId, references, dark, getLocale()])
+  }, [profileSections, teams, teamsSupported, query, files, projects, cwd, rootsKey, roots.length, display, now, conversations, conversationId, references, dark, getLanguage()])
   const targetsLoading = asking && targetResult?.key !== targetKey
-  const tabs: { id: MentionGroup; label: string; loading: boolean }[] = [
-    ...(delegates ? [{ id: 'profiles' as const, label: t('AgentProfiles.title'), loading: targetsLoading && (directSupported || draftSupported) }] : []),
-    ...(teamsSupported ? [{ id: 'squads' as const, label: t('TeamCalls.title'), loading: targetsLoading }] : []),
-    { id: 'files', label: t('ChatMentionMenu.files'), loading: filesLoading },
-    { id: 'projects', label: t('ChatMentionMenu.projects'), loading: projects === null },
-    ...(references ? [{ id: 'conversations' as const, label: t('ChatMentionMenu.conversations'), loading: false }] : [])
+  const [pluginResult, setPluginResult] = useState<{ key: string; items: readonly PluginMentionItem[]; error: string | null } | null>(null)
+  const pluginKeyOf = (tab: PluginMentionTab) => query === null ? null : `${tab.group}\0${conversationId ?? ''}\0${query}`
+  const pluginAnswer = (tab: PluginMentionTab) => pluginResult !== null && pluginResult.key === pluginKeyOf(tab) ? pluginResult : null
+  const tabs: { id: MentionGroup; label: string; loading: boolean; count: number | null; owner?: string }[] = [
+    ...(delegates ? [{ id: 'profiles' as const, label: t('AgentProfiles.title'), loading: targetsLoading && (directSupported || draftSupported), count: entries.profiles.length }] : []),
+    ...(teamsSupported ? [{ id: 'squads' as const, label: t('TeamCalls.title'), loading: targetsLoading, count: entries.squads.length }] : []),
+    { id: 'files', label: t('ChatMentionMenu.files'), loading: filesLoading, count: entries.files.length },
+    { id: 'projects', label: t('ChatMentionMenu.projects'), loading: projects === null, count: entries.projects.length },
+    ...(references ? [{ id: 'conversations' as const, label: t('ChatMentionMenu.conversations'), loading: false, count: entries.conversations.length }] : []),
+    // Only the one being looked at is searched, so the others show no count.
+    ...pluginTabs.map((tab) => {
+      const answer = pluginAnswer(tab)
+      return { id: tab.group, label: tab.label, owner: tab.pluginName, loading: group === tab.group && answer === null, count: answer && !answer.error ? answer.items.length : null }
+    })
   ]
-  const preferred: MentionGroup = delegates && (callable.length || direct.length || targetsLoading) ? 'profiles' : rootsKey ? 'files' : 'projects'
+  const preferred: BuiltInGroup = delegates && (callable.length || direct.length || targetsLoading) ? 'profiles' : rootsKey ? 'files' : 'projects'
   // Until the user picks a category, one with something for what they typed rather than an empty one.
-  const fallback = !query || entries[preferred].length > 0 ? preferred : tabs.find((tab) => entries[tab.id].length > 0)?.id ?? preferred
+  const fallback = !query || entries[preferred].length > 0 ? preferred : tabs.find((tab) => !isPluginMentionGroup(tab.id) && entries[tab.id].length > 0)?.id ?? preferred
   const selectedGroup = tabs.some((tab) => tab.id === group) && group !== null ? group : fallback
+  const activePlugin = pluginTabs.find((tab) => tab.group === selectedGroup) ?? null
+  const activeAnswer = activePlugin ? pluginAnswer(activePlugin) : null
+  const searchKey = activePlugin ? pluginKeyOf(activePlugin) : null
+  useEffect(() => {
+    if (suppressed || !activePlugin || searchKey === null || query === null || !rpc) return
+    let current = true
+    // A newer word supersedes an older one: its answer is dropped, and core drops one not yet started.
+    const timer = setTimeout(() => {
+      rpc.call('plugins.mention', pluginMentionSearch(activePlugin, query, conversationId, getLanguage())).then((answer) => {
+        if (!current) return
+        const results = PluginMentionResults.safeParse(answer)
+        setPluginResult({ key: searchKey, items: results.success ? results.data.items : [], error: results.success ? null : t('PluginMention.badAnswer') })
+      }, (error: unknown) => {
+        if (current) setPluginResult({ key: searchKey, items: [], error: error instanceof Error ? error.message : String(error) })
+      })
+    }, PLUGIN_SEARCH_DELAY_MS)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
+  }, [suppressed, activePlugin, searchKey, query, rpc, conversationId])
+  const pluginRows = useMemo(() => activePlugin && activeAnswer ? activeAnswer.items.map((item): MentionEntry => ({
+    key: `${activePlugin.group}:${item.id}`, group: activePlugin.group, plugin: { tab: activePlugin, item }, target: null,
+    name: item.title, detail: item.subtitle ?? '', opens: null, icon: <PuzzleIcon />
+  })) : [], [activePlugin, activeAnswer])
   const showGroupFilter = selectedGroup === 'profiles' && groupedProfiles && baseProfileSections.length > 1
   const activeAgentGroup = showGroupFilter && baseProfileSections.some((section) => section.id === agentGroupFilter) ? agentGroupFilter : ALL_GROUPS
   const groupFilters = showGroupFilter
@@ -313,7 +358,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     : []
   const { shown, shownSections } = useMemo<{ shown: MentionEntry[]; shownSections: MentionSectionGroup[] | null }>(() => {
     if (selectedGroup !== 'profiles' || !groupedProfiles) {
-      return { shown: entries[selectedGroup], shownSections: null }
+      return { shown: isPluginMentionGroup(selectedGroup) ? pluginRows : entries[selectedGroup], shownSections: null }
     }
     if (activeAgentGroup !== ALL_GROUPS) {
       return {
@@ -337,11 +382,12 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
       })
     }))
     return { shown: flat, shownSections: sections }
-  }, [selectedGroup, groupedProfiles, entries, activeAgentGroup, profileSections])
+  }, [selectedGroup, groupedProfiles, entries, activeAgentGroup, profileSections, pluginRows])
   const loading = tabs.find((tab) => tab.id === selectedGroup)?.loading ?? false
   const open = !suppressed && range !== null && text !== closedAt
   const active = Math.min(highlight, Math.max(0, shown.length - 1))
   useEffect(() => setHighlight(0), [query])
+  useEffect(() => { setResolveError(null) }, [query, selectedGroup])
   useEffect(() => {
     if (query !== null) return
     setGroup(null)
@@ -349,8 +395,42 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     setClosedAt(null)
   }, [query])
 
+  const latest = useRef({ value, caret })
+  latest.current = { value, caret }
+  const [resolving, setResolving] = useState<string | null>(null)
+  const [resolveError, setResolveError] = useState<{ key: string; message: string } | null>(null)
+  // The item's text comes from the plugin and goes in as pasted text. Until it does the composer is
+  // untouched; if it fails the menu says why and the @word stays to try again.
+  const pickPluginItem = async (picked: PluginPick, key: string, at: typeof range) => {
+    if (!rpc || !at || resolving !== null) return
+    const textAtPick = value.text
+    setResolving(key)
+    setResolveError(null)
+    try {
+      const resolved = PluginMentionResolved.safeParse(await rpc.call('plugins.mention', pluginMentionResolve(picked.tab, picked.item, conversationId, getLanguage())))
+      if (!resolved.success) throw new Error(t('PluginMention.badAnswer'))
+      const target = await attachPluginText(conversationId ?? null, resolved.data.text, pluginMentionOrigin(picked.tab, picked.item, resolved.data))
+      if (!target) throw new Error(t('PluginMention.notKept'))
+      // Typing went on meanwhile: the pick goes where the @word is now, or nowhere if it is gone.
+      const now = latest.current
+      const where = now.value.text === textAtPick ? at : mentionQuery(now.value.text, Math.min(now.caret, now.value.text.length), now.value.mentions)
+      if (!where) return
+      const next = placeMention(now.value, where, target)
+      placed.current = next.caret
+      setValue(next.value)
+    } catch (error) {
+      setResolveError({ key, message: t('PluginMention.resolveFailed', { title: picked.item.title, error: error instanceof Error ? error.message : String(error) }) })
+    } finally {
+      setResolving(null)
+    }
+  }
+
   const pick = (entry: MentionEntry, tab: boolean) => {
     if (!range || entry.disabled) return
+    if (entry.plugin) {
+      void pickPluginItem(entry.plugin, entry.key, range)
+      return
+    }
     const placeCaret = (nextText: string, nextCaret: number, update: () => void) => {
       if (nextText === text) {
         input.current?.dispatch({ selection: { anchor: nextCaret } })
@@ -434,8 +514,8 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     <div className="menu menu-up chat-mention-menu">
       <div className="chat-mention-tabs" role="tablist" aria-label={t('ChatMentionMenu.categories')}>
         {tabs.map((tab, index) => <button key={tab.id} type="button" role="tab" id={tabId(tab.id)} aria-selected={selectedGroup === tab.id} aria-controls={`${listId}-panel`} tabIndex={selectedGroup === tab.id ? 0 : -1}
-          onMouseDown={(event) => event.preventDefault()} onClick={() => { chooseGroup(tab.id); input.current?.focus() }} onKeyDown={(event) => tabKeyDown(event, index)}>
-          {tab.label}<span className="chat-mention-count" title={t('ChatMentionMenu.matchingResults')}>{tab.loading ? '…' : entries[tab.id].length}</span>
+          onMouseDown={(event) => event.preventDefault()} onClick={(event) => { chooseGroup(tab.id); event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' }); input.current?.focus() }} onKeyDown={(event) => tabKeyDown(event, index)}>
+          {tab.label}{tab.owner && <span className="chat-mention-tab-owner">{tab.owner}</span>}{(tab.loading || tab.count !== null) && <span className="chat-mention-count" title={t('ChatMentionMenu.matchingResults')}>{tab.loading ? '…' : tab.count}</span>}
         </button>)}
       </div>
       {showGroupFilter && (
@@ -476,7 +556,9 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
               ))
             : shown.map((entry, index) => <MentionOption key={entry.key} entry={entry} id={optionId(index)} active={index === active} onHover={() => setHighlight(index)} onPick={() => pick(entry, false)} />)}
         </ul>
-        {shown.length === 0 && <p className="chat-mention-empty" role="status">{loading ? t('ChatMentionMenu.searching') : selectedGroup === 'files' && !rootsKey ? t('ChatMentionMenu.noProject') : selectedGroup === 'profiles' && !query ? t('AgentProfiles.noAvailable') : t('ChatMentionMenu.noMatches')}</p>}
+        {resolving !== null && <p className="chat-mention-empty" role="status">{t('PluginMention.resolving')}</p>}
+        {resolveError && <p className="chat-mention-empty chat-mention-quiet" role="status">{resolveError.message}</p>}
+        {shown.length === 0 && <p className="chat-mention-empty" role="status">{loading ? t('ChatMentionMenu.searching') : activeAnswer?.error ? activeAnswer.error : selectedGroup === 'files' && !rootsKey ? t('ChatMentionMenu.noProject') : selectedGroup === 'profiles' && !query ? t('AgentProfiles.noAvailable') : t('ChatMentionMenu.noMatches')}</p>}
       </div>
       <div className="chat-mention-keys" aria-hidden="true">{tr('ChatMentionMenu.navigateReferenceOpenFolderClose', { value1: <kbd>↑↓</kbd>, value2: <kbd>Enter</kbd>, value3: <kbd>Tab</kbd>, value4: <kbd>Esc</kbd>, value5: <kbd>←→</kbd> })}</div>
     </div>

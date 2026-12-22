@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
-import { Archive, MessageSquare, Search, SquarePen, Trash2, X } from 'lucide-react-native'
+import { Archive, MessageSquare, Pin, Search, SquarePen, Trash2, X } from 'lucide-react-native'
 import type { Conversation } from '@antumi/protocol'
 import { canArchiveConversation, canManageConversation } from '../conversation-actions'
 import { listedProjects } from '../conversation-projects'
@@ -11,17 +11,19 @@ import { ConversationSwipe, type SwipeAction } from '../components/conversation-
 import { ProjectFilter } from '../components/project-filter'
 import { Sheet } from '../components/sheet'
 import { UpdateBanner } from '../components/update-banner'
-import { TabScreen, useTabShown } from '../components/tab-screen'
+import { TabScreen } from '../components/tab-screen'
 import { ActionToast, Button, EmptyState, IconButton, ListGroup, tap } from '../components/ui'
 import { NEEDS_YOU_HEIGHT, NeedsYouBar, useWaitingConversations } from '../components/waiting'
 import { locale, t } from '../i18n'
 import { push } from '../navigation'
-import { archiveConversation, deleteConversation, computerOf, refresh, searchConversations, unarchiveConversation, useSession } from '../session'
+import { useProjectFilter } from '../project-filter'
+import { archiveConversation, canOperate, deleteConversation, computerOf, refresh, searchConversations, setConversationPinned, unarchiveConversation, useSession } from '../session'
 import { radius, space, type, useTheme } from '../theme'
 import { groupedUnderRoutine } from '../routines'
 
-// Recent conversations shown at a time; scrolling to the bottom shows as many more.
-const RECENT = 50
+// Recent conversations shown at a time; scrolling to the bottom shows as many more. Kept short so
+// a tab first shown lays out a screenful, not fifty rows at once.
+const RECENT = 20
 // Running conversations shown before the rest fold behind a row.
 const RUNNING = 3
 
@@ -38,8 +40,8 @@ export function ConversationsScreen() {
   const access = welcome?.access
   const online = status === 'online'
   const supported = useSession((s) => s.welcome?.features.includes('mobile-conversation-actions') ?? false)
+  const pinSupported = useSession((s) => s.welcome?.features.includes('mobile-conversation-pin') ?? false)
   const waitingCount = useWaitingConversations().length
-  const shown = useTabShown('conversations')
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState('')
   const needle = query.trim()
@@ -58,14 +60,16 @@ export function ConversationsScreen() {
   }, [request])
   const search = result?.request === request ? result : null
   const snippets = search?.snippets
-  const [project, setProject] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [archived, setArchived] = useState<{ id: string; title: string } | null>(null)
   const selected = selectedId ? conversations[selectedId] : undefined
   const manageable = online && access === 'operate' && supported
-  const actionsFor = (conversation: Conversation) => manageable && canManageConversation(conversation)
-    ? () => { tap(); setSelectedId(conversation.id) } : undefined
+  const operate = canOperate()
+  const openActions = useCallback((conversation: Conversation) => {
+    tap()
+    setSelectedId(conversation.id)
+  }, [])
   const archive = async (conversation: Conversation) => {
     if (!canArchiveConversation(conversation)) {
       Alert.alert(t('archiveWhenIdle'))
@@ -81,6 +85,12 @@ export function ConversationsScreen() {
     const done = await archive(selected)
     setBusy(false)
     if (done) setSelectedId(null)
+  }
+  const togglePin = async () => {
+    if (!selected || busy) return
+    setBusy(true)
+    await setConversationPinned(selected.id, selected.pinnedAt == null)
+    setBusy(false)
   }
   const remove = (conversation: Conversation) => {
     const id = conversation.id
@@ -103,12 +113,14 @@ export function ConversationsScreen() {
   }, [archived])
   const dismissUndo = useCallback(() => setArchived(null), [])
   const [recentShown, setRecentShown] = useState(RECENT)
+  const [pinnedOpen, setPinnedOpen] = useState(true)
   const [runningOpen, setRunningOpen] = useState(false)
   // Managed members (delegated, squad, group chat) are listed only while they wait on the user.
   const visible = useMemo(() => Object.values(conversations).filter((conversation) =>
     isListedMobileConversation(conversation, conversation.taskId ? tasks[conversation.taskId]?.status : undefined)), [conversations, tasks])
   const routineIds = useMemo(() => new Set(routines?.map((routine) => routine.id)), [routines])
   const projects = useMemo(() => listedProjects(visible, tasks, locale), [visible, tasks])
+  const { project, setProject } = useProjectFilter('conversations', projects)
   const matching = useMemo(() => filterConversations(
     // A routine's runs are reached from the routine, unless a search looks for them.
     searching ? visible : visible.filter((conversation) => !groupedUnderRoutine(conversation, routineIds)),
@@ -132,7 +144,8 @@ export function ConversationsScreen() {
   const barShown = waitingCount > 0 && (scrolled || sections.waiting.length < waitingCount)
   const row = (conversation: Conversation) => (
     <ConversationSwipe key={conversation.id} actions={swipeFor(conversation)}>
-      <ConversationRow conversation={conversation} snippet={snippets?.get(conversation.id)} onLongPress={actionsFor(conversation)} ticking={shown} />
+      <ConversationRow conversation={conversation} snippet={snippets?.get(conversation.id)}
+        onActions={manageable && canManageConversation(conversation) ? openActions : undefined} operate={operate} />
     </ConversationSwipe>
   )
   const nothing = matching.length === 0 && online && (!searching || (search && !search.failed))
@@ -158,6 +171,7 @@ export function ConversationsScreen() {
     >
       {manageable && selected && canManageConversation(selected) ? (
         <Sheet title={selected.title || t('untitled')} onClose={() => { if (!busy) setSelectedId(null) }}>
+          {pinSupported ? <Button icon={Pin} label={t(selected.pinnedAt != null ? 'unpin' : 'pin')} disabled={busy} onPress={() => void togglePin()} /> : null}
           <Button icon={Archive} label={t('archiveConversation')} disabled={!canArchiveConversation(selected)} busy={busy} onPress={() => void archiveSelected()} />
           {!canArchiveConversation(selected) ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('archiveWhenIdle')}</Text> : null}
           <Button icon={Trash2} label={t('deleteConversation')} kind="danger" disabled={busy} onPress={() => remove(selected)} />
@@ -184,6 +198,12 @@ export function ConversationsScreen() {
         <View onLayout={({ nativeEvent: { layout } }) => setWaitingBottom(layout.y + layout.height)}>
           <ListGroup title={t('waiting')} count={sections.waiting.length}>{sections.waiting.map(row)}</ListGroup>
         </View>
+      ) : null}
+      {sections.pinned.length > 0 ? (
+        <ListGroup title={t('pinned')} count={sections.pinned.length}
+          disclosure={searching ? undefined : { expanded: pinnedOpen, onToggle: () => setPinnedOpen((open) => !open) }}>
+          {searching || pinnedOpen ? sections.pinned.map(row) : null}
+        </ListGroup>
       ) : null}
       {sections.running.length > 0 ? (
         <ListGroup title={t('stateWorking')} count={sections.running.length}>

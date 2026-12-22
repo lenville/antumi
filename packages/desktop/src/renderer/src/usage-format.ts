@@ -1,7 +1,8 @@
-import { getLocale, localized, t } from './i18n'
+import { getLanguage, localized, t } from './i18n'
 import { useEffect, useState } from 'react'
 import { tightestWindow, type AgentUsage, type GlobalResets, type ResetCreditOutcome, type UsageSubscription, type UsageWallet, type UsageWindow } from '@antumi/protocol'
 import type { Preferences } from './preferences'
+import { labelValue } from './text-punctuation'
 
 // How usage numbers read wherever they show: the status bar, and next to an agent being picked.
 
@@ -31,11 +32,11 @@ export function formatDuration(ms: number): string {
 
 export function formatClock(at: number, now: number): string {
   const date = new Date(at)
-  const time = date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  const time = date.toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit', hour12: false })
   if (date.toDateString() === new Date(now).toDateString()) {
     return t('usageFormat.today', { time: time })
   }
-  return `${date.toLocaleDateString(getLocale(), { weekday: 'short' })} ${time}`
+  return `${date.toLocaleDateString(getLanguage(), { weekday: 'short' })} ${time}`
 }
 
 export function windowLabel(window: UsageWindow): string {
@@ -101,7 +102,7 @@ export function subscriptionText(subscription: UsageSubscription): string {
     parts.push(t('AgentAccounts.subscriptionActive'))
   }
   if (subscription.endsAt !== null) {
-    parts.push(t('AgentAccounts.subscriptionEnds', { value1: new Date(subscription.endsAt).toLocaleDateString(getLocale(), { year: 'numeric', month: 'short', day: 'numeric' }) }))
+    parts.push(t('AgentAccounts.subscriptionEnds', { value1: new Date(subscription.endsAt).toLocaleDateString(getLanguage(), { year: 'numeric', month: 'short', day: 'numeric' }) }))
   }
   return parts.join(' · ')
 }
@@ -117,10 +118,11 @@ export function clearsText(clears: readonly UsageWindow['kind'][]): string {
 
 // Said before a reset is spent: it cannot be taken back, and windows with room left waste it.
 export function spendNote(usage: AgentUsage, clearing: readonly UsageWindow['kind'][]): string {
-  const clears = clearsText(clearing)
   const tightest = tightestWindow(usage.windows)
   const room = tightest && tightest.usedPercent < 100 ? t('usageFormat.quotaRemainsUsingTheCardAfterExhaustionOffers', { value1: 100 - Math.round(tightest.usedPercent) }) : ''
-  return t('usageFormat.useOneCardToImmediatelyThisCannotBe', { value1: clears || t('usageFormat.restoreQuota'), room: room })
+  const session = clearing.includes('session')
+  const weekly = clearing.includes('weekly')
+  return t('usageFormat.useOneCardToImmediatelyThisCannotBe', { clears: session && weekly ? 'both' : session ? 'session' : weekly ? 'weekly' : 'quota', room: room })
 }
 
 export const SPEND_OUTCOME_TEXT: Record<ResetCreditOutcome, string> = localized(() => ({
@@ -141,7 +143,7 @@ export function globalResetText(resets: GlobalResets, now: number): { upcoming: 
         : upcoming.resetType === 'reset' ? 'usageFormat.serviceWideResetAnnouncedPosted' : 'usageFormat.resetTypeUnknownAnnouncedPosted',
       { value1: upcoming.scheduledFor !== null && upcoming.scheduledFor > now ? t('usageFormat.expected', { value1: formatClock(upcoming.scheduledFor, now) }) : '', value2: ago(upcoming.at) })
       : null,
-    latest: latest ? `${latest.kind === 'banked' ? t('usageFormat.latestResetCardDistributionToAllPaidAccounts') : t('usageFormat.latestServiceWideReset')}：${ago(latest.at)}` : null,
+    latest: latest ? labelValue(latest.kind === 'banked' ? t('usageFormat.latestResetCardDistributionToAllPaidAccounts') : t('usageFormat.latestServiceWideReset'), ago(latest.at)) : null,
     chance: !upcoming && chance48h !== null ? t('usageFormat.aboutChanceOfAnotherResetWithin48Hours', { value1: Math.round(chance48h * 100) }) : null
   }
 }

@@ -13,6 +13,7 @@ for (const archive of archives) {
   try {
     await extractPlugin(await readFile(archive), directory)
     const manifest = await readManifest(directory, version)
+    if (!manifest.entry) { process.stdout.write(`${manifest.id}@${manifest.version}: ZIP validation passed; it has no backend to load.\n`); continue }
     const runtime = new PluginProcess(manifest, packagePath(directory, manifest.entry.main), {})
     try {
       const handshake = await runtime.call('handshake', { protocolVersion: 1 })

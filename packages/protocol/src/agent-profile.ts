@@ -5,6 +5,7 @@ import { ModelProviderId } from './model-provider'
 import { MAX_TASK_REPOS } from './task'
 import { UsageWindow } from './usage'
 import { CallerQuestion, MAX_CALLER_QUESTIONS } from './caller-question'
+import { ChatServiceTierId } from './chat'
 
 // The modes a developing profile may be set to work in when delegated to, least to most left to it.
 export const DELEGATION_MODES = ['ask', 'acceptEdits', 'auto', 'bypass'] as const
@@ -72,6 +73,37 @@ export const AgentProfileFields = z.object({
 })
 export type AgentProfileFields = z.input<typeof AgentProfileFields>
 
+// What a new agent is drafted from (agentProfiles.draft, feature agent-profile-draft): what the user
+// wants in their words, and the agents to ask in order, each with the model the user picked for its
+// small jobs and the provider it runs on; the first that takes quick requests answers.
+export const AgentProfileDraftAsk = z.object({
+  description: z.string().trim().min(1).max(2000),
+  agents: z.array(z.object({ agent: AgentKind, model: z.string().trim().min(1).max(200).optional(), modelProvider: ModelProviderId.nullable().optional() })).min(1).max(40)
+})
+export type AgentProfileDraftAsk = z.input<typeof AgentProfileDraftAsk>
+// A draft fills the form and nothing more: the user reviews it before anything is saved.
+export const AgentProfileDraft = AgentProfileFields.pick({ name: true, description: true, instructions: true, capability: true }).extend({
+  // The agent that answered and the model it answered on.
+  agent: AgentKind,
+  model: z.string().nullable()
+})
+export type AgentProfileDraft = z.infer<typeof AgentProfileDraft>
+
+// A Markdown file fetched from a link (agentProfiles.fetchMarkdown, feature agent-profile-markdown-url):
+// its text, the file name from the path and the https URL actually read once a page link is made raw.
+export const AgentProfileMarkdownFetch = z.object({ url: z.string().trim().min(1).max(2000) })
+export const AgentProfileMarkdownFetched = z.object({ text: z.string(), name: z.string().nullable(), url: z.string() })
+
+// The Markdown files under a GitHub folder or repository link (agentProfiles.listMarkdown, feature
+// agent-profile-markdown-folder), each with the raw link agentProfiles.fetchMarkdown reads. At most
+// MAX_LISTED_AGENT_MARKDOWN; truncated says there were more.
+export const MAX_LISTED_AGENT_MARKDOWN = 200
+export const AgentProfileMarkdownListing = z.object({
+  files: z.array(z.object({ path: z.string(), name: z.string(), url: z.string() })).max(MAX_LISTED_AGENT_MARKDOWN),
+  truncated: z.boolean()
+})
+export type AgentProfileMarkdownListing = z.infer<typeof AgentProfileMarkdownListing>
+
 // Whether an agent is set to answer from chat platforms alone.
 export function forChannels(profile: { audience?: 'user' | 'channels' | 'both' }): boolean {
   return profile.audience === 'channels'
@@ -105,7 +137,8 @@ export const DelegationTarget = z.object({
   capability: z.enum(['readOnly', 'develop']).nullable(), readOnly: z.boolean(), quota: DelegationQuota,
   // The provider an agent called as it is would run on, whose models a caller picks from; null
   // on its own account. Older cores leave it out.
-  modelProvider: ModelProviderId.nullable().optional()
+  modelProvider: ModelProviderId.nullable().optional(),
+  model: z.string().nullable().optional()
 })
 export type DelegationTarget = z.infer<typeof DelegationTarget>
 export const AgentProfileDeletionBlocker = z.object({
@@ -154,14 +187,22 @@ export const AgentCallWorktree = z.object({
 })
 export type AgentCallWorktree = z.infer<typeof AgentCallWorktree>
 
+export const AgentCallModeSource = z.enum(['agent', 'picked', 'caller', 'fenced'])
+export type AgentCallModeSource = z.infer<typeof AgentCallModeSource>
 export const AgentCall = z.object({
   id: z.string().uuid(), parentId: z.string().uuid(), conversationId: z.string().uuid(),
   profile: AgentProfile, instruction: z.string().trim().min(1).max(20000),
   ref: z.string().nullable().default(null),
   permissionMode: z.string(), readOnly: z.boolean(),
+  serviceTier: ChatServiceTierId.optional(),
   // A read-only call held to reading by its instructions, in the caller's mode (see
   // Conversation.readOnlyByInstruction). Left out, its agent's read-only mode fences it.
   readOnlyByInstruction: z.boolean().optional(),
+  // Where permissionMode came from: the user's setting on its agent (agent), the mode the caller's
+  // agent named (picked), the caller's own (caller), which it follows as the user switches the
+  // caller's, or its agent's read-only mode under a caller fenced in one (fenced). Older cores leave
+  // it out; agentCallModeSource reads such a call.
+  modeSource: AgentCallModeSource.optional(),
   // Older cores leave both out: shared, with no worktree.
   workspace: AgentCallWorkspace.default('shared'),
   worktree: AgentCallWorktree.nullable().default(null),

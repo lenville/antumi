@@ -16,9 +16,10 @@ const environment = vi.hoisted(() => {
   return { stored, listeners, setLanguage, languages }
 })
 
-import { startUiLanguage } from './language'
+import { languageOptions, startUiLanguage } from './language'
 import { DEFAULT_PREFERENCES, followPreferences, setPreference, usePreferences } from './preferences'
 import { getLocale, setLocale } from './i18n'
+import { OFFERED_LANGUAGES } from '../../shared/ui-languages'
 
 let stop = () => {}
 beforeEach(() => {
@@ -75,5 +76,13 @@ describe('desktop language preference', () => {
       expect(usePreferences.getState()).toMatchObject({ language: 'system', theme: 'dark' })
       expect(getLocale()).toBe('en')
     }
+  })
+})
+
+describe('interface language options', () => {
+  it('lists following the system, then each offered language named in itself', () => {
+    expect(languageOptions(OFFERED_LANGUAGES).map((option) => option.value)).toEqual(['system', ...OFFERED_LANGUAGES])
+    expect(languageOptions(['zh-CN', 'en'])).toEqual([{ value: 'system', label: '跟随系统' }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }])
+    expect(languageOptions(['zh-CN', 'en', 'pt-BR']).at(-1)).toEqual({ value: 'pt-BR', label: 'Português (Brasil)' })
   })
 })

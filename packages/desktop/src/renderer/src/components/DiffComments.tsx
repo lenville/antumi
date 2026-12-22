@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { createContext, Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addQuote, removeQuote, useQuotes, type ChatQuote } from '../chat-quotes'
 import { diffCommentDraft, diffCommentRowIds, resolveDiffCommentDraft, saveDiffCommentDraft, type DiffCommentDraft } from '../diff-comment-drafts'
@@ -30,7 +30,7 @@ export function CommentableDiff(props: CommentableDiffProps) {
 
 function DiffWithComments({ patch, path, conversationId, diffKey, split = false }: CommentableDiffProps) {
   const rows = useDiffHighlight(patch, path)
-  const ids = useMemo(() => rows.map(diffRowId), [rows, getLocale()])
+  const ids = useMemo(() => rows.map(diffRowId), [rows, getLanguage()])
   const quotes = useQuotes(conversationId)
   const comments = quotes.filter((quote) => quote.anchor?.diff === diffKey)
   const [draft, setDraft] = useState<DiffCommentDraft | null>(() => diffCommentDraft(conversationId, diffKey))

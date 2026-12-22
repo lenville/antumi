@@ -50,7 +50,7 @@ export function CcSwitchImportSettings({ onDone }: { onDone: () => void }) {
       <p className="settings-note">{t('CcSwitchImport.locationHint')}</p>
       <button type="submit" className="button" disabled={busy !== null}>{t('CcSwitchImport.read')}</button>
     </form>
-    {busy && <p className="settings-note" role="status">{t(`CcSwitchImport.${busy}`)}</p>}
+    {busy && <p className="settings-note" role="status">{t(`CcSwitchImport.busy.${busy}`)}</p>}
     {failed && <p className="settings-note" role="alert">{t('CcSwitchImport.failed')}<SupportActions error={t('CcSwitchImport.failed')} /></p>}
     {preview && <>
       <p className="settings-note mono">{preview.directory}</p>

@@ -69,6 +69,20 @@ describe('CLI install identity and release versions', () => {
     expect(bundled).toMatchObject({ channel: 'desktop', command: null, latestUrl: null })
   })
 
+  it.each(['', '0123456789abcdef\\'])('leaves updates to Codex Desktop for its Windows bin folder (%s)', async (subdir) => {
+    const home = 'C:\\Users\\me'
+    const file = home + '\\AppData\\Local\\OpenAI\\Codex\\bin\\' + subdir + 'codex.exe'
+    const probes: string[][] = []
+    const target = await resolveCliTarget('codex', {
+      ...environment, checks: [{ tool: 'codex', status: 'ok', version: '1.0.0', path: file, signedIn: true }]
+    }, host({ platform: 'win32', home, run: async ({ args }) => {
+      probes.push(args)
+      return args[0] === '--version' ? 'codex-cli 1.0.0' : '  update   Update Codex'
+    } }))
+    expect(target).toMatchObject({ channel: 'desktop', command: null, latestUrl: null })
+    expect(probes).toEqual([])
+  })
+
   it.each(['npm', 'pnpm', 'bun'] as const)('proves %s ownership through the actual package bin', async (manager) => {
     const root = manager === 'bun' ? '/home/.bun/install/global/node_modules' : '/global/node_modules'
     const packageRoot = `${root}/@openai/codex`
@@ -112,10 +126,10 @@ describe('CLI install identity and release versions', () => {
     })
     expect(await resolveCliTarget('dsh', installed, npm)).toMatchObject({ channel: 'npm', version: '0.2.2-rc.5',
       command: { command: 'npm', args: ['install', '-g', '@deepseek-ai/dsh@latest'] }, latestUrl: 'https://registry.npmjs.org/@deepseek-ai/dsh/latest',
-      checkedVersion: '0.2.2-rc.5', rollback: { command: 'npm', args: ['install', '-g', '@deepseek-ai/dsh@0.2.2-rc.5'] } })
+      checkedVersion: '0.3.0-rc.2', rollback: { command: 'npm', args: ['install', '-g', '@deepseek-ai/dsh@0.3.0-rc.2'] } })
     // The checked release still shows on an installation nobody owns, with no command to go back by.
     const unowned = await resolveCliTarget('dsh', installed, { ...npm, canonical: async (file) => file })
-    expect(unowned).toMatchObject({ channel: 'unknown', command: null, latestUrl: null, checkedVersion: '0.2.2-rc.5' })
+    expect(unowned).toMatchObject({ channel: 'unknown', command: null, latestUrl: null, checkedVersion: '0.3.0-rc.2' })
     expect(unowned?.rollback).toBeUndefined()
   })
 

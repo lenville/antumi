@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { askConfirm, confirmParts, useConfirmDialog } from './confirm-dialog'
+import { askConfirm, askConfirmWithOption, askConfirmWithOptions, confirmParts, useConfirmDialog } from './confirm-dialog'
 
 describe('confirm parts', () => {
   it('takes the leading question as the title', () => {
@@ -30,5 +30,27 @@ describe('ask confirm', () => {
     useConfirmDialog.getState().asking?.answer(true)
     expect(await second).toBe(true)
     expect(useConfirmDialog.getState().asking).toBeNull()
+  })
+
+  it('focuses the action by default only for non-destructive questions', async () => {
+    for (const danger of [false, true]) {
+      const result = askConfirm({ message: 'Continue?', confirm: 'OK', danger })
+      const asking = useConfirmDialog.getState().asking
+      expect(asking?.focusConfirm).toBe(!danger)
+      asking?.answer(false)
+      await result
+    }
+  })
+
+  it('reads back each option, as the user left it or as it began', async () => {
+    const several = askConfirmWithOptions({ message: 'A?', confirm: 'OK', options: [{ label: 'x', checked: true }, { label: 'y', checked: false }] })
+    useConfirmDialog.getState().asking?.answer(true, [false])
+    expect(await several).toEqual([false, false])
+    const one = askConfirmWithOption({ message: 'B?', confirm: 'OK', option: { label: 'x', checked: true } })
+    useConfirmDialog.getState().asking?.answer(true)
+    expect(await one).toEqual({ option: true })
+    const declined = askConfirmWithOptions({ message: 'C?', confirm: 'OK', options: [{ label: 'x', checked: true }] })
+    useConfirmDialog.getState().asking?.answer(false)
+    expect(await declined).toBeNull()
   })
 })

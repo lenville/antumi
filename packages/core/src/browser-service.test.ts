@@ -24,8 +24,8 @@ describe('BrowserService', () => {
   let now: number
 
   // The service as main.ts makes it, over the fake host's link.
-  const make = (ask: (conversationId: string, host: string, url: string) => Promise<ChatDecision | typeof ALLOW_SITE_ALWAYS>, onEvent: (event: BrowserEvent) => void = () => {}, decisionWaitMs?: number) =>
-    new BrowserService({ browserHostFile: hostFile }, new AttachmentStore(path.join(root, 'attachments')), ask, onEvent, (endpoint) => host.connect(endpoint), () => now, decisionWaitMs)
+  const make = (ask: (conversationId: string, host: string, url: string) => Promise<ChatDecision | typeof ALLOW_SITE_ALWAYS>, onEvent: (event: BrowserEvent) => void = () => {}, decisionWaitMs?: number, actionDeadlineMs?: number) =>
+    new BrowserService({ browserHostFile: hostFile }, new AttachmentStore(path.join(root, 'attachments')), ask, onEvent, (endpoint) => host.connect(endpoint), () => now, decisionWaitMs, actionDeadlineMs)
 
   beforeEach(async () => {
     root = mkdtempSync(path.join(os.tmpdir(), 'antumi-browser-'))
@@ -162,6 +162,35 @@ describe('BrowserService', () => {
     expect(asks).toEqual([])
     now += 6_000
     expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+  })
+
+  it('shows the tab the user\'s click opened, and not again for their next input', async () => {
+    const panel = fakeConnection()
+    service.watch(panel, CONV_A)
+    const opened = await service.newTab(panel, CONV_A, undefined)
+    expect(events.filter((event) => event.type === 'showTab')).toEqual([])
+    host.emit({ event: 'userInput', tabId: opened.id })
+    expect(events.filter((event) => event.type === 'showTab')).toEqual([{ type: 'showTab', tabId: opened.id, conversationId: CONV_A }])
+    expect(service.tabOf(opened.id)?.userDriving).toBe(true)
+    host.emit({ event: 'userInput', tabId: opened.id })
+    expect(events.filter((event) => event.type === 'showTab')).toHaveLength(1)
+  })
+
+  it('leaves the panel where it is when the user types in a tab that was already open', async () => {
+    const panel = fakeConnection()
+    const opened = await service.open(CONV_A, 'http://localhost:5173/')
+    service.watch(panel, CONV_A)
+    host.emit({ event: 'userInput', tabId: opened.tab.id })
+    expect(events.filter((event) => event.type === 'showTab')).toEqual([])
+    expect(service.tabOf(opened.tab.id)?.userDriving).toBe(true)
+  })
+
+  it('shows a tab the user opened as their own, with no conversation named', async () => {
+    const panel = fakeConnection()
+    service.watchAll(panel)
+    const opened = await service.newTab(panel, null, undefined)
+    host.emit({ event: 'userInput', tabId: opened.id })
+    expect(events.filter((event) => event.type === 'showTab')).toEqual([{ type: 'showTab', tabId: opened.id, conversationId: null }])
   })
 
   it('says when a conversation\'s agent is given something of a page, and not before', async () => {
@@ -359,6 +388,16 @@ describe('BrowserService', () => {
     const context = await operation
     expect(context?.image).toMatchObject({ width: 16, height: 9 })
     expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+  })
+
+  it('gives up on a host that never answers an action and frees the tab for the next one', async () => {
+    const quick = make(() => Promise.reject(new Error('unused')), () => {}, undefined, 20)
+    const opened = await quick.open(CONV_A)
+    const original = host.link.request
+    host.link.request = async (method, params) => method === 'scroll' ? new Promise(() => {}) : original(method, params)
+    await expect(quick.scroll(CONV_A, opened.tab.id, { direction: 'down' })).rejects.toMatchObject({ reason: 'browser-action-timeout' })
+    expect(quick.tabOf(opened.tab.id)?.agentActing).toBe(false)
+    await expect(quick.snapshot(CONV_A, opened.tab.id)).resolves.toHaveProperty('snapshot')
   })
 
   it('pauses agent access for DevTools and restores it after closing', async () => {

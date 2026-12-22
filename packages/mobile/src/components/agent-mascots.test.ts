@@ -23,6 +23,14 @@ describe('agent mascots', () => {
     }
   })
 
+  // HarmonyOS's image renderer drops rgba() colours to black (glasses came out as sunglasses), so
+  // every face sticks to #hex colours with fill-opacity, which all three apps draw alike.
+  it('uses no rgba() colours, which HarmonyOS draws as black', () => {
+    for (const mascot of MASCOTS) {
+      for (const colour of PALETTE) expect(agentAvatarXml(ids[0]!, { mascot: mascot.id, color: colour.id })).not.toContain('rgba(')
+    }
+  })
+
   it('derives the same face from an id with none set', () => {
     for (const id of ids) {
       expect(agentAvatar(id)).toEqual(original.agentAvatar(id))

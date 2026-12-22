@@ -1,7 +1,7 @@
 import type { SpawnOptions } from 'node:child_process'
 import { join } from 'node:path'
 import { compareVersions, type CoreEndpoint } from '@antumi/protocol'
-import { antumiPaths, readCoreEndpoint } from '@antumi/protocol/node'
+import { antumiPaths, isProcessAlive, readCoreEndpoint, sshControlDir } from '@antumi/protocol/node'
 import type { BackendAccess, BackendLocation, BackendLocationState, BackendProblem, SaveBackendServer, SavedSshServer, SshStartupProgress, SshStartupStage } from '../shared/backend-location'
 import { ensureBackend, replaceOldDaemon, restoreCore } from './backend'
 import { readBackendLocation, writeBackendLocation } from './backend-location'
@@ -40,6 +40,7 @@ export type AppBackendOptions = {
   // Where Node archives fetched for a machine that cannot download them itself are kept.
   nodeCache: string
   onSshStartup?: (progress: SshStartupProgress) => void
+  onCoreReady?: (endpoint: CoreEndpoint) => void
 }
 
 
@@ -80,7 +81,14 @@ export class AppBackend {
   // Starts the backend where the user chose, once. One in WSL that will not start leaves the app
   // on this machine's, and `state` saying why.
   start(): Promise<void> {
-    this.started ??= this.decide().then(() => (this.session ? undefined : ensureBackend()))
+    this.started ??= this.decide().then(async () => {
+      if (this.session) {
+        const endpoint = await this.session.endpoint().catch(() => null)
+        if (endpoint) this.options.onCoreReady?.(endpoint)
+        return
+      }
+      await ensureBackend(this.options.onCoreReady)
+    })
     return this.started
   }
 
@@ -96,7 +104,7 @@ export class AppBackend {
         if (!archive) return
         session = new WslSession({ distro: chosen.distro, version: this.options.version, archive, fetchNode: fetchNodeInto(this.options.nodeCache) })
       } else if (chosen.kind === 'ssh') {
-        const real = nodeSshHost(join(antumiPaths().home, 'ssh'))
+        const real = nodeSshHost(sshControlDir(antumiPaths().home))
         const config = this.options.packaged ? undefined : this.options.sshConfig
         const host = config ? { ...real, spawn: (file: string, args: string[], spawnOptions: SpawnOptions) => real.spawn(file, ['-F', config, ...args], spawnOptions) } : real
         session = new SshSession({
@@ -161,7 +169,13 @@ export class AppBackend {
   // the chosen one is still starting.
   async coreEndpoint(): Promise<CoreEndpoint | null> {
     await this.decide()
-    if (!this.session) return readCoreEndpoint()
+    if (!this.session) {
+      const endpoint = await readCoreEndpoint()
+      // Drop a stale core.json whose process has already exited so renderers wait for the new
+      // core instead of stalling ~2s on Windows TCP ECONNREFUSED and entering backoff.
+      if (endpoint && endpoint.pid > 0 && !isProcessAlive(endpoint.pid)) return null
+      return endpoint
+    }
     const endpoint = await this.session.endpoint()
     const progress = this.sshProgress
     if (endpoint && progress?.steps.at(-1)?.stage === 'tunnel') this.reportSshStage(progress.host, 'connect')
@@ -174,7 +188,7 @@ export class AppBackend {
   restoreCore(): void {
     if (!this.started || this.restoring || Date.now() - this.restoreChecked < RESTORE_CHECK_MS) return
     this.restoring = this.started
-      .then(() => (this.session ? undefined : restoreCore()))
+      .then(() => (this.session ? undefined : restoreCore(this.options.onCoreReady)))
       .catch((error: unknown) => console.error('[antumi] core was not started again', error))
       .finally(() => {
         this.restoring = null
@@ -322,7 +336,7 @@ export class AppBackend {
   watch(location: BackendLocation): WatchedBackend | null {
     if (location.kind === 'local') return { endpoint: () => readCoreEndpoint(), stop: () => {} }
     if (location.kind !== 'ssh') return null
-    const real = nodeSshHost(join(antumiPaths().home, 'ssh'))
+    const real = nodeSshHost(sshControlDir(antumiPaths().home))
     const config = this.options.packaged ? undefined : this.options.sshConfig
     const host = config ? { ...real, spawn: (file: string, args: string[], spawnOptions: SpawnOptions) => real.spawn(file, ['-F', config, ...args], spawnOptions) } : real
     return new WatchedSsh({

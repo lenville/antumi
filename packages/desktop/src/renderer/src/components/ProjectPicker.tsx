@@ -10,11 +10,12 @@ import { ProjectIcon } from './ProjectIcon'
 import { projectName } from '../project-names'
 import { availableProjects, useRecentProjectChoices, useProjectDescriptions } from '../project-choices'
 import { ProjectChoiceLabel, projectChoiceTitle } from './ProjectChoiceLabel'
+import { labelValue } from '../text-punctuation'
 
 export { projectName }
 
 export function projectNames(paths: readonly string[]): string {
-  return paths.length ? paths.map(projectName).join('、') : t('ProjectPicker.noProject')
+  return paths.length ? paths.map(projectName).join(t('labels.listSeparator')) : t('ProjectPicker.noProject')
 }
 
 // A header names the folder the agent works in; the rest are in its tooltip.
@@ -186,7 +187,7 @@ export function ProjectPicker({
           data-primary={index === 0 || undefined}
           title={[
             index === 0 ? t('ProjectPicker.primaryProject', { value1: project.path }) : project.path,
-            project.worktreePath && `worktree：${project.worktreePath}`,
+            project.worktreePath && labelValue('worktree', project.worktreePath),
             descriptions[index]?.worktree && projectChoiceTitle(descriptions[index]),
             promotable && index > 0 && t('ProjectPicker.rightClickToMakePrimary'),
             !locked && primaryLocked && index === 0 && t('ProjectPicker.primaryProjectIsFixedAfterTheConversationStarts')

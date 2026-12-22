@@ -139,7 +139,8 @@ const AGENT_WIRES: Record<string, string[]> = {
   pi: ['openai-chat', 'openai-responses', 'anthropic'],
   dsh: ['openai-chat', 'openai-responses', 'anthropic'],
   zcode: ['anthropic', 'openai-chat', 'openai-responses'],
-  antigravity: ['gemini']
+  antigravity: ['gemini'],
+  workbuddy: ['openai-chat']
 }
 
 export function agentTakesProviders(agent: string): boolean {
@@ -158,9 +159,14 @@ export function providerServes(provider: ModelProvider, agent: string): boolean 
   return false
 }
 
-const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']
 
 // A reasoning effort as the desktop names it; one it has no name for shows as the agent says it.
 export function effortName(effort: string): string {
   return EFFORTS.indexOf(effort) >= 0 ? say(`effort_${effort}`) : effort
+}
+
+// What a level that works differently from a deeper think says under its name; the rest say nothing.
+export function effortDetail(effort: string): string | null {
+  return effort === 'persistent' ? say('effort_persistent_hint') : null;
 }

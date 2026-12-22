@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { File as ExpoFile } from 'expo-file-system'
-import { Brain, Cpu, Folder, GitBranch, Plus, ShieldCheck, X } from 'lucide-react-native'
+import { Brain, Cpu, Folder, GitBranch, Plus, ShieldCheck, X, Zap } from 'lucide-react-native'
 import { MAX_CHAT_FILES, type AgentKind } from '@antumi/protocol'
 import { AttachmentStrip, useAttachmentPicker } from '../components/attachment-picker'
 import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
@@ -13,6 +13,7 @@ import { ChoiceList, Sheet } from '../components/sheet'
 import { Button, Chip, DRAG_DISMISSES_KEYBOARD, EmptyState, KeyboardLift, LinkBanner, Muted, SectionLabel, Segmented, confirmTap, tap, useKeyboardCovers } from '../components/ui'
 import { t } from '../i18n'
 import { agentName, effortName, folderName, modeName } from '../labels'
+import { serviceTierName } from '../service-tier'
 import { pop, push } from '../navigation'
 import { exhaustedText } from '../quota-text'
 import { createTask, isGitProject, startConversation, useSession } from '../session'
@@ -119,7 +120,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
     const id = await startConversation({
       agent, projectPaths: picked, worktree: worktree && worktreeOffered, text: expandSaved(text, saved) ?? text.trim(), images: carried.images.map((image) => image.id),
       files: carried.files.map((file) => ({ name: file.name, read: () => new ExpoFile(file.uri).bytes() })),
-      permissionMode: options.mode, ...options.picked
+      permissionMode: options.mode, ...options.picked, ...(options.serviceTier ? { serviceTier: options.serviceTier } : {})
     })
     setBusy(false)
     if (id) {
@@ -184,6 +185,9 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
                   {options && options.efforts.length > 0 ? (
                     <Chip icon={Brain} label={t('chipEffort')} value={options.effort ? effortName(options.effort) : t('agentDefault')} onPress={() => setSheet('effort')} />
                   ) : null}
+                  {!task && options?.serviceTiers ? (
+                    <Chip icon={Zap} label={t('chipSpeed')} value={options.serviceTier ? serviceTierName(options.serviceTiers, options.serviceTier) : t('followDefault')} onPress={() => setSheet('serviceTier')} />
+                  ) : null}
                 </View>
                 {agentsFailed ? <View style={styles.inline}><Muted>{t('agentsUnavailable')}</Muted><Button label={t('retry')} onPress={retryAgents} /></View>
                   : agents?.length === 0 ? <Muted>{t('noAgents')}</Muted> : null}
@@ -217,7 +221,7 @@ export function NewScreen({ initial, agent: initialAgent }: { initial: NewKind; 
             onPick={(value) => { const found = agents?.find((each) => each === value); if (found) setAgent(found); setSheet(null) }} />
         </Sheet>
       ) : null}
-      {agent && options && (sheet === 'mode' || sheet === 'model' || sheet === 'effort') ? (
+      {agent && options && (sheet === 'mode' || sheet === 'model' || sheet === 'effort' || sheet === 'serviceTier') ? (
         <StartOptionSheet agent={agent} options={options} picking={sheet} onClose={() => setSheet(null)} modes={task ? runModesOf(options.modes) : options.modes} />
       ) : null}
     </View>

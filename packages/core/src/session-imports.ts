@@ -35,6 +35,11 @@ function inside(dir: string, file: string): boolean {
   const relative = path.relative(dir, file)
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
+// A temp folder the home sits inside is not scratch: HarmonyOS PC sets TMPDIR to the home itself,
+// and every session under it would otherwise look like a throwaway.
+export function scratchRoots(tmpdir: string, home: string, antumiHome: string, roots: readonly string[] = [tmpdir, '/tmp', '/private/tmp']): string[] {
+  return [...new Set(roots.filter((dir) => !inside(dir, home) && !inside(dir, antumiHome)))]
+}
 async function isDirectory(dir: string): Promise<boolean> {
   return path.isAbsolute(dir) && ((await stat(dir).catch(() => null))?.isDirectory() ?? false)
 }
@@ -47,7 +52,7 @@ export class SessionImports {
     private readonly conversations: Pick<ConversationService, 'create' | 'get' | 'importStage' | 'stageChatItems'>,
     private readonly antumiHome: string,
     private readonly origins: readonly TranscriptOrigin[] = transcriptOrigins(),
-    private readonly scratch: readonly string[] = [os.tmpdir(), '/tmp', '/private/tmp'],
+    private readonly scratch: readonly string[] = scratchRoots(os.tmpdir(), os.homedir(), antumiHome),
     private readonly attachments?: AttachmentStore,
     private readonly now: () => number = Date.now
   ) {}

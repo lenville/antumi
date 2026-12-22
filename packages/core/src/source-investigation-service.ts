@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, answersUnattended, checkHubProfile, isStartRef, savedHubProfile, sourceHubConfig, sourceHubRun, sourceRunStop, type AgentKind, type AgentProfile, type ChatItem,
-  type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixApproval, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
+  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, answersUnattended, checkHubProfile, checkHubSquad, hubLeader, isStartRef, savedHubProfile, sourceHubConfig, sourceHubRun, sourceRunStop, type AgentKind, type AgentProfile, type ChatItem,
+  type Squad, type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixApproval, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
@@ -19,13 +19,15 @@ export type InvestigationSnapshot = {
 }
 type Deps = {
   snapshot(provider: string, instance: string): InvestigationSnapshot | null
-  validate(config: AutoInvestigationConfig): Promise<void>
+  validate(config: AutoInvestigationConfig, squad?: Squad): Promise<void>
+  hubSquad?(id: string): Squad
   // The saved agent a hub may run as, as it is now (feature source-profiles).
   hubProfile?(id: string): AgentProfile | null
   available(config: AutoInvestigationConfig): string | null
   capacity(config: AutoInvestigationConfig): boolean
   getConversation(id: string): Conversation | null
   idle(id: string): boolean
+  pendingDelivery?(id: string): boolean
   receipt(id: string, ref: string): 'submitted' | 'uncertain' | null
   launch(run: InvestigationRun): Promise<void>
   retry(run: InvestigationRun): Promise<void>
@@ -73,6 +75,12 @@ const CONNECTION_BLOCKED = new Set(['source-auth-failed', 'source-not-configured
 const READ_ONLY_UNSUPPORTED = 'agent-read-only-unsupported'
 const FATAL = new Set(['invalid-configuration', 'source-not-found', 'source-forbidden', 'source-invalid-key', 'source-auth-failed', 'source-bad-query', 'source-not-configured', 'missing-repo', 'agent-unavailable', READ_ONLY_UNSUPPORTED, 'chat-option-invalid', 'model-provider-unavailable',
   ...Object.keys(HUB_UNFIT)])
+function waitingOnDelegation(conversation: Conversation): boolean {
+  // A member may be waiting for an answer from the caller while the caller is at work.
+  if (conversation.chat?.turn === 'running' && !conversation.chat.betweenTurns) return false
+  return Boolean(conversation.delegationDelivery || conversation.delegationWaiting || conversation.delegation?.awaiting)
+}
+
 // Only an instruction from the user's own chat turn can authorize a repair.
 export function repairReply(text: string): 'as-proposed' | 'with-scope' | null {
   const value = text.trim()
@@ -236,10 +244,18 @@ export class SourceInvestigationService {
     const previous = this.store.setting(provider, instance)
     // Older clients cannot edit repair policy; saving their investigation fields must keep it.
     if (config.autoFix === undefined && previous?.config.autoFix) config = { ...config, autoFix: previous.config.autoFix }
-    config = this.hubConfig(previous?.config, config)
+    // A save from an older client keeps the team unless it chose a different agent.
+    const { squadId: picked, ...single } = config
+    const squadId = picked === undefined && !config.profileId && previous?.config.agent === config.agent ? previous?.config.squadId : picked
+    if (squadId && (provider !== 'github' || config.profileId)) throw new Rejection('invalid-params', '只有 GitHub 事项可以选择团队，不能同时选择智能体')
+    const squad = squadId && config.enabled ? this.hubSquad(squadId) : undefined
+    if (squadId) {
+      const { model, effort, modelProvider, permissionMode, profileId, ...rest } = single
+      config = { ...rest, squadId, agent: squad ? hubLeader(squad).agent : config.agent }
+    } else config = this.hubConfig(previous?.config, single)
     if (config.enabled) {
       if (!config.agent) throw new Rejection('invalid-params', '请选择中枢 Agent')
-      await this.deps.validate(config)
+      await this.deps.validate(config, squad)
       if (config.profileId) {
         const blocker = checkHubProfile(this.deps.hubProfile?.(config.profileId) ?? null)
         if (blocker) throw new Rejection(blocker, HUB_UNFIT[blocker])
@@ -257,6 +273,14 @@ export class SourceInvestigationService {
     if (config.enabled && snapshot?.healthy) this.accept(snapshot)
     this.announce(provider, instance)
     void this.tick()
+  }
+  private hubSquad(id: string): Squad {
+    const squad = this.deps.hubSquad?.(id)
+    if (!squad) throw new Rejection('squad-not-found', '中枢团队不存在，请重新选择')
+    const blocker = checkHubSquad(squad)
+    if (blocker) throw new Rejection(blocker, blocker === 'squad-archived' ? '中枢团队已归档，请重新选择'
+      : blocker === 'agent-read-only-unsupported' ? '中枢团队的队长不支持只读分析' : '中枢团队有成员不支持无人值守运行')
+    return squad
   }
   // The settings as the hub runs as the saved agent they name, which is checked only where the
   // hub is to run; none named, a bare agent's.
@@ -457,11 +481,13 @@ export class SourceInvestigationService {
   }
   retry(id: string): AutoInvestigationRun {
     const run = this.require(id)
-    if (this.draftAlreadyLinked(run) || !run.canRetry || run.submitted) throw new Rejection('invalid-params', '请打开会话继续处理')
+    // Expedite the existing schedule without resetting its backoff budget.
+    const waiting = run.status === 'retry-wait' && run.conversationId === id
+    if (this.draftAlreadyLinked(run) || (!waiting && !run.canRetry) || run.submitted) throw new Rejection('invalid-params', '请打开会话继续处理')
     const setting = this.store.setting(run.provider, run.instance)
     if (!setting?.config.enabled || !setting.baselineReady || run.binding !== setting.binding || run.scope !== setting.scope) throw new Rejection('source-changed', '请检查来源和事项自动化设置')
     this.store.saveSetting({ ...setting, reason: null, message: null })
-    const next = this.update(run, { status: 'retry-wait', attempts: 0, retryAt: this.now(), canRetry: false, reason: null, message: null })
+    const next = this.update(run, { status: 'retry-wait', attempts: waiting ? run.attempts : 0, retryAt: this.now(), canRetry: false, reason: null, message: null })
     void this.tick()
     return AutoInvestigationRun.parse(next)
   }
@@ -477,14 +503,21 @@ export class SourceInvestigationService {
     if (!ACTIVE.has(run.status)) throw new Rejection('invalid-configuration', '这个会话已不是进行中的自动分析，不能新建任务')
     if (!this.store.setting(run.provider, run.instance)?.config.autoFix?.enabled) throw new Rejection('invalid-configuration', '这个来源的事项自动化不允许新建任务')
     if (!this.deps.createTask) throw new Rejection('invalid-configuration', '新建任务尚未就绪')
-    return this.deps.createTask(this.deps.executor?.(proposal, run) ?? proposal, run)
+    return this.deps.createTask(this.executor(proposal, run), run)
+  }
+  private executor(proposal: SourceTaskProposal, run: InvestigationRun): SourceTaskProposal {
+    if (!run.squad) return this.deps.executor?.(proposal, run) ?? proposal
+    // The proposal chooses the work and repositories, never the team or its model.
+    const { title, details, repos, dependsOn } = proposal
+    return { title, details, repos, dependsOn, agent: hubLeader(run.squad).agent }
   }
   async proposeTask(id: string, proposal: SourceTaskProposal): Promise<RpcResult<'sources.proposeTask'>> {
-    const run = this.taskProposalRun(id)
+    let run = this.taskProposalRun(id)
     const conversation = this.deps.getConversation(id)
     if (conversation?.taskId) throw new Rejection('source-already-imported', '这个会话已成为任务会话')
     if (run.status !== 'handed-over' && run.status !== 'completed' && !this.repairReplies.has(id)) {
-      if (!ACTIVE.has(this.resume(run).status) || this.allowsTasks(run.provider, run.instance)) {
+      run = this.resume(run)
+      if (!ACTIVE.has(run.status) || this.allowsTasks(run.provider, run.instance)) {
         return { kind: 'task', task: await this.createTask(id, proposal) }
       }
     }
@@ -495,7 +528,7 @@ export class SourceInvestigationService {
     }
     const repos = proposal.repos.map((repo) => ({ ...repo, path: normalizeRepoPath(repo.path) }))
     if (new Set(repos.map(({ path }) => path)).size !== repos.length) throw new Rejection('invalid-params', '任务项目重复')
-    const taskDraft = { id: randomUUID(), task: { ...(this.deps.executor?.(proposal, run) ?? proposal), repos } }
+    const taskDraft = { id: randomUUID(), task: { ...this.executor(proposal, run), repos }, ...(run.squad ? { squadId: run.squad.id } : {}) }
     const reply = this.repairReplies.get(id)
     const startsAfterReply = reply && !reply.completed
     if (startsAfterReply) reply.draftId = taskDraft.id
@@ -593,15 +626,23 @@ export class SourceInvestigationService {
         (!run.conversationId && snapshot.handled.has(run.key))) {
         this.update(run, { status: 'skipped', reason: 'already-handled', retryAt: null }); continue
       }
-      const config = run.config ?? setting.config
-      const blocked = this.deps.available(config)
-      if (blocked) { this.block(setting, blocked); continue }
-      if (!this.deps.capacity(config)) { this.block(setting, 'agent-capacity'); continue }
-      if (!run.conversationId && this.info(run.provider, run.instance).summary.today >= setting.config.dailyLimit) {
-        this.block(setting, 'daily-limit'); continue
-      }
-      try { await this.deps.validate(config) }
-      catch (error) {
+      const saved = run.config ?? setting.config
+      let config = saved
+      let squad = run.squad
+      try {
+        if (saved.squadId) {
+          squad ??= this.hubSquad(saved.squadId)
+          const leader = hubLeader(squad)
+          config = { ...saved, agent: leader.agent, model: leader.model ?? undefined, modelProvider: leader.modelProvider ?? undefined, effort: leader.effort ?? undefined }
+        }
+        const blocked = this.deps.available(config)
+        if (blocked) { this.block(setting, blocked); continue }
+        if (!this.deps.capacity(config)) { this.block(setting, 'agent-capacity'); continue }
+        if (!run.conversationId && this.info(run.provider, run.instance).summary.today >= setting.config.dailyLimit) {
+          this.block(setting, 'daily-limit'); continue
+        }
+        await this.deps.validate(config, squad)
+      } catch (error) {
         this.store.saveSetting({ ...setting, reason: 'invalid-configuration', message: error instanceof Error ? error.message : String(error) })
         this.announce(setting.provider, setting.instance)
         continue
@@ -611,9 +652,9 @@ export class SourceInvestigationService {
       const connection = this.deps.snapshot(run.provider, run.instance)
       if (this.stopped || !current || !QUEUED.has(current.status) || !latest?.config.enabled || !connection?.healthy ||
         connection.binding !== run.binding || connection.scope !== run.scope) continue
-      if (config === setting.config && JSON.stringify(latest.config) !== JSON.stringify(config)) { this.rerun = true; continue }
+      if (!run.config && JSON.stringify(latest.config) !== JSON.stringify(saved)) { this.rerun = true; continue }
       this.block(setting, null)
-      const next = this.update(run, { status: 'preparing', config, conversationId: run.id, attempts: run.attempts + 1,
+      const next = this.update(run, { status: 'preparing', config, squad, conversationId: run.id, attempts: run.attempts + 1,
         retryAt: null, reason: null, message: null, canRetry: false })
       this.lastInstance = investigationInstance(run.provider, run.instance)
       try {
@@ -652,10 +693,14 @@ export class SourceInvestigationService {
       this.update(run, { status: 'retry-wait', reason: 'investigation-interrupted', retryAt: this.now() })
       return
     }
-    if (conversation.chat?.turn === 'awaiting' || conversation.chat?.request) {
+    if (conversation.chat?.turn === 'awaiting' || conversation.chat?.request || waitingOnDelegation(conversation)) {
       this.update(run, { status: 'waiting-user', reason: 'user-input', canRetry: false }); return
     }
-    if (conversation.sessionId === null) {
+    // Delivery can release the idle caller, then wake it for the result. The call
+    // stops being open before that result reaches the caller.
+    const idle = conversation.sessionId !== null && this.deps.idle(run.id)
+    const delegating = conversation.delegation?.open || ((idle || conversation.sessionId === null) && this.deps.pendingDelivery?.(run.id))
+    if (conversation.sessionId === null && !delegating) {
       this.update(run, { status: 'failed', reason: 'agent-exited', canRetry: false }); return
     }
     if (run.imagesPending && !this.imageDownloads.has(run.id)) {
@@ -671,7 +716,7 @@ export class SourceInvestigationService {
       void this.sendContinue(run).catch((error: unknown) => console.error('[antumi-core] going on with an investigation failed:', error))
       return
     }
-    if (!run.imagesPending && this.deps.idle(run.id)) { this.finish(run); return }
+    if (!run.imagesPending && !delegating && idle) { this.finish(run); return }
     if (run.status === 'running') void this.check(run.id).catch((error: unknown) => console.error('[antumi-core] checking an investigation\'s issue failed:', error))
   }
   // The turn ended with the analysis's answer. One that needs input asks on the issue where the
@@ -876,7 +921,9 @@ export class SourceInvestigationService {
   // The run must still be the source's to automate; a conversation gone or exited is observe's to settle.
   private resume(run: InvestigationRun, retried = false): InvestigationRun {
     if (run.status !== 'waiting-user' || (run.reason !== 'user-input' && !(retried && run.reason === 'quota-exhausted'))) return run
-    const chat = this.deps.getConversation(run.id)?.chat
+    const conversation = this.deps.getConversation(run.id)
+    if (conversation && waitingOnDelegation(conversation)) return run
+    const chat = conversation?.chat
     const setting = this.store.setting(run.provider, run.instance)
     if (chat?.turn === 'awaiting' || chat?.request || !setting?.config.enabled || setting.binding !== run.binding || setting.scope !== run.scope) return run
     return this.update(run, { status: 'running', reason: null, message: null })

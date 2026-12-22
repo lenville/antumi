@@ -33,10 +33,10 @@ describe('provider model rows', () => {
   })
 
   it('takes a listed model list in: picked rows keep their place and typed cells, new ones follow, unlisted ones stay', () => {
-    const rows = [typed({ id: 'mine', context: '64k' }), typed({ id: 'a', context: '' }), typed({ id: 'b', context: '32k' })]
-    const listed = [model('a', { label: 'A', contextWindow: 200_000, images: true }), model('b', { contextWindow: 1_000 }), model('c', { contextWindow: 8_000 })]
-    const next = withListedRows(rows, listed, new Set(['a', 'c']))
-    expect(next.map((row) => [row.id, row.label, row.context, row.images])).toEqual([['mine', '', '64k', false], ['a', 'A', '200k', true], ['c', '', '8k', false]])
+    const rows = [typed({ id: 'mine', context: '64k' }), typed({ id: 'a', context: '' }), typed({ id: 'b', context: '32k' }), typed({ id: 'd', efforts: 'high' })]
+    const listed = [model('a', { label: 'A', contextWindow: 200_000, images: true, efforts: ['low', 'high'] }), model('b', { contextWindow: 1_000 }), model('c', { contextWindow: 8_000 }), model('d', { efforts: ['low'] })]
+    const next = withListedRows(rows, listed, new Set(['a', 'c', 'd']))
+    expect(next.map((row) => [row.id, row.label, row.context, row.efforts, row.images])).toEqual([['mine', '', '64k', '', false], ['a', 'A', '200k', 'low, high', true], ['d', '', '', 'high', false], ['c', '', '8k', '', false]])
   })
 
   it('adds pasted ids one a line, skipping those already there and anything after a space', () => {

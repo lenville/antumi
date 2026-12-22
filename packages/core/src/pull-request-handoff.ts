@@ -30,7 +30,7 @@ export function gitlabJob(url: string | null): string | null {
 
 // The job of a failed check on the repo's host, whose log core reads for the agent.
 export function failedJob(host: PullRequestHostKind, url: string | null): string | null {
-  return host === 'gitlab' ? gitlabJob(url) : actionsJob(url)
+  return host === 'cnb' ? null : host === 'gitlab' ? gitlabJob(url) : actionsJob(url)
 }
 
 // How the agent and the user name a pull request on its host: GitHub's PR #7, GitLab's MR !7.
@@ -54,10 +54,11 @@ const automaticDone = (noun: string, site: string) => `改完提交到当前分�
 // nor at the host where the rest, or what was said since, could be read.
 const untold = (more: number, noun: string, automatic: boolean) => (more > 0 ? [automatic ? `另有 ${more} 项没有列在这里，只处理上面这些，不要去 ${noun} 上查看其余的。` : `另有 ${more} 项没有列在这里，可以在 ${noun} 上查看。`] : [])
 const AUTOMATIC_NO_LOG = '（没能读到日志，不要自行拉取，按检查名称和这个分支的改动判断）'
-const siteOf = (host: PullRequestHostKind | undefined) => (host === 'gitlab' ? 'GitLab' : 'GitHub')
+const siteOf = (host: PullRequestHostKind | undefined) => (host === 'cnb' ? 'CNB' : host === 'gitlab' ? 'GitLab' : 'GitHub')
 
 // The CLI command that shows a failed job's log, for the agent when core could not read it.
 function logHint(host: PullRequestHostKind | undefined, url: string | null, where: string): string {
+  if (host === 'cnb') return '（请在 CNB 的检查链接中查看日志）'
   if (host === 'gitlab') {
     const job = gitlabJob(url)
     return job ? `（GitLab CI，日志：glab ci trace ${job}${where}）` : ''

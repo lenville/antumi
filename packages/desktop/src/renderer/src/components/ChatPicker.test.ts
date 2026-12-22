@@ -211,9 +211,11 @@ describe('ChatModelMenu', () => {
       onEffort: () => {}
     }))
 
-    expect(html).toContain('<div class="chat-picker-header">')
+    // A glass and a bare field, the list's heading left out.
+    expect(html).toContain('<div class="chat-picker-header model-search"><svg')
     expect(html).toContain('data-menu-search=""')
-    expect(html).toContain('placeholder="搜索模型"')
+    expect(html).toContain('placeholder="搜索模型…"')
+    expect(html).not.toContain('<div class="chat-picker-heading">模型</div>')
     expect(html).toContain('</div><div class="chat-picker-scroll" data-menu-scroll="">')
     expect(html).toContain('Claude Opus')
     expect(html).toContain('Claude Sonnet')
@@ -254,7 +256,112 @@ describe('ChatModelMenu', () => {
       onEffort: () => {}
     }))
 
-    expect(html).toContain('placeholder="Search models"')
+    expect(html).toContain('placeholder="Search models…"')
     expect(html).toContain('aria-label="Search models"')
+  })
+})
+
+describe('ChatModelMenu default entry', () => {
+  const defaultChoice = { label: '默认', description: 'Antigravity Flash' }
+
+  it('offers the default above the models, checked while nothing is picked', () => {
+    const html = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: opus.efforts,
+      defaultChoice,
+      onPickModel: () => {},
+      onEffort: () => {}
+    }))
+
+    expect(html.indexOf('title="默认"')).toBeLessThan(html.indexOf('Claude Opus'))
+    // Only the default can hold the check while nothing is picked.
+    expect(html.split('aria-checked="true"').length - 1).toBe(1)
+  })
+
+  it('keeps the default unchecked once a model is picked', () => {
+    const html = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: opus.value,
+      effort: null,
+      switching: null,
+      efforts: [],
+      defaultChoice,
+      onPickModel: () => {},
+      onEffort: () => {}
+    }))
+
+    expect(html).toContain('title="默认"')
+    // The check belongs to the picked model alone; a second "true" would mean the default stayed checked.
+    expect(html.split('aria-checked="true"').length - 1).toBe(1)
+  })
+
+  it('omits the entry when the caller offers no default', () => {
+    const html = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {}
+    }))
+
+    expect(html).not.toContain('title="默认"')
+  })
+
+  it('shows a model refresh button in the menu header only when onRefresh is given', () => {
+    const plain = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {}
+    }))
+    expect(plain).not.toContain('chat-picker-refresh')
+
+    const withRefresh = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {},
+      onRefresh: () => {}
+    }))
+    expect(withRefresh).toContain('chat-picker-refresh')
+    expect(withRefresh).not.toContain('aria-busy="true"')
+
+    const singleBusy = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models: [opus],
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {},
+      onRefresh: () => {},
+      refreshing: true
+    }))
+    expect(singleBusy).toContain('chat-picker-refresh')
+    expect(singleBusy).toContain('aria-busy="true"')
+
+    const failed = renderToStaticMarkup(createElement(ChatModelMenu, {
+      models,
+      model: null,
+      effort: null,
+      switching: null,
+      efforts: [],
+      onPickModel: () => {},
+      onEffort: () => {},
+      onRefresh: () => {},
+      refreshFailed: true
+    }))
+    expect(failed).toContain('data-tone="warning"')
   })
 })

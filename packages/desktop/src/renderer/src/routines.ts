@@ -58,7 +58,7 @@ export function scheduleText(schedule: RoutineSchedule): string {
       return t('routines.weekdaysAt', { value1: schedule.time })
     case 'weekly': {
       const days = [...schedule.days].sort((a, b) => (a === 0 ? 7 : a) - (b === 0 ? 7 : b)).map((day) => WEEKDAY_LABEL[day] ?? '')
-      return t('routines.weeklyOnAt', { value1: days.join('、'), value2: schedule.time })
+      return t('routines.weeklyOnAt', { value1: days.join(t('labels.listSeparator')), value2: schedule.time })
     }
     case 'cron':
       return `Cron · ${schedule.expression}`

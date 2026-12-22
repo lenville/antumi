@@ -6,7 +6,7 @@ import { Session, readCache, type SessionStore } from '../entry/src/main/ets/ses
 import { conversationWaiting } from '../entry/src/main/ets/model/conversation'
 import { listed } from '../entry/src/main/ets/model/listed-conversations'
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
-import { percentText, providerServes, resetText, tightestWindow, usedText } from '../entry/src/main/ets/model/usage'
+import { effortDetail, effortName, percentText, providerServes, resetText, tightestWindow, usedText } from '../entry/src/main/ets/model/usage'
 import { checkCancel, checkMove } from '../entry/src/main/ets/model/task'
 import { startBlockerOf, startModeOf } from '../entry/src/main/ets/model/task-start'
 import { taskActions } from '../entry/src/main/ets/model/task-board'
@@ -397,6 +397,13 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(await phone.image(`${'cd'.repeat(32)}.png`)).toBeNull()
   })
 
+  it('names the persistent effort and says what it does, and shows an unknown one as the agent says it', () => {
+    expect(effortName('persistent')).toBe('持续')
+    expect(effortDetail('persistent')).toBe('持续工作，可能连续跑数小时，用量会很大')
+    expect(effortDetail('high')).toBeNull()
+    expect(effortName('turbo')).toBe('turbo')
+  })
+
   it('reads the computer\'s providers and usage, follows their changes, and switches a conversation\'s provider', async () => {
     const phone = session()
     await paired(phone)
@@ -491,12 +498,12 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(catalogs).toEqual(['codex:', 'claude:custom-942a7d'])
     const id = await phone.startConversation({
       agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, text: 'fix the login',
-      images: [{ id: PICTURE_ID, width: 640, height: 480 }], files: [], permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null
+      images: [{ id: PICTURE_ID, width: 640, height: 480 }], files: [], permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null, serviceTier: 'priority'
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sent.length === 1 ? true : undefined))
     expect(steps).toEqual([
-      `create ${JSON.stringify({ agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, allowBypass: true, permissionMode: 'acceptEdits', deferStart: true, model: 'gpt' })}`,
+      `create ${JSON.stringify({ agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, allowBypass: true, permissionMode: 'acceptEdits', deferStart: true, model: 'gpt', serviceTier: 'priority' })}`,
       `continue ${NEW_ID}`,
       `send ${NEW_ID}`
     ])
@@ -1439,7 +1446,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     order.length = 0
     const id = await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sends.length === 2 ? true : undefined))
@@ -1450,7 +1457,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     failCommit = true
     expect(await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
     })).toBeNull()
     expect(order).toEqual(['create', 'upload spec.pdf', `delete ${NEW_ID}`])
     expect(phone.notice).not.toBeNull()
@@ -1459,7 +1466,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     failCommit = false
     expect(await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '', images: [], files: [{ name: 'gone.pdf', read: () => { throw new Error('revoked') } }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
     })).toBeNull()
     expect(order).toEqual(['create', `delete ${NEW_ID}`])
     expect(phone.notice).toBe(STRINGS.get('file_pick_failed'))

@@ -146,7 +146,7 @@ export const SourceTaskProposal = z.object({
 }).strict()
 export type SourceTaskProposal = z.infer<typeof SourceTaskProposal>
 
-export const SourceTaskDraft = z.object({ id: z.string().uuid(), task: SourceTaskProposal })
+export const SourceTaskDraft = z.object({ id: z.string().uuid(), task: SourceTaskProposal, squadId: z.string().uuid().optional() })
 export type SourceTaskDraft = z.infer<typeof SourceTaskDraft>
 
 export const SourceReport = z.object({

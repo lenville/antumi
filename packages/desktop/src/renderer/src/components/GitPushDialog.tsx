@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { trackedBranch, type GitOutgoing, type GitStatus, type GitTarget } from '@antumi/protocol'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { useCore } from '../core-store'
 import { setPreference, usePreferences } from '../preferences'
 import { useOccludesBrowser } from '../browser-occlusion'
@@ -76,7 +76,7 @@ export function GitPushDialog({ target, status, busy, push, close }: {
           : <>
             <div className="git-push-commits-head">{t('GitPush.commits', { count: current.total })}</div>
             {current.commits.slice(0, SHOWN).map((commit) => <div key={commit.sha} className="git-push-commit" title={`${commit.sha}\n${commit.subject}\n${commit.author}`}>
-              <span className="mono muted">{commit.sha.slice(0, 7)}</span><span className="git-push-subject">{commit.subject}</span><span className="muted">{new Date(commit.date).toLocaleString(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+              <span className="mono muted">{commit.sha.slice(0, 7)}</span><span className="git-push-subject">{commit.subject}</span><span className="muted">{new Date(commit.date).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
             </div>)}
             {current.total > SHOWN && <div className="git-push-commit git-push-more muted">{t('GitPush.more', { count: current.total - SHOWN })}</div>}
           </>}

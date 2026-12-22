@@ -1,6 +1,7 @@
 import { CHAT_PERMISSION_MODES, type ChatContextUse, type ChatPermissionMode, type ChatTodo } from '@antumi/protocol'
 import type { AcpModel } from './acp-schema'
 import type { ChatStageOptions } from '../../chat-driver'
+import type { UsageLimitHit } from '../../chat-items'
 import type { AgentMcpServer } from '../../agent-command'
 
 export const ACP_LITERAL_PROMPT = 'antumi/literalPrompt'
@@ -30,8 +31,12 @@ export interface AcpDialect {
   // Starts the id of every request Antumi sends. Logs keep the ids and replay matches on them, so
   // an agent's prefix never changes.
   readonly idPrefix: string
+  // The input hint the agent uses for skills it can read as $name in plain text.
+  readonly inlineSkillHint?: string
   // Prefer resume when advertised, avoiding the full replay of session/load.
   readonly preferResume?: boolean
+  // The agent can resume speaking on its own after it has answered session/prompt.
+  readonly backgroundUpdates?: boolean
   // Extra _meta sent on session/load and session/resume (e.g. Kiro V3's strict existing-session check).
   readonly loadMeta?: Record<string, unknown>
   // On session/load, the model catalog arrives in a follow-up config_option_update rather than the
@@ -46,9 +51,10 @@ export interface AcpDialect {
   // A failed turn's error that says the account's usage limit stopped it, as the agent words it:
   // the turn then ends as a usage limit (core can wait for the reset or move to another account),
   // not as a plain failure. resetsAt: epoch ms, or null where the agent does not say.
-  usageLimit?(message: string): { resetsAt: number | null } | null
+  usageLimit?(message: string): Omit<UsageLimitHit, 'message'> | null
   // The session mode the agent offers for each of Antumi's permission modes it has.
   readonly modes: Partial<Record<ChatPermissionMode, string>>
+  readonly legacyModes?: Partial<Record<ChatPermissionMode, string>>
   // Its modes are the session's standard ones, switched with session/set_mode; a configOptions entry
   // of the mode category only mirrors them under values of its own (Hermes' edit-approval policy).
   readonly sessionModes?: boolean
@@ -85,8 +91,9 @@ export interface AcpDialect {
   readonly formFieldDescriptions?: boolean
   // The suffix of a form field that takes a question's custom answer.
   readonly formOtherSuffix?: string
-  // The words for a failed prompt, from the detail its error carries (data.message or data.details).
-  promptError?(detail: string): string
+  // The words for a failed prompt, from the detail its error carries (data.message or data.details)
+  // and the error itself.
+  promptError?(detail: string | null, error: { message: string; data?: unknown }): string
   // Its adapter puts the start note in its system prompt at launch, so none goes ahead of a message.
   readonly noteAtLaunch?: boolean
   // MCP servers its own configuration names, which its ACP leaves to the client to send: read as
@@ -110,9 +117,12 @@ export interface AcpDialect {
   readonly ownMcpOnCommand?: boolean
   // The auth method Antumi starts the agent with; an agent naming others is signed in elsewhere.
   readonly authMethod?: string
-  // A model's cost and window where its agent puts them in the model's own _meta (WorkBuddy's credits), rather than as
-  // costRate and contextWindow: what to show of it, or null where the _meta says nothing.
-  modelMeta?(meta: unknown): { costRate: string | null; contextWindow: number | null }
+  // How to sign in, said when it answers auth_required, or exits with output `signedOut` matches
+  // (one that will not start at all while signed out).
+  readonly signIn?: { hint: string; signedOut?: RegExp }
+  // A model's cost, window and reasoning levels where its agent puts them in the model's own _meta
+  // (WorkBuddy's credits and effortOptions), rather than as standard fields: null/undefined where _meta says nothing.
+  modelMeta?(meta: unknown): { costRate: string | null; contextWindow: number | null; efforts?: string[] }
   // A request listing models with their reasoning levels, which the session config may leave out.
   readonly models?: { method: string; parse(result: unknown): AcpModel[] | null }
   // A selectable effort sent as an empty string on the agent's wire needs a nonempty client value.
@@ -142,6 +152,9 @@ export interface AcpDialect {
   // The Task call an update belongs to, for an agent that runs its subagents inside the parent's
   // own session and marks their words and calls; null for the parent's own.
   subagentOf?(update: unknown): string | null
+  // Forwarded on the parent's session. A malformed child marker (null) still belongs off the parent.
+  childSession?(update: unknown): { id: string; parentId: string; depth: number; title: string } | null | undefined
+  taskSessionId?(rawOutput: unknown): string | undefined
   // Requests of its own: a question asked in passing, a plan to approve (accepted, it runs on in
   // the mode named), and requests Antumi just acknowledges.
   readonly requests?: { question?: string; plan?: { method: string; approvalTool?: string; runMode: ChatPermissionMode; runModeLabel: string; prompt: string }; acknowledged?: readonly string[] }
@@ -162,6 +175,9 @@ export interface AcpDialect {
   readonly rewind?: { method: string; params(sessionId: string, userMessageId: string, files: boolean): Record<string, unknown>; outcome(result: unknown): string | null }
   // A transport error the agent wrote as the end of its reply: the reply without it, and what to say.
   providerError?(text: string): { rest: string; summary: string; detail: string } | null
+  // A fatal runtime failure reported on a failed tool_call_update before the agent ends the turn
+  // with end_turn (for example, Antigravity aborting with empty model output and a corrupted reply).
+  toolRuntimeError?(rawOutput: unknown): { summary: string; detail: string } | null
   // Token usage of the final model request alone when a turn ran multiple model requests.
   lastRequestTokens?(result: unknown): { outputTokens: number; thoughtTokens: number | null } | null
 }

@@ -336,6 +336,70 @@ describe('Antigravity captured activity frames', () => {
     expect(antigravityDialect.toolOutput?.({ formatted_output: 'formatted' }, { name: 'commandExecution' })).toEqual({ text: 'formatted', exitCode: null })
     replay()
   })
+
+  it('fails the turn and peels raw text when Antigravity ends with an Agent execution error chunk', () => {
+    const { driver, update, receive, replay } = activity(antigravityDialect)
+    update({ sessionUpdate: 'tool_call', toolCallId: 'view-1', title: 'Running view_file', kind: 'read', status: 'in_progress', rawInput: { AbsolutePath: '/project/poster.png' } })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'view-1', status: 'failed', rawOutput: 'Agent execution terminated due to error. ("agent executor error: trajectory converted to zero chat messages")' })
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Agent execution error: trajectory converted to zero chat messages' } })
+    receive({ id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
+    expect(items(driver, 'assistant')[0]?.text).toBe('')
+    expect(items(driver, 'turn')[0]).toMatchObject({ state: 'failed', error: 'Antigravity 会话轨迹损坏，这一轮没有完成' })
+    expect(items(driver, 'notice')[0]).toMatchObject({
+      level: 'warning',
+      action: { kind: 'retryTurn', userItemId: 'u:activity' }
+    })
+    expect(items(driver, 'notice')[0]?.text).toContain('agy 原生 ACP')
+    replay()
+  })
+
+  it('fails the turn with a warning notice when a tool runtime error is followed by no further output', () => {
+    const { driver, update, receive, replay } = activity(antigravityDialect)
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '先看一下文件。' } })
+    update({ sessionUpdate: 'tool_call', toolCallId: 'view-1', title: 'Running view_file', kind: 'read', status: 'in_progress', rawInput: { AbsolutePath: '/project/poster-1.png' } })
+    update({ sessionUpdate: 'tool_call', toolCallId: 'view-2', title: 'Running view_file', kind: 'read', status: 'in_progress', rawInput: { AbsolutePath: '/project/poster-2.png' } })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'view-1', status: 'failed', rawOutput: 'Model produced invalid output. ("model output error: model output must contain either output text or tool calls, these cannot both be empty, please try again")' })
+    // Even if a sibling call from the same batch completes late, it must not mask the harness failure.
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'view-2', status: 'completed' })
+    receive({ id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
+    expect(items(driver, 'turn')[0]).toMatchObject({ state: 'failed', error: 'Antigravity 返回了空结果，这一轮没有完成' })
+    expect(items(driver, 'notice')[0]).toMatchObject({
+      level: 'warning',
+      action: { kind: 'retryTurn', userItemId: 'u:activity' }
+    })
+    expect(items(driver, 'notice')[0]?.text).toContain('agy 原生 ACP')
+    replay()
+  })
+
+  it('keeps the turn completed with a retry warning when upstream still replies after a tool runtime error', () => {
+    const { driver, update, receive, replay } = activity(antigravityDialect)
+    update({ sessionUpdate: 'tool_call', toolCallId: 'view-1', title: 'Running view_file', kind: 'read', status: 'in_progress', rawInput: { AbsolutePath: '/project/poster-1.png' } })
+    update({ sessionUpdate: 'tool_call', toolCallId: 'view-2', title: 'Running view_file', kind: 'read', status: 'in_progress', rawInput: { AbsolutePath: '/project/poster-2.png' } })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'view-1', status: 'failed', rawOutput: 'Model produced invalid output. ("model output error: model output must contain either output text or tool calls, these cannot both be empty, please try again")' })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'view-2', status: 'completed' })
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'It looks like your message only contains the error.' } })
+    receive({ id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
+    expect(items(driver, 'turn')[0]).toMatchObject({ state: 'completed', error: null })
+    expect(items(driver, 'notice')[0]).toMatchObject({
+      level: 'warning',
+      action: { kind: 'retryTurn', userItemId: 'u:activity' }
+    })
+    expect(items(driver, 'notice')[0]?.text).toContain('agy 原生 ACP')
+    replay()
+  })
+
+  it('clears a transient model output tool failure when a subsequent tool call succeeds in the same turn', () => {
+    const { driver, update, receive, replay } = activity(antigravityAgyCliDialect)
+    update({ sessionUpdate: 'tool_call', toolCallId: 'view-1', title: 'Running view_file', kind: 'read', status: 'in_progress', rawInput: { AbsolutePath: '/project/poster.png' } })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'view-1', status: 'failed', rawOutput: 'Model produced invalid output. ("model output error: model output must contain either output text or tool calls, these cannot both be empty, please try again")' })
+    update({ sessionUpdate: 'tool_call', toolCallId: 'cmd-2', title: 'ls', kind: 'execute', status: 'in_progress', rawInput: { CommandLine: 'ls' } })
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 'cmd-2', status: 'completed', rawOutput: { output: 'poster.png', exit_code: 0 } })
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Recovered and completed the task.' } })
+    receive({ id: 'antigravity-prompt-1', result: { stopReason: 'end_turn' } })
+    expect(items(driver, 'turn')[0]?.state).toBe('completed')
+    expect(items(driver, 'notice')).toEqual([])
+    replay()
+  })
 })
 
 function configFor(model: string, levels: string[] | null, mode = 'default', models = ['gemini-3.8-flash', 'gemini-3.1-pro']) {

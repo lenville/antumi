@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { assetStem, copyPlugin, extractPlugin, githubPluginPackages, packagePath, readManifest, stagePlugin } from './plugin-package'
-import { pluginFixture, pluginZip } from './plugin-fixtures'
+import { packFixture, pluginFixture, pluginZip } from './plugin-fixtures'
 
 describe('plugin packages', () => {
   let root: string
@@ -241,5 +241,43 @@ describe('plugin packages', () => {
   it('says which host could not be reached and why, instead of "fetch failed"', async () => {
     vi.stubGlobal('fetch', async () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('Connect Timeout Error'), { code: 'UND_ERR_CONNECT_TIMEOUT' }) }) })
     await expect(stagePlugin({ kind: 'github', repository: 'demo/plugin' }, root)).rejects.toThrow('连不上 api.github.com：连接超时。换个网络或开关 VPN 后重试')
+  })
+
+  it('reads a package of data alone, with no entry to check', async () => {
+    const manifest = await packFixture(root, { extra: { contributes: { skills: [{ path: 'skills/review' }], mcpServers: [{ name: 'docs', main: 'mcp/docs.mjs' }, { name: 'remote', url: 'https://mcp.example.com' }], pets: [{ path: 'pets/cat' }] } } })
+    await mkdir(path.join(root, 'mcp'))
+    await writeFile(path.join(root, 'mcp/docs.mjs'), 'export {}')
+    await mkdir(path.join(root, 'pets/cat'), { recursive: true })
+    await expect(readManifest(root, '0.19.6')).resolves.toEqual(manifest)
+  })
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['a skill directory without SKILL.md', { skills: [{ path: 'skills/empty' }] }, 'SKILL.md'],
+    ['a skill that is a file', { skills: [{ path: 'skills/review/SKILL.md' }] }, 'SKILL.md'],
+    ['a skill outside the package', { skills: [{ path: '../skills' }] }, '路径'],
+    ['an MCP script that is not JavaScript', { mcpServers: [{ name: 'docs', main: 'skills/review/SKILL.md' }] }, 'JavaScript'],
+    ['a missing MCP script', { mcpServers: [{ name: 'docs', main: 'mcp/missing.mjs' }] }, 'JavaScript'],
+    ['an MCP script outside the package', { mcpServers: [{ name: 'docs', main: '../docs.mjs' }] }, '路径'],
+    ['a missing pet directory', { pets: [{ path: 'pets/gone' }] }, '宠物'],
+    ['an absolute pet path', { pets: [{ path: '/tmp' }] }, '路径']
+  ])('refuses %s', async (_, contributes, message) => {
+    await packFixture(root, { extra: { contributes } })
+    await mkdir(path.join(root, 'skills/empty'), { recursive: true })
+    await expect(readManifest(root, '0.19.6')).rejects.toThrow(message)
+  })
+
+  it('refuses a contribution reached through a link', async () => {
+    await packFixture(root, { extra: { contributes: { skills: [{ path: 'linked/review' }] } } })
+    await symlink(path.join(root, 'skills'), path.join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
+    await expect(readManifest(root, '0.19.6')).rejects.toThrow('符号链接')
+  })
+
+  it('takes the text files a skill carries and still refuses binaries', async () => {
+    const scripts = ['py', 'sh', 'ts', 'yaml', 'yml', 'toml', 'csv', 'xml'].map((extension) => `skills/review/scripts/run.${extension}`)
+    await extractPlugin(pluginZip(Object.fromEntries(scripts.map((name) => [name, 'text']))), root)
+    expect(await readFile(path.join(root, scripts[0] ?? ''), 'utf8')).toBe('text')
+    for (const name of ['skills/review/tool.exe', 'skills/review/lib.so', 'skills/review/lib.dylib', 'skills/review/addon.node', 'skills/review/run.bin']) {
+      await expect(extractPlugin(pluginZip({ [name]: 'binary' }), path.join(root, 'binary'))).rejects.toThrow('纯 JS')
+    }
   })
 })

@@ -1,19 +1,18 @@
 import { t, tr } from '../i18n'
 import { useCallback, useState } from 'react'
 import { checkAddDiscussionMember, MAX_DISCUSSION_MEMBERS, type AgentKind, type AgentProfile, type ChatPermissionMode, type Discussion } from '@antumi/protocol'
-import { resolveModel, useAgentCatalog } from '../agent-models'
+import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalog } from '../agent-models'
+import { discussionModeBlocked } from '../discussion-member-mode'
 import { addDiscussionMember, defaultMemberName } from '../discussions'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { providerFor } from '../model-provider-choice'
 import { useCore, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionProfilesSupported } from '../core-store'
-import { effortLabel } from './ChatOptionsBar'
-import { ChatModelPicker, ChatPicker } from './ChatPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { DiscussionMemberModePicker } from './MemberModePicker'
 import { DiscussionProfilePicker } from './DiscussionProfilePicker'
 import { AgentIcon } from './icons'
 import { Popover } from './Popover'
-import { ProviderPicker } from './ProviderPicker'
 
 // A name no member has: the agent's and model's, numbered when another already goes by it.
 function freeName(base: string, taken: readonly string[]): string {
@@ -22,7 +21,7 @@ function freeName(base: string, taken: readonly string[]): string {
   for (let n = 2; ; n++) if (!used.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`
 }
 
-function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: () => void }) {
+export function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: () => void }) {
   const installed = useInstalledAgents()
   const [profile, setProfile] = useState<AgentProfile | null>(null)
   const [own, setAgent] = useState<AgentKind>(installed[0] ?? 'claude')
@@ -42,20 +41,23 @@ function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: ()
   const modesSupported = useDiscussionMemberModesSupported()
   const profilesSupported = useDiscussionProfilesSupported()
   const providers = useCore((state) => state.modelProviders)
+  const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
   const provider = providersSupported ? providerFor(providers, modelProvider, agent) : null
   const catalog = useAgentCatalog(agent, true, provider, modelProvider)
-  const resolved = resolveModel(catalog, { model, effort })
+  const agentDefault = agentDefaultModelChoice(agent, modelProvider, agentDefaultModels, catalog)
+  const resolved = resolveModel(catalog, resolveEffectiveModelChoice({ model, effort }, agentDefault))
   const names = discussion.members.map((member) => member.name)
   const shownName = profile?.name ?? name ?? freeName(defaultMemberName(agent, model ?? null), names)
   const taken = names.some((each) => each.toLowerCase() === shownName.trim().toLowerCase())
+  const blockedMode = modesSupported && discussionModeBlocked(agent, permissionMode)
   const add = async () => {
-    if (busy || taken || !shownName.trim()) return
+    if (busy || taken || blockedMode || !shownName.trim()) return
     setBusy(true)
     const added = await addDiscussionMember(discussion.id, {
       ...(profile ? { profileId: profile.id } : {}),
       agent, name: shownName.trim(), role: role.trim(),
       ...(modelProvider ? { modelProvider } : {}),
-      ...(model ? { model } : {}), ...(resolved.effort ? { effort: resolved.effort } : {}),
+      ...(model ? { model } : {}), ...(effort && resolved.effort ? { effort: resolved.effort } : {}),
       ...(modesSupported && permissionMode ? { permissionMode } : {})
     })
     setBusy(false)
@@ -73,37 +75,25 @@ function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: ()
           onChange={(next) => { setProfile(next); setPermissionMode(undefined) }}
         />}
         {profile ? <span className="discussion-draft-engine muted"><AgentIcon agent={agent} />{[agentLabel(agent), resolved.model?.label ?? model].filter(Boolean).join(' · ')}</span> : <>
-          <ChatPicker
-            label="Agent"
-            value={agent}
-            placeholder="Agent"
-            placement="below"
-            disabled={busy}
-            options={installed.map((each) => ({ value: each, label: agentLabel(each), icon: <AgentIcon agent={each} /> }))}
-            onChange={(value) => {
-              const next = installed.find((each) => each === value)
-              if (next) { setAgent(next); setModelProvider(undefined); setModel(undefined); setEffort(undefined) }
-            }}
-          />
-          {providersSupported && <ProviderPicker
+          <AgentRoutePicker
             agent={agent}
-            value={modelProvider ?? null}
-            placement="below"
+            agents={installed}
+            onAgent={(next) => {
+              if (next === agent) return
+              setAgent(next)
+              setModelProvider(undefined)
+              setModel(undefined)
+              setEffort(undefined)
+              setPermissionMode(undefined)
+            }}
+            catalog={catalog}
+            choice={{ model, effort }}
+            defaultSelection={agentDefault}
+            modelProvider={modelProvider ?? null}
+            onProvider={providersSupported ? (next) => { setModelProvider(next ?? undefined); setModel(undefined); setEffort(undefined) } : undefined}
             disabled={busy}
-            onChange={(next) => { setModelProvider(next ?? undefined); setModel(undefined); setEffort(undefined) }}
-          />}
-          {catalog?.models.length ? (
-            <ChatModelPicker
-              align="start"
-              placement="below"
-              models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
-              model={resolved.model?.id ?? null}
-              effort={resolved.effort ?? null}
-              disabled={busy}
-              onModel={setModel}
-              onEffort={setEffort}
-            />
-          ) : null}
+            onChange={(next) => { setModel(next.model); setEffort(next.effort) }}
+          />
         </>}
         {modesSupported && <DiscussionMemberModePicker
           agent={agent}
@@ -128,7 +118,7 @@ function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: ()
       {taken && <p className="discussion-draft-error">{tr('DiscussionMemberForm.aMemberNamedAlreadyExistsChooseAnotherName', { value1: shownName.trim() })}</p>}
       <div className="note-form-actions">
         <button type="button" className="button ghost" disabled={busy} onClick={onDone}>{t('ChatCommandSettings.cancel')}</button>
-        <button type="submit" className="button primary" disabled={busy || taken || !shownName.trim()}>{t('DiscussionMemberForm.join')}</button>
+        <button type="submit" className="button primary" disabled={busy || taken || blockedMode || !shownName.trim()}>{t('DiscussionMemberForm.join')}</button>
       </div>
     </form>
   )

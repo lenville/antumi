@@ -32,21 +32,22 @@
 .discussion-draft-count { color: var(--text-3); font-weight: 400; }
 .discussion-draft-about { color: var(--text-muted); font-size: 12px; }
 
-/* Five across on a wide page, fewer on a narrow one; the picked one on the accent's tint. */
-.discussion-draft-formats { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
+/* One row of compact tiles; the picked one on the accent's tint. What each does shows in a tooltip and,
+   for the picked one, in the line under the row. */
+.discussion-draft-formats { display: flex; flex-wrap: wrap; gap: 8px; }
 .discussion-draft-format-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  padding: 12px;
+  height: 36px;
+  padding: 0 14px 0 12px;
   border: 1px solid var(--border-2);
   border-radius: var(--radius-lg);
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.12s, border-color 0.12s;
 }
@@ -54,10 +55,9 @@
 .discussion-draft-format-card[aria-checked='true'] { border-color: transparent; background: var(--accent-bg); }
 .discussion-draft-format-card:disabled { cursor: default; opacity: 0.6; }
 .discussion-draft-format-icon { display: inline-grid; place-items: center; color: var(--text-muted); }
-.discussion-draft-format-icon svg { width: 18px; height: 18px; }
+.discussion-draft-format-icon svg { width: 16px; height: 16px; }
 .discussion-draft-format-card[aria-checked='true'] .discussion-draft-format-icon { color: var(--accent); }
-.discussion-draft-format-name { max-width: 100%; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.discussion-draft-format-description { color: var(--text-muted); font-size: 12px; }
+.discussion-draft-format-name { font-size: 13px; font-weight: 600; }
 
 /* A face on a light disc, opaque so faces can overlap. */
 .discussion-draft-face {
@@ -161,10 +161,13 @@
 .discussion-draft-flow-faces:not([data-in-turn]) .discussion-draft-face + .discussion-draft-face { margin-left: -6px; }
 .discussion-draft-flow-next { margin: 0 4px; color: var(--text-3); }
 
-.discussion-draft-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.discussion-draft-pills .chat-picker { height: 28px; padding: 0 8px 0 12px; border: 1px solid var(--border-2); border-radius: 999px; background: var(--surface); }
-.discussion-draft-pills > button.chat-picker { padding: 0 12px; }
-.discussion-draft-pills .chat-picker[aria-pressed='true'] { border-color: transparent; background: var(--fill-2); color: var(--text); }
+.chat-draft-projects .chat-picker { height: 28px; padding: 0 8px 0 12px; border: 1px solid var(--border-2); border-radius: 999px; background: var(--surface); }
+.chat-draft-projects > button.chat-picker { padding: 0 12px; }
+.chat-draft-projects .chat-picker[aria-pressed='true'] { border-color: transparent; background: var(--fill-2); color: var(--text); }
+
+.discussion-draft-topic-error { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 0 12px 4px; color: var(--danger); font-size: var(--chat-font-small); }
+.discussion-draft-topic-error .link-button { margin: 0; font: inherit; }
+.discussion-draft-topic-error .link-button:disabled { opacity: 0.5; cursor: default; }
 
 .discussion-draft-chip:focus-visible,
 .discussion-draft-format-card:focus-visible,

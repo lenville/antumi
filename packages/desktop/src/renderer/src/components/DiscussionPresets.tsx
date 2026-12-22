@@ -9,6 +9,7 @@ import {
   type DiscussionFormat,
   type DiscussionPreset
 } from '@antumi/protocol'
+import { discussionModeBlocked } from '../discussion-member-mode'
 import { discussionPresetCopySeed } from '../configuration-copy'
 import { askConfirm } from '../confirm-dialog'
 import {
@@ -235,6 +236,12 @@ export function PresetEditor({
       setServerError(false)
       setError(t('DiscussionPresets.nameRequired'))
       nameInput.current?.focus()
+      return
+    }
+    const blockedMode = joining.findIndex((member) => discussionModeBlocked(member.agent, member.permissionMode))
+    if (blockedMode >= 0) {
+      setServerError(false)
+      setError(t('DiscussionDraft.memberPermissionBlocked', { name: names[blockedMode] ?? '' }))
       return
     }
     const parsed = DiscussionPresetFields.safeParse({

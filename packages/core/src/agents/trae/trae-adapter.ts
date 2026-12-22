@@ -5,7 +5,8 @@ import { AcpDriver } from '../acp/acp-driver'
 import { parseCodexQuick } from '../../model-metering'
 import { traeDialect } from './trae-dialect'
 import { traeAccounts, hasTraeCredentials } from './trae-account'
-import { detectTrae, requireTrae, traeAcpArgs, traeCatalog, traeInstallation, traeQuickCommand } from './trae-cli'
+import { traeCheckinAuth, traeCheckinRetryAfter, traeCheckinStatus, traeClaimCheckin } from './trae-checkin'
+import { checkTraeLogin, detectTrae, requireTrae, traeAcpArgs, traeCatalog, traeInstallation, traeQuickCommand } from './trae-cli'
 import { readTraeUsage } from './trae-usage'
 
 export const trae: AgentAdapter = {
@@ -26,7 +27,8 @@ export const trae: AgentAdapter = {
   } },
   createDriver: (stageId, options) => new AcpDriver(traeDialect, stageId, options),
   // Extra projects go in session/new as additionalDirectories, which its ACP takes.
-  command: (launch) => ({ command: 'traecli', args: traeAcpArgs(launch) }),
+  // An account's own TRAE_HOME, or it would run signed in as the user's own folder whatever the stage says.
+  command: (launch) => ({ command: 'traecli', args: traeAcpArgs(launch), ...(launch.account ? { env: launch.account.env } : {}) }),
   permissionModes: Object.keys(traeDialect.modes),
   fallbackMode: 'acceptEdits',
   // It offers session/fork over ACP, untried; a handoff gives the new session its own tools.
@@ -37,13 +39,14 @@ export const trae: AgentAdapter = {
   catalog: traeCatalog,
   detect: detectTrae,
   usage: readTraeUsage,
-  accounts: traeAccounts,
+  // The China site's daily check-in, claimed with each account's own sign-in: its day is Shanghai's.
+  accounts: { ...traeAccounts, loginFlags: checkTraeLogin, checkin: { timezone: 'Asia/Shanghai', status: traeCheckinStatus, claim: traeClaimCheckin, retryAfter: traeCheckinRetryAfter }, checkinAuth: (home) => traeCheckinAuth(home) },
   signedIn: hasTraeCredentials,
   installation: traeInstallation,
   installWithoutApplication: true,
   launch: {
     mcp: (server) => server,
-    prepare: async () => ({ command: await requireTrae() }),
+    prepare: (_stage, _mcp, launch) => requireTrae(launch.account?.env.TRAE_HOME),
     ready: async () => {}
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },

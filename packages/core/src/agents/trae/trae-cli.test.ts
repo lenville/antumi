@@ -1,15 +1,22 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Environment } from '@antumi/protocol'
 import { latestCliVersion, resolveCliTarget, type CliTargetHost } from '../../agent-cli-target'
+import { writeTestNodeCommand } from '../../test-node-command'
 import { detectTrae, traeCompatible, traeInstallation, traeQuickCommand, traeTrustArgs } from './trae-cli'
 import { trae } from './trae-adapter'
 
 let root: string
-beforeEach(() => { root = mkdtempSync(path.join(os.tmpdir(), 'antumi-trae-cli-')) })
-afterEach(() => { rmSync(root, { recursive: true, force: true }) })
+beforeEach(() => {
+  root = mkdtempSync(path.join(os.tmpdir(), 'antumi-trae-cli-'))
+  vi.stubEnv('TRAE_HOME', root)
+})
+afterEach(() => {
+  vi.unstubAllEnvs()
+  rmSync(root, { recursive: true, force: true })
+})
 // A stand-in traecli: --version prints what it is given, and login status exits as told.
 const executable = (version: string | null, signedIn: boolean) => writeFileSync(path.join(root, 'traecli'), `#!${process.execPath}\nconst [cmd, sub] = process.argv.slice(2)\nif (cmd === '--version') { ${version === null ? 'process.exit(1)' : `console.log(${JSON.stringify(version)})`} }\nelse if (cmd === 'login' && sub === 'status') { console.log(${JSON.stringify(signedIn ? 'Logged in' : 'Not logged in')}); process.exit(${signedIn ? 0 : 1}) }\n`, { mode: 0o755 })
 
@@ -31,11 +38,28 @@ describe('TRAE CLI', () => {
     expect(await detectTrae(root, process.platform)).toMatchObject({ status: 'ok', signedIn: true })
   })
 
+  it('selects encrypted storage for the default login status only when present', async () => {
+    writeTestNodeCommand(root, 'traecli', `
+      if (process.argv[2] === '--version') console.log('traecli 0.219.0')
+      else process.exit(process.argv.slice(2).join(' ') === '-c features.secret_auth_storage=true login status' ? 0 : 1)
+    `)
+    expect((await detectTrae(root, process.platform)).signedIn).toBe(false)
+    mkdirSync(path.join(root, 'cli', 'secrets'), { recursive: true })
+    writeFileSync(path.join(root, 'cli', 'secrets', 'traecli_auth.age'), 'fixture')
+    expect((await detectTrae(root, process.platform)).signedIn).toBe(true)
+    if (process.platform === 'win32' && process.arch === 'x64') {
+      writeTestNodeCommand(root, 'traecli', "console.log('traecli 0.221.0'); console.log('installation: public')")
+      expect((await detectTrae(root, process.platform)).signedIn).toBeNull()
+    }
+  })
+
   it('offers the official installer where it runs and starts ACP with no shell or prompt', () => {
     expect(traeInstallation('darwin')).toEqual({ agent: 'trae', shell: 'bash', command: 'sh -c "$(curl -fsSL https://trae.cn/trae-cli/install_v2.sh)"' })
     expect(traeInstallation('linux')?.shell).toBe('bash')
     expect(traeInstallation('win32')).toEqual({ agent: 'trae', shell: 'powershell', command: 'irm https://trae.cn/trae-cli/install_v2.ps1 | iex' })
     expect(trae.command({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] })).toEqual({ command: 'traecli', args: ['acp', 'serve'] })
+    expect(trae.command({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [], account: { id: 'b', env: { TRAE_HOME: '/accounts/trae/b' } } }))
+      .toEqual({ command: 'traecli', args: ['acp', 'serve'], env: { TRAE_HOME: '/accounts/trae/b' } })
     expect(trae.session.nativeFork).toBe('none')
   })
 
@@ -70,13 +94,13 @@ describe('TRAE CLI', () => {
     expect(await resolveCliTarget('trae', installed, host('/home/.local/share/traecli/releases/0.217.0-aarch64-apple-darwin/traex', 'Commands:\n  login'))).toMatchObject({ channel: 'unknown', command: null })
   })
 
-  it('answers a one-off request with `traecli exec`, read-only and kept nowhere', () => {
-    const command = traeQuickCommand('标题？', 'Seed-2.1-Turbo', '/tmp/answer.md')
+  it('answers a one-off request with `traecli exec`, read-only and kept nowhere', async () => {
+    const command = await traeQuickCommand('标题？', 'Seed-2.1-Turbo', '/tmp/answer.md')
     expect(command).toMatchObject({ command: 'traecli', stdin: '标题？', output: 'file' })
     expect(command.args.slice(0, 4)).toEqual(['exec', '--json', '-m', 'Seed-2.1-Turbo'])
     expect(command.args).toEqual(expect.arrayContaining(['-s', 'read-only', '--ephemeral', '--skip-git-repo-check', 'memories.use_memories=false']))
     expect(command.args.slice(-4)).toEqual(['-o', '/tmp/answer.md', '--', '-'])
-    expect(traeQuickCommand('x', null, '/tmp/a').args).not.toContain('-m')
+    expect((await traeQuickCommand('x', null, '/tmp/a')).args).not.toContain('-m')
     // Its JSON events are Codex's: usage from turn.completed, a failed turn as failed.
     const printed = [{ type: 'thread.started' }, { type: 'turn.completed', usage: { input_tokens: 15278, cached_input_tokens: 0, output_tokens: 44 } }].map((frame) => JSON.stringify(frame)).join('\n')
     expect(trae.quick?.parse(printed, 'Seed-2.1-Turbo')).toMatchObject({ failed: false, metering: { models: [{ model: 'Seed-2.1-Turbo', input: 15278, output: 44 }] } })

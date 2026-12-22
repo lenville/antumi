@@ -7,7 +7,9 @@ import { conversationDraftKey, openConversationDraft, useCore } from '../core-st
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { useInitialMessages } from '../initial-messages'
 import { resetDismissedPetFailures, useDismissedPetFailures } from '../pet-dismissed-failures'
-import { continueConversation, ConversationContextMenu, copyConversationId, newConversationFrom, sendToNewConversation } from './ConversationActions'
+import { useConfirmDialog } from '../confirm-dialog'
+import { t } from '../i18n'
+import { archiveConversation, continueConversation, ConversationContextMenu, deleteConversation, copyConversationId, newConversationFrom, sendToNewConversation } from './ConversationActions'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationView } from './ConversationView'
 
@@ -45,6 +47,11 @@ function localProfile(change: 'missing' | 'archived' | 'channels' | 'agent-chang
   } }
 }
 
+// What the composer's agent button names: the agent, then its account or provider.
+function route(html: string): string {
+  return new RegExp(`aria-label="${t('ModelRoutePicker.agentLabel')}：([^"]*)"`).exec(html)?.[1] ?? ''
+}
+
 function connect(features = ['conversation-configuration', 'chat-options']) {
   const sent: Array<{ id: number; method: string; params: unknown }> = []
   const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
@@ -77,7 +84,7 @@ describe('new conversation from current settings', () => {
     expect(html).toContain('代码审查</h2>')
     expect(html).toContain('class="agent-avatar"')
     expect(html).not.toContain('role="radiogroup"')
-    expect(html).toContain('aria-label="账号：work"')
+    expect(route(html)).toMatch(/^Codex · work\b/)
     const permission = html.match(/<button[^>]*aria-label="权限模式：[^"]*"[^>]*>/)?.[0]
     expect(permission).toBeDefined()
     if (capability === 'readOnly') {
@@ -96,10 +103,9 @@ describe('new conversation from current settings', () => {
     } }))
     await opening
     const html = renderToStaticMarkup(createElement(ConversationDraft))
-    expect(html).not.toContain('aria-label="账号：work"')
-    if (change === 'removed-account') expect(html).toContain('aria-label="账号：当前账号"')
-    else expect(html).not.toContain('aria-label="账号：')
-    if (change === 'profile-provider') expect(html).toMatch(/<button[^>]*aria-label="服务商：[^"]*"[^>]*disabled=""/)
+    expect(route(html)).toMatch(/^Codex\b/)
+    expect(route(html)).not.toContain('work')
+    if (change === 'profile-provider') expect(route(html)).toContain(t('ProviderPicker.unavailable'))
   })
 
   it.each(['missing', 'archived', 'channels', 'agent-changed'] as const)('opens an ordinary draft when its local profile is %s', async (change) => {
@@ -111,9 +117,8 @@ describe('new conversation from current settings', () => {
     await opening
     expect(useCore.getState()).toMatchObject({ draftProfileId: null, conversationDraftFrom: { configuration: reused }, conversationDraftProjects: { paths: configuration.projectPaths } })
     const html = renderToStaticMarkup(createElement(ConversationDraft))
-    expect(html).toContain('role="radiogroup"')
+    expect(route(html)).toMatch(/^Codex · work\b/)
     expect(html).toContain('aria-label="权限模式：规划"')
-    expect(html).toContain('aria-label="账号：work"')
   })
 
   it('uses distinct component and composer keys for reused configurations sharing a profile', async () => {
@@ -139,7 +144,7 @@ describe('new conversation from current settings', () => {
     expect(composerDraft(previous.key)).toEqual(EMPTY_DRAFT)
     expect(composerDraft(current.key)).toEqual(EMPTY_DRAFT)
     const html = renderToStaticMarkup(createElement(ConversationDraft))
-    expect(html).toContain('aria-label="账号：personal"')
+    expect(route(html)).toMatch(/^Codex · personal\b/)
     expect(html).toContain('aria-label="权限模式：自动"')
     expect(html).not.toContain('old composer')
   })
@@ -162,7 +167,8 @@ describe('new conversation from current settings', () => {
     const html = renderToStaticMarkup(createElement(ConversationDraft))
     expect(html).toContain('aria-label="权限模式：规划"')
     expect(html).toContain('Original')
-    expect(html).toContain('开始新的会话')
+    // The greeting changes with the time of day.
+    expect(html).toMatch(/class="chat-draft-title">[^<]*想做点什么/)
     expect(html).not.toContain('ordinary draft')
     expect(html).not.toContain('source input')
   })
@@ -317,6 +323,43 @@ describe('send to a new conversation', () => {
     expect(renderMenu({ ...crashed, discussionId: '66666666-6666-4666-8666-666666666666' })).not.toContain('重新启动')
   })
 
+  it('offers hand off in the context menu only where core takes it', () => {
+    function InlineMenu(props: ComponentProps<typeof ConversationContextMenu>) {
+      const tree = ConversationContextMenu(props)
+      return isValidElement<{ children?: ReactNode }>(tree) ? createElement('div', null, tree.props.children) : null
+    }
+    const renderMenu = (conversation: Conversation) =>
+      renderToStaticMarkup(createElement(InlineMenu, { conversation, at: { x: 0, y: 0 }, onClose: () => {}, onRename: () => {}, onHandoff: () => {} }))
+
+    connect()
+    expect(renderMenu(source)).toContain('移交')
+    // A saved agent keeps its agent and a helper belongs to its main conversation: core refuses both.
+    expect(renderMenu({ ...source, profile })).not.toContain('移交')
+    expect(renderMenu({ ...source, helperOf: '55555555-5555-4555-8555-555555555555' })).not.toContain('移交')
+  })
+
+  it('leaves out the menu entries core refuses for the conversation', () => {
+    function InlineMenu(props: ComponentProps<typeof ConversationContextMenu>) {
+      const tree = ConversationContextMenu(props)
+      return isValidElement<{ children?: ReactNode }>(tree) ? createElement('div', null, tree.props.children) : null
+    }
+    const renderMenu = (conversation: Conversation) =>
+      renderToStaticMarkup(createElement(InlineMenu, { conversation, at: { x: 0, y: 0 }, onClose: () => {}, onRename: () => {}, onHandoff: () => {} }))
+
+    connect(['conversation-pin', 'conversation-archive'])
+    const ordinary = renderMenu(source)
+    expect(ordinary).toContain('重命名')
+    expect(ordinary).toContain('置顶')
+    expect(ordinary).toContain('删除')
+    const channel = renderMenu({ ...source, channel: { channelId: '77777777-7777-4777-8777-777777777777', platform: 'slack', asker: 'u', place: 'c' } })
+    expect(channel).not.toContain('重命名')
+    expect(channel).not.toContain('置顶')
+    expect(renderMenu({ ...source, helperOf: '55555555-5555-4555-8555-555555555555' })).not.toContain('重命名')
+    for (const member of [{ parentConversationId: '55555555-5555-4555-8555-555555555555' }, { squadRunId: '55555555-5555-4555-8555-555555555555' }]) {
+      expect(renderMenu({ ...source, ...member })).not.toContain('删除')
+    }
+  })
+
   it('dismisses only the failures captured before continueConversation started, keeping newer workFailures alive', async () => {
     const crashed: Conversation = { ...source, sessionId: null, chat: { turn: 'idle' }, lastExit: { code: 1, at: 55 } }
     const { rpc, sent } = connect(['chat-options'])
@@ -349,4 +392,102 @@ describe('send to a new conversation', () => {
     expect(writeText).toHaveBeenCalledWith(source.id)
   })
 
+})
+
+describe('archive a conversation', () => {
+  const terminal = (id: string, conversationId: string, exited: boolean) => ({
+    id, sessionId: `session-${id}`, cwd: '/worktree/app', title: 'pnpm dev', createdAt: 1, conversationId, command: 'pnpm dev', exited, exitCode: null
+  })
+  const live = terminal('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', source.id, false)
+
+  afterEach(() => useConfirmDialog.getState().asking?.answer(false))
+
+  it.each([true, false])('offers to stop its running terminals, stopping them when ticked (%s)', async (tick) => {
+    const { rpc, sent } = connect(['conversation-archive'])
+    useCore.setState({ terminals: [live, terminal('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', source.id, true), terminal('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'other', false)] })
+    const archiving = archiveConversation(source.id, true)
+    await vi.waitFor(() => expect(useConfirmDialog.getState().asking).not.toBeNull())
+    expect(useConfirmDialog.getState().asking?.options).toEqual([{ label: '同时停止它的 1 个后台终端', checked: true }])
+    useConfirmDialog.getState().asking?.answer(true, [tick])
+    await vi.waitFor(() => expect(sent[0]).toMatchObject({ method: 'conversations.setArchived', params: { id: source.id, archived: true } }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ...source, archivedAt: 2 } }))
+    await archiving
+    expect(sent.slice(1).map(({ method, params }) => ({ method, params }))).toEqual(tick ? [{ method: 'terminals.stop', params: { conversationId: source.id, id: live.id } }] : [])
+  })
+
+  it('offers its members\' running terminals too, as core names the members', async () => {
+    const { rpc, sent } = connect(['conversation-archive', 'conversation-retire-impact'])
+    const member = terminal('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'member', false)
+    useCore.setState({ terminals: [live, member] })
+    const archiving = archiveConversation(source.id, true)
+    await vi.waitFor(() => expect(sent[0]).toMatchObject({ method: 'conversations.retireImpact', params: { ids: [source.id] } }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { delegates: ['member'], runningDelegates: 0, dispatched: 0, terminals: 2 } }))
+    await vi.waitFor(() => expect(useConfirmDialog.getState().asking?.options).toEqual([{ label: '同时停止它的 2 个后台终端', checked: true }]))
+    useConfirmDialog.getState().asking?.answer(true)
+    await vi.waitFor(() => expect(sent[1]).toMatchObject({ method: 'conversations.setArchived' }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: { ...source, archivedAt: 2 } }))
+    await archiving
+    expect(sent.slice(2).map(({ params }) => params)).toEqual([{ conversationId: source.id, id: live.id }, { conversationId: 'member', id: member.id }])
+  })
+
+  it('does not promise to lay a member\'s worktree out again when only members have one', async () => {
+    const { rpc, sent } = connect(['conversation-archive', 'conversation-retire-impact', 'archived-worktrees'])
+    useCore.setState({ terminals: [] })
+    const archiving = archiveConversation(source.id, true)
+    await vi.waitFor(() => expect(sent[0]).toMatchObject({ method: 'conversations.retireImpact' }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { delegates: ['member'], runningDelegates: 0, dispatched: 0, terminals: 0 } }))
+    await vi.waitFor(() => expect(sent[1]).toMatchObject({ method: 'worktrees.list', params: { conversationIds: [source.id, 'member'] } }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: [{
+      path: '/antumi/worktrees/m/app', repo: '/code/app', branch: 'antumi/m', taskId: null, planning: false, changes: 0, unmerged: null, alone: false,
+      inUse: false, locked: false, touchedAt: 0, size: null, conversationId: 'member', agentCall: { id: 'x', parentId: source.id, open: false }
+    }] }))
+    await vi.waitFor(() => expect(useConfirmDialog.getState().asking).not.toBeNull())
+    expect(useConfirmDialog.getState().asking?.message).toBe('归档这条会话？它委派成员的 worktree 已经用不上了，清理后分支和提交都保留，取出归档时不会重新建好。')
+    expect(useConfirmDialog.getState().asking?.options).toEqual([{ label: '同时清理 1 个 worktree（分支和提交都保留）', checked: true }])
+    useConfirmDialog.getState().asking?.answer(false)
+    expect(await archiving).toBeNull()
+  })
+
+  it('says delegations are still running before asking anything, as core would refuse it', async () => {
+    const { rpc, sent } = connect(['conversation-archive', 'conversation-retire-impact'])
+    useCore.setState({ terminals: [live] })
+    const archiving = archiveConversation(source.id, true)
+    await vi.waitFor(() => expect(sent[0]).toMatchObject({ method: 'conversations.retireImpact' }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { delegates: ['member'], runningDelegates: 1, dispatched: 0, terminals: 1 } }))
+    expect(await archiving).toBeNull()
+    expect(useConfirmDialog.getState().asking).toBeNull()
+    expect(useCore.getState().error).toBe('还有委派在进行，等它结束或先取消再归档')
+    expect(sent).toHaveLength(1)
+  })
+})
+
+describe('delete a conversation', () => {
+  afterEach(() => useConfirmDialog.getState().asking?.answer(false))
+
+  it('says which members go with it, which of them are stopped, and what keeps running', async () => {
+    const { rpc, sent } = connect(['conversation-retire-impact', 'archived-worktrees'])
+    const deleting = deleteConversation(source)
+    await vi.waitFor(() => expect(sent[0]).toMatchObject({ method: 'conversations.retireImpact', params: { ids: [source.id] } }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { delegates: ['m1', 'm2'], runningDelegates: 1, dispatched: 2, terminals: 1 } }))
+    // The members' worktrees are looked up with its own.
+    await vi.waitFor(() => expect(sent[1]).toMatchObject({ method: 'worktrees.list', params: { conversationIds: [source.id, 'm1', 'm2'] } }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[1]?.id, result: [] }))
+    await vi.waitFor(() => expect(useConfirmDialog.getState().asking).not.toBeNull())
+    expect(useConfirmDialog.getState().asking).toMatchObject({ danger: true, focusConfirm: true })
+    expect(useConfirmDialog.getState().asking?.message).toBe('删除这条会话及其聊天记录？项目目录或 Antumi 托管目录都会保留，不会改动其中的文件。\n\n'
+      + '它委派出去的 2 个会话也会一起删除。\n其中 1 个还在运行，会被停止。\n还在运行的 1 个后台终端会被停止。\n派出的 2 个任务或团队工作会留在看板上继续运行。')
+    useConfirmDialog.getState().asking?.answer(false)
+    expect(await deleting).toBe(false)
+    expect(sent).toHaveLength(2)
+  })
+
+  it('says nothing more when nothing else is touched', async () => {
+    const { rpc, sent } = connect(['conversation-retire-impact'])
+    const deleting = deleteConversation(source)
+    await vi.waitFor(() => expect(sent[0]).toMatchObject({ method: 'conversations.retireImpact' }))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { delegates: [], runningDelegates: 0, dispatched: 0, terminals: 0 } }))
+    await vi.waitFor(() => expect(useConfirmDialog.getState().asking?.message).toBe('删除这条会话及其聊天记录？项目目录或 Antumi 托管目录都会保留，不会改动其中的文件。'))
+    useConfirmDialog.getState().asking?.answer(false)
+    expect(await deleting).toBe(false)
+  })
 })

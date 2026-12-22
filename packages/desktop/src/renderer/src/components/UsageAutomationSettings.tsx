@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { UsageAutomationPolicy, agentDescriptor, type AgentAccount, type UsageAutomationState } from '@antumi/protocol'
 import { accountName } from '../agent-accounts'
 import { perform, setSettingsOpen, useAccountsSupported, useCore } from '../core-store'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { agentLabel } from '../labels'
 import { SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 import { BoltIcon } from './icons'
@@ -69,7 +69,7 @@ export function UsageAutomationSettings({ embedded = false }: { embedded?: boole
     {account && <PolicyForm key={`${account.agent}/${account.id}`} account={account} policy={state.policies.find((policy) => policy.agent === account.agent && policy.account === account.id)} saved={setState} />}
     {state.recent.length > 0 && <details className="usage-automation-history"><summary>{t('UsageAnalytics.recentActions')}</summary>{state.recent.map((entry) => <p key={entry.id}>
       <span>{agentLabel(entry.agent)} · {accounts?.accounts.find((account) => account.agent === entry.agent && account.id === entry.account)?.email || entry.account} · {t(`UsageAnalytics.action.${entry.kind}`)}</span>
-      <span className="muted">{new Date(entry.at).toLocaleString(getLocale())} · {t(`UsageAnalytics.state.${entry.state}`)}{entry.detail ? ` · ${entry.detail}` : ''}</span>
+      <span className="muted">{new Date(entry.at).toLocaleString(getLanguage())} · {t(`UsageAnalytics.state.${entry.state}`)}{entry.detail ? ` · ${entry.detail}` : ''}</span>
       {entry.kind !== 'warmup' && entry.state !== 'completed' && <button type="button" className="button ghost" onClick={() => { void perform((client) => client.call('usage.retryReset', { id: entry.id })).then((result) => { if (result) setState(result) }) }}>{t('UsageAnalytics.retryReset')}</button>}
     </p>)}</details>}
   </SettingsGroup>

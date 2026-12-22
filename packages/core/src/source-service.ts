@@ -94,7 +94,7 @@ export type SourceConversations = {
 
 type Fetched = { issue: SourceIssue; snapshot: SourceSnapshot; deferred: number }
 
-export type InvestigateOptions = Omit<RpcParsedParams<'sources.investigate'>, 'provider' | 'instance' | 'key'>
+export type InvestigateOptions = Omit<RpcParsedParams<'sources.investigate'>, 'provider' | 'instance' | 'key'> & { readOnly?: boolean }
 
 export type SourceEvents = {
   inboxChanged(inbox: SourceInbox): void
@@ -436,7 +436,10 @@ export class SourceService {
       .then(
         (issues) => {
           if (state.generation === generation) {
+            // The first list is the baseline: what it holds was there before, not arrived.
+            const known = state.refreshedAt !== null && this.arrivals?.listening() ? new Set(state.found.map((issue) => issue.key)) : null
             state.found = this.acceptIssues(id, issues)
+            if (known) this.arrivals?.arrived(id, instance, state.found.filter((issue) => !known.has(issue.key)).map((issue) => issue.key))
             state.refreshedAt = this.now()
             state.problem = null
             const snapshot = this.automaticSnapshot(id, instance)
@@ -621,7 +624,13 @@ export class SourceService {
       const run = this.automatic.pending(conversationId)
       if (run && (run.status === 'cancelled' || run.status === 'skipped' || !this.automatic.info(run.provider, run.instance).config.enabled)) this.automatic.takeover(conversationId)
       else {
-        this.automatic.retry(conversationId)
+        const { provider, instance } = this.automatic.retry(conversationId)
+        // The scheduler needs a healthy inbox even when the retry is due now.
+        if (!this.automaticSnapshot(provider, instance)?.healthy) {
+          const inbox = await this.refresh(provider, instance)
+          if (inbox.problem) throw new Rejection(`source-${inbox.problem.code}`, inbox.problem.message)
+          if (!inbox.active) throw new Rejection('source-changed', '请检查来源和事项自动化设置')
+        }
         return this.requireConversations().get(conversationId)
       }
     }
@@ -685,7 +694,7 @@ export class SourceService {
         brief: investigationBrief(source, snapshot, images, later ? text.deferred : 0, Boolean(auto && this.automatic?.owns(conversationId))),
         readable: images.flatMap((image) => (image.path ? [image.path] : []))
       }, auto ? automaticInstructions(auto.config?.note ?? '', !manual && (this.automatic?.allowsTasks(source.provider, source.instance) ?? false),
-        auto.config?.profileId ? this.executors?.(auto.config.profileId) ?? [] : []) : pending?.note || `分析 ${source.name} ${source.key}：${title}`, pending?.references, pending?.images, auto ? investigationRef(auto.id) : undefined)
+        auto.config?.profileId ? this.executors?.(auto.config.profileId) ?? [] : [], auto.squad) : pending?.note || `分析 ${source.name} ${source.key}：${title}`, pending?.references, pending?.images, auto ? investigationRef(auto.id) : undefined)
       if (auto) this.automatic?.submitted(auto.id)
       this.investigating.delete(conversationId)
       this.emitInbox(source.provider, source.instance)
@@ -1081,6 +1090,10 @@ export class SourceService {
     }
     return descriptor
   }
+
+  // Told of items that turned up in a source's list after its first read (plugin events).
+  private arrivals: { listening(): boolean; arrived(provider: string, instance: string, keys: string[]): void } | undefined
+  setArrivals(arrivals: NonNullable<SourceService['arrivals']>): void { this.arrivals = arrivals }
 
   private emitInbox(id: string, instance: string): SourceInbox {
     const inbox = this.inbox(id, instance)

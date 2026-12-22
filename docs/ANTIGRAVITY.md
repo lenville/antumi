@@ -55,7 +55,7 @@ Antumi 通过 ACP 接入 Antigravity，兼容 **agy 原生 ACP** 和 **独立 An
 
 ## 权限模式
 
-Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用权限模式，不模拟后端原生不支持的通用模式。只读阶段（团队队长、只读成员、只读智能体及只读委派）锁定在 `default`（「逐项确认」）模式下运行，并由 Antumi 在 ACP 权限请求层自动拒绝所有文件编辑、删除和移动操作；命令执行仍按审批流逐项确认（不是操作系统沙箱）。
+Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用权限模式，不模拟后端原生不支持的通用模式。只读阶段（只读成员、只读智能体及只读委派）锁定在 `default`（「逐项确认」）模式下运行，并由 Antumi 在 ACP 权限请求层自动拒绝所有文件编辑、删除和移动操作；命令执行仍按审批流逐项确认（不是操作系统沙箱）。
 
 `agy` 原生 ACP（以 `agy` 1.5.17 实测为准）支持以下五种模式：
 
@@ -80,7 +80,7 @@ Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用�
 - `agy` 原生 ACP 的「全部放行」（`bypass`）通过官方启动参数 `--dangerously-skip-permissions` 实现，需经会话 `allowBypass` 显式授权，仅作用于当前子进程，不改写 `settings.json` 或其他账号配置。因为 `agy` 同一进程内切换 `mode` 不会撤销该启动参数，在回合空闲时进入或退出「全部放行」会自动重启 `agy` 进程并通过 `session/resume` 续接同一会话，确保退出后权限审批真实恢复。
 - `agy` 原生 ACP 运行时会按实际返回的 `configOptions` 动态展示 `default / accept-edits / auto / plan`；独立 ACP Server 不支持 `auto` 与 `plan`。
 - 跨后端继续历史会话时，若原会话保存的权限模式不被目标后端支持，会自动回退到「逐项确认」（`ask`）。
-- 两种后端均支持只读工作阶段（团队队长、只读成员与只读委派）：会话锁定在 `default` 模式，Antumi 自动拒绝文件写入类权限请求，命令仍走审批确认。群聊成员默认以「全部放行」运行（加成员时可改），靠讨论规则保持只读。
+- 两种后端均支持只读工作阶段（只读成员与只读委派）：会话锁定在 `default` 模式，Antumi 自动拒绝文件写入类权限请求，命令仍走审批确认。群聊成员默认以「全部放行」运行（加成员时可改），靠讨论规则保持只读。
 - 两种后端均支持无人值守的定时任务和例程。「稳妥」使用「自动接受编辑」，需要额外审批的命令由 Antumi 拒绝；「全部放行」使用对应后端的放行模式。
 - Antigravity 担任队长时，两种后端均默认「直接开始」。实测 `agy` 原生 ACP 1.5.21 在规划模式下写好实现计划后结束回合，未发送计划审批请求。
 
@@ -113,6 +113,10 @@ Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用�
   - 将 `agy 1.5.22` 工具回传中 `functionResponse` 错标为 `role: "model"` 的轮次修正为 `role: "user"`，避免兼容中转站忽略工具结果导致循环调用；
   - 流式过滤上游 SSE 注释保活行（如 `: PING`），避免 `google-genai-sdk` 报 `invalid stream chunk`。
 - **模型 ID 与权限模式边界**：`agy acp --stdio` 在 `gemini-api-key` 模式下目前只接受其内置的 Gemini 模型 ID（如 `gemini-4-neon`、`gemini-4-carbon`、`gemini-3.8-flash`、`gemini-3.1-pro` 等），且不开放 `auto`（「自动判断」）模式，服务商会话仅提供 `ask` / `acceptEdits` / `plan` / `bypass`。
+
+## 工具预算
+
+Antigravity 给所有 MCP 服务器的工具定义共用一份预算（约 2 万 token），超了会静默丢掉最大的几个工具，Agent 也不会说。Antumi 自己的工具表因此保持精简，管理类工具默认关闭；还接了别的 MCP 服务器、工具不够用时，可以在 设置 → 运行与权限 → 内置工具 关掉用不上的组（终端、Pull Request、内置浏览器等），从下次启动起生效。见 [ARCHITECTURE.md](ARCHITECTURE.md)「Antumi 工具的开关与体积」。
 
 ## 已知边界
 

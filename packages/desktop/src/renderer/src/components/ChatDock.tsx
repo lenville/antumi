@@ -25,6 +25,7 @@ import { useConversationPane, type ConversationPane } from './conversation-pane'
 import { ArrowUpIcon, ClockIcon, CloseIcon } from './icons'
 import { changeLineTotals, useChangedFiles } from './Inspector'
 import { SourceUpdatesButton } from './SourceUpdatesPanel'
+import { DelegationDeliveryWaiting } from './DelegationDelivery'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 type StateItem = Extract<ChatItem, { kind: 'state' }>
@@ -94,7 +95,7 @@ export function PendingRequests({ conversation, pending, tools, modes, escapeToS
         ? <ChatQuestionCard key={itemKey(shown)} conversationId={conversation.id} item={shown} escapeToSkip={escapeToSkip} autoFocus={autoFocus} />
         : isPlanApproval(shown)
           ? <ChatPlanCard key={itemKey(shown)} conversationId={conversation.id} item={shown} modes={modes} />
-          : <ChatApprovalCard singleApproval={Boolean(conversation.helperOf)} key={itemKey(shown)} conversationId={conversation.id} item={shown} tool={shown.toolItemId ? tools.get(shown.toolItemId) : undefined} autoFocus={autoFocus} />}
+          : <ChatApprovalCard singleApproval={Boolean(conversation.helperOf)} key={itemKey(shown)} conversationId={conversation.id} item={shown} tool={shown.toolItemId ? tools.get(shown.toolItemId) : undefined} autoFocus={autoFocus} conversation={conversation} />}
     </div>
   )
 }
@@ -188,9 +189,10 @@ export function ChatDock({ conversation, state, pending, tools, finishedCalls, o
         </button>
       </div>}
       <ChatSchedules runs={runs} planWaiting={planWaiting} />
+      {!archived && <DelegationDeliveryWaiting conversation={conversation} />}
       {!archived && others}
       {waiting && answerable.length > 0 && <PendingRequests conversation={conversation} pending={answerable} tools={tools} modes={(state?.permissionModes ?? []).filter((mode) => !isHelper(conversation) || helperAllowsMode(mode))} />}
-      {archived && <ArchivedBar what={t('BrowserPanel.conversation')} onRestore={() => archiveConversation(conversation.id, false)} />}
+      {archived && <ArchivedBar kind="conversation" onRestore={() => archiveConversation(conversation.id, false)} />}
       {/* The composer stays mounted while a request or the archive takes its place, so a draft is not lost. */}
       {!delegated && (
         <div className="chat-dock-composer" hidden={composerHidden}>

@@ -1,7 +1,7 @@
 import { useState, type MouseEvent, type ReactNode } from 'react'
 import type { AgentProfile, Conversation } from '@antumi/protocol'
 import { useCore } from '../core-store'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { shortTimeAgo } from '../conversation-state'
 import { conversationItem } from '../conversation-list-items'
 import { usePinnedAgentSummary } from '../pinned-agent-status'
@@ -93,7 +93,7 @@ function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, on
       <span className="conversation-row-title"><span className="task-row-title">{profile.name}</span></span>
       <span className="conversation-trailing">
         <span className="conversation-trailing-top">
-          <span className="conversation-age" title={summary.latest !== null ? new Date(summary.latest).toLocaleString(getLocale()) : undefined}>{summary.latest !== null ? shortTimeAgo(summary.latest, now) : ''}</span>
+          <span className="conversation-age" title={summary.latest !== null ? new Date(summary.latest).toLocaleString(getLanguage()) : undefined}>{summary.latest !== null ? shortTimeAgo(summary.latest, now) : ''}</span>
           {folds && <span className="conversation-family-fold" data-expanded={open || undefined} title={open ? t('ChatVisualization.collapse') : t('ChatVisualization.expand')}
             onClick={(event) => { event.stopPropagation(); event.preventDefault(); onToggle() }}><ChevronDownIcon /></span>}
         </span>

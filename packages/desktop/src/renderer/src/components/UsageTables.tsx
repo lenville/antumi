@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { accountsSupported, type AgentKind, type UsageHistory } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { accountName } from '../agent-accounts'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { agentLabel } from '../labels'
 import { dollars } from '../model-cost-format'
 import { compact } from '../stat-format'
@@ -57,7 +57,7 @@ export function UsageModels({ report, drill, onDrill }: { report: UsageHistory; 
                     {row.model ?? <span className="muted">{t('UsageAnalytics.unknownModel')}</span>}
                   </button>
                 </th>
-                <td>{row.requests.toLocaleString(getLocale())}</td>
+                <td>{row.requests.toLocaleString(getLanguage())}</td>
                 <td>{dollars(row.costUsd)}</td>
                 <td><Share tokens={usageTokens(row)} of={total} graph={agentGraph(row.agent)} /></td>
               </tr>
@@ -80,7 +80,7 @@ function UsageSessions({ report }: { report: UsageHistory }) {
       <summary>{t('UsageAnalytics.sessions')}</summary>
       {report.sessions.map((row, index) => (
         <div className="usage-session" key={`${row.agent}/${row.session}/${index}`}>
-          <span title={row.cwd ?? row.session ?? ''}>{row.cwd || row.session || t('UsageAnalytics.background')}<small className="muted">{new Date(row.at).toLocaleString(getLocale())}</small></span>
+          <span title={row.cwd ?? row.session ?? ''}>{row.cwd || row.session || t('UsageAnalytics.background')}<small className="muted">{new Date(row.at).toLocaleString(getLanguage())}</small></span>
           <span>{compact(usageTokens(row))} · {dollars(row.costUsd)}</span>
         </div>
       ))}
@@ -96,7 +96,7 @@ function UsageNotes({ report }: { report: UsageHistory }) {
       <p>{t('UsageAnalytics.costNote', { priced: report.totals.priced, total: report.totals.requests })} · {t('UsageAnalytics.reportedEstimated', { reported: dollars(report.totals.reportedUsd), estimated: dollars(report.totals.estimatedUsd) })}</p>
       {report.unallocated.requests > 0 && <p>{t('UsageAnalytics.unallocated', { count: report.unallocated.requests, tokens: compact(usageTokens(report.unallocated)) })}</p>}
       {report.scan.errors.length > 0 && <p role="status">{t('UsageAnalytics.partial')} · {report.scan.errors.join(' · ')}</p>}
-      <p>{t('UsageAnalytics.scanNote', { files: report.scan.files, at: report.scan.updatedAt === null ? '—' : new Date(report.scan.updatedAt).toLocaleTimeString(getLocale()) })}</p>
+      <p>{t('UsageAnalytics.scanNote', { files: report.scan.files, at: report.scan.updatedAt === null ? '—' : new Date(report.scan.updatedAt).toLocaleTimeString(getLanguage()) })}</p>
     </div>
   )
 }

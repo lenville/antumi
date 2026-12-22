@@ -53,7 +53,7 @@ export function PetContextMenu({
   onOpenSettings(): void
   onClose(): void
 }) {
-  useLocale((s) => s.locale)
+  useLocale((s) => s.language)
   const [projectsExpanded, setProjectsExpanded] = useState(false)
   const [modesExpanded, setModesExpanded] = useState(false)
   const recentChoices = useRecentProjectChoices(projectsExpanded)

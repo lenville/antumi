@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SourceDescriptor, SourceInbox, SourceIssue } from '@antumi/protocol'
-import { activeInboxes, inboxTab, investigationMode, investigationProjects, rememberInvestigationProjects } from './source-inboxes'
+import { activeInboxes, inboxTab, inboxTypeFilter, investigationMode, issueTypes, setInboxTypeFilter, investigationProjects, rememberInvestigationProjects } from './source-inboxes'
 
 const issue = (key: string): SourceIssue => ({
   key, title: key, url: `https://demo.test/${key}`, status: 'Open', statusCategory: 'todo', type: 'Bug', priority: null, updatedAt: null
@@ -67,5 +67,20 @@ describe('investigationMode', () => {
   it('falls back when the mode picked is no longer offered', () => {
     expect(investigationMode('claude', ['ask', 'plan'], 'auto')).toBe('plan')
     expect(investigationMode('claude', ['ask'], 'auto')).toBeNull()
+  })
+
+  it('counts the types an inbox holds in the order they first appear', () => {
+    const typed = (key: string, type: string): SourceIssue => ({ ...issue(key), type })
+    expect(issueTypes([typed('1', 'Pull request'), typed('2', 'Issue'), typed('3', 'Pull request')]))
+      .toEqual([{ type: 'Pull request', count: 2 }, { type: 'Issue', count: 1 }])
+    expect(issueTypes([])).toEqual([])
+  })
+
+  it('keeps each inbox\'s type filter apart', () => {
+    setInboxTypeFilter('github/default', 'Issue')
+    expect(inboxTypeFilter('github/default')).toBe('Issue')
+    expect(inboxTypeFilter('jira/default')).toBeNull()
+    setInboxTypeFilter('github/default', null)
+    expect(inboxTypeFilter('github/default')).toBeNull()
   })
 })

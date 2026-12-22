@@ -6,6 +6,7 @@ import { perform, useCore } from '../core-store'
 import { agentLabel } from '../labels'
 import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
 import { SettingsEmptyState } from './SettingsEmptyState'
+import { PluginOriginPill } from './PluginOriginPill'
 import { DownloadIcon, PlugIcon } from './icons'
 
 // The agents a server can be handed to, as their descriptors say.
@@ -176,12 +177,12 @@ function ServerForm({ initial, onDone }: { initial: Draft; onDone: (saved: strin
         <span>{what}</span>
         {draft.secrets.map((secret, index) => (
           <span key={index} className="mcp-secret">
-            <input className="input mono" value={secret.key} disabled={secret.stored} onChange={(event) => setSecret(index, { key: event.target.value })} placeholder={draft.type === 'stdio' ? 'GITHUB_TOKEN' : 'Authorization'} spellCheck={false} aria-label={t('McpSettingsSection.name', { what: what })} />
+            <input className="input mono" value={secret.key} disabled={secret.stored} onChange={(event) => setSecret(index, { key: event.target.value })} placeholder={draft.type === 'stdio' ? 'GITHUB_TOKEN' : 'Authorization'} spellCheck={false} aria-label={t('McpSettingsSection.name', { kind: draft.type === 'stdio' ? 'env' : 'headers' })} />
             <input className="input mono" type="password" autoComplete="new-password" value={secret.value} onChange={(event) => setSecret(index, { value: event.target.value })} placeholder={secret.stored ? t('McpSettingsSection.alreadySetLeaveEmptyToKeep') : t('McpSettingsSection.value')} aria-label={t('McpSettingsSection.valueFor', { value1: secret.key || what })} />
             <button type="button" className="button ghost" onClick={() => set({ secrets: draft.secrets.filter((_, at) => at !== index) })}>{t('ChatQuoteCards.remove')}</button>
           </span>
         ))}
-        <span><button type="button" className="button ghost" onClick={() => set({ secrets: [...draft.secrets, { key: '', value: '', stored: false }] })}>{tr('McpSettingsSection.add', { what: what })}</button></span>
+        <span><button type="button" className="button ghost" onClick={() => set({ secrets: [...draft.secrets, { key: '', value: '', stored: false }] })}>{t('McpSettingsSection.add', { kind: draft.type === 'stdio' ? 'env' : 'headers' })}</button></span>
         <span className="chat-command-hint">{t('McpSettingsSection.valuesAreStoredOnlyInAntumiSLocal')}</span>
       </div>
       <div className="chat-command-field">
@@ -242,11 +243,12 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
           <div className="settings-entry-title"><span id={labelId} className="settings-row-label mono">{server.name}</span>
             <span className="settings-state-pill">{server.transport.type === 'stdio' ? t('McpSettingsSection.localCommand') : t('McpSettingsSection.remoteUrl')}</span>
             <span className="settings-state-pill">{server.enabled ? t('McpSettingsSection.enabled') : t('McpSettingsSection.disabled')}</span>
+            {server.pluginId && <PluginOriginPill pluginId={server.pluginId} />}
           </div>
           <p className="settings-row-description mono mcp-summary" title={summary(server)}>{summary(server)}</p>
           <p className="settings-row-description">
-            {server.agents.length ? t('McpSettingsSection.sharedWith', { value1: server.agents.map(agentLabel).join('、') }) : t('McpSettingsSection.notSharedWithAnyAgent')}
-            {keys.length > 0 && ` · ${server.transport.type === 'stdio' ? t('McpSettingsSection.environmentVariables') : t('McpSettingsSection.requestHeaders')} ${keys.join('、')}`}
+            {server.agents.length ? t('McpSettingsSection.sharedWith', { value1: server.agents.map(agentLabel).join(t('labels.listSeparator')) }) : t('McpSettingsSection.notSharedWithAnyAgent')}
+            {keys.length > 0 && ` · ${server.transport.type === 'stdio' ? t('McpSettingsSection.environmentVariables') : t('McpSettingsSection.requestHeaders')} ${keys.join(t('labels.listSeparator'))}`}
           </p>
         </div>
         <Toggle labelId={labelId} checked={server.enabled} disabled={busy} onChange={(enabled) => void run(() => perform((rpc) => rpc.call('mcpServers.setEnabled', { name: server.name, enabled })))} />
@@ -255,9 +257,13 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
       {probe ? <ProbeResult probe={probe} /> : <p className="settings-note">{t('McpSettingsSection.notTested')}</p>}
       <div className="settings-inline-actions">
         <button type="button" className="button" disabled={busy || probe === 'running'} onClick={onProbe}>{t('McpSettingsSection.testConnection')}</button>
-        <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
-        <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>
+        {!server.pluginId && <>
+            <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
+            <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>
+          </>}
       </div></div>
+      {/* Only enabled and the agents are the user's; the rest is the plugin's and core refuses a change to it. The twenty choices need a row of their own. */}
+      {server.pluginId && <AgentChoices value={server.agents} onChange={(agents) => void run(() => perform((rpc) => rpc.call('mcpServers.save', { ...inputOf(draftOf(server)), agents })))} />}
       {removing && <div className="account-remove-confirm">
             <span className="settings-note">{t('McpSettingsSection.afterDeletionAgentsLoseTheseToolsAtTheir')}</span>
             <button type="button" className="button" disabled={busy} onClick={() => void run(() => perform((rpc) => rpc.call('mcpServers.remove', { name: server.name })))}>{t('McpSettingsSection.confirmDeletion')}</button>
@@ -267,7 +273,8 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
   )
 }
 
-const SOURCE_TEXT: Record<AgentKind, string> = localized(() => ({ claude: '~/.claude.json', codex: t('McpSettingsSection.codexConfigToml'), cursor: '~/.cursor/mcp.json', opencode: 'opencode.json', pi: '~/.pi/agent/mcp.json', dsh: '~/.dsh/profiles/antumi/cordis.patch.yml', antigravity: '~/.gemini/config/mcp_config.json', zcode: '~/.zcode/cli/config.json', kimi: '~/.kimi-code/mcp.json', gemini: '~/.gemini/settings.json', codebuddy: '~/.codebuddy/.mcp.json', codearts: '~/.codeartsdoer/codearts_cli.json', trae: '~/.trae/traecli.toml', omp: '~/.omp/agent/mcp.json', hermes: '~/.hermes/config.yaml', workbuddy: '~/.codebuddy/.mcp.json', mcode: '~/.minimax/mcp.json', qoder: '~/.qoder/settings.json', qodercn: '~/.qoder-cn/settings.json', kiro: '~/.kiro/settings/mcp.json' }))
+// The file each agent's servers are imported from; one with none to import from has no entry.
+const SOURCE_TEXT: Partial<Record<AgentKind, string>> = localized(() => ({ claude: '~/.claude.json', codex: t('McpSettingsSection.codexConfigToml'), cursor: '~/.cursor/mcp.json', opencode: 'opencode.json', pi: '~/.pi/agent/mcp.json', dsh: '~/.dsh/profiles/antumi/cordis.patch.yml', antigravity: '~/.gemini/config/mcp_config.json', zcode: '~/.zcode/cli/config.json', kimi: '~/.kimi-code/mcp.json', gemini: '~/.gemini/settings.json', codebuddy: '~/.codebuddy/.mcp.json', codearts: '~/.codeartsdoer/codearts_cli.json', trae: '~/.trae/traecli.toml', omp: '~/.omp/agent/mcp.json', hermes: '~/.hermes/config.yaml', workbuddy: '~/.codebuddy/.mcp.json', mcode: '~/.minimax/mcp.json', qoder: '~/.qoder/settings.json', qodercn: '~/.qoder-cn/settings.json', kiro: '~/.kiro/settings/mcp.json' }))
 
 // Servers the agents have in their own configuration, taken in under names the user can change.
 // Each goes to the chosen agents but the one it came from, which loads it already.

@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { useState } from 'react'
-import { AGENT_KINDS } from '@antumi/protocol'
+import { AGENT_KINDS, type PluginInfo } from '@antumi/protocol'
 import { receivePlugins, setSettingsOpen, upgradeAgentCli, useCore } from '../core-store'
 import { cliErrorText, cliStatusText } from '../agent-cli-text'
 import { agentLabel } from '../labels'
@@ -14,6 +14,7 @@ import { Popover } from './Popover'
 import { UpdateActions } from './UpdateNotice'
 import { ChatMarkdown } from './ChatMarkdown'
 import { ArrowUpIcon } from './icons'
+import { updateAfterReview } from './PluginAccessConfirm'
 
 export function UpdatesButton() {
   const state = useUpdate((s) => s.state)
@@ -44,12 +45,13 @@ export function UpdatesButton() {
     setPending(`agent:${agent}`)
     try { await upgradeAgentCli(agent) } finally { setPending(null) }
   }
-  const updatePlugin = async (id: string) => {
+  const updatePlugin = async (plugin: PluginInfo) => {
     if (!rpc || pending) return
-    setPending(id)
+    setPending(plugin.id)
     setError(null)
     try {
-      await rpc.call('plugins.update', { id })
+      // As the settings row does: what it adds is shown and approved, and nothing else installed.
+      if (!await updateAfterReview(rpc, plugin)) return
       const next = await rpc.call('plugins.list', {})
       if (useCore.getState().rpc === rpc) receivePlugins(next)
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
@@ -77,7 +79,7 @@ export function UpdatesButton() {
           <div className="maintenance-heading"><strong>{t('SettingsPage.plugins')}</strong><button className="button ghost" onClick={() => details('plugins')}>{t('InstalledAgentsSettings.details')}</button></div>
           {pluginUpdates.map((plugin) => <div className="maintenance-row" key={plugin.id}>
             <div><span>{pluginName(plugin)}</span><p className="update-hint">{plugin.version} → {plugin.update?.latestVersion}</p></div>
-            <button className="button" disabled={pending !== null || !rpc} onClick={() => void updatePlugin(plugin.id)}>{pending === plugin.id ? t('PluginSettings.checkingAndUpdating') : t('SettingsPage.update')}</button>
+            <button className="button" disabled={pending !== null || !rpc} onClick={() => void updatePlugin(plugin)}>{pending === plugin.id ? t('PluginSettings.checkingAndUpdating') : t('SettingsPage.update')}</button>
           </div>)}
         </section>}
         {agentUpdates.length > 0 && <section className="maintenance-group">

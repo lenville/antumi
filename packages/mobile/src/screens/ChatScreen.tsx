@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
 import { File as ExpoFile } from 'expo-file-system'
 import { ArrowUp, ChevronLeft, Clock, MessageSquare, Plus, SlidersHorizontal, Square, Users, X, type LucideIcon } from 'lucide-react-native'
-import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
+import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, taskCallsToReview, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
   ApprovalDock, AssistantText, approvalTool, ChatFileCard, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, StagePill, StepsCard, ToolGroup, TurnEnd, UsageLimitLine, UserMessage,
   type Tool
@@ -12,13 +12,14 @@ import {
 import { AttachmentStrip, useAttachmentPicker } from '../components/attachment-picker'
 import { ComposerChips } from '../components/composer-chips'
 import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
-import { CallerQuestionsDock, DelegationQuestions, HandedOutContext, TaskReviews, WaitersDock, useHandedOut } from '../components/handed-out'
+import { DelegationQuestions, HandedOutContext, HandedOutDocks, TaskReviews, useHandedOut } from '../components/handed-out'
 import { ChoiceList, Sheet } from '../components/sheet'
 import { Chip, DRAG_DISMISSES_KEYBOARD, EmptyState, KeyboardLift, Muted, Screen, confirmTap, tap, useKeyboardCovers } from '../components/ui'
 import { t } from '../i18n'
 import { ProviderChoice, useStartOptions } from '../components/pickers'
 import { switchProvider } from '../session'
-import { agentName, effortName, modeName, where } from '../labels'
+import { agentName, effortDetail, effortName, modeName, where } from '../labels'
+import { serviceTierChoices, serviceTierName } from '../service-tier'
 import { pop, push, useNavigation } from '../navigation'
 import { canHandOff, canOperate, cancelQueued, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadFile, useSession, viewsOnly, watch } from '../session'
 import { withDeliveries } from '../chat-deliveries'
@@ -97,6 +98,7 @@ function ChatBar({ title, subtitle, actions }: { title: string; subtitle: ReactN
 }
 
 const BAR_BUTTON = 44
+const NO_FEATURES: readonly string[] = []
 
 // Chat items in reading order as rows: runs of tool calls become one, and the stage pill closes the
 // turn while the agent is at it.
@@ -119,7 +121,7 @@ function rowsOf(items: readonly ChatItem[], working: boolean, docked: ChatItem |
   return rows
 }
 
-function ItemView({ item, conversation }: { item: ChatItem; conversation: Conversation }) {
+const ItemView = memo(function ItemView({ item, conversation }: { item: ChatItem; conversation: Conversation }) {
   switch (item.kind) {
     // Questions its members or tasks asked it read as a row, answered in its place where still open.
     case 'user': return agentQuestionCallIds(item).length > 0 ? <DelegationQuestions item={item} /> : <DeliveryMessage item={item} conversation={conversation} />
@@ -133,7 +135,7 @@ function ItemView({ item, conversation }: { item: ChatItem; conversation: Conver
     case 'todos': return <StepsCard item={item} />
     default: return null
   }
-}
+})
 
 function DeliveryMessage({ item, conversation }: { item: Extract<ChatItem, { kind: 'user' }>; conversation: Conversation }) {
   const theme = useTheme()
@@ -209,6 +211,9 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
   const reportedPermissionMode = (live ? state?.permissionMode : next?.permissionMode ?? state?.permissionMode) ?? null
   const reportedModelId = (conversation.providerChangePending ? next?.model : live ? state?.model : next?.model ?? state?.model) ?? null
   const reportedEffort = (conversation.providerChangePending ? next?.effort : live ? state?.effort : next?.effort ?? (next?.model && next.model !== state?.model ? null : state?.effort)) ?? null
+  // Standard ('default') is what a model listing tiers runs at unless told otherwise.
+  const reportedServiceTier = (live ? state?.serviceTier : next?.serviceTier ?? (next?.model && next.model !== state?.model ? null : state?.serviceTier)) ?? 'default'
+  const features = useSession((s) => s.welcome?.features ?? NO_FEATURES)
   // A pick shows at once, then gives way as soon as the computer reports a new value, so a slow
   // agent confirmation does not read as a missed tap.
   const [picked, setPicked] = useState<Partial<Record<ChatOption, string>>>({})
@@ -221,13 +226,16 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
       if (rest.permissionMode !== undefined && rest.permissionMode !== reportedPermissionMode) { delete rest.permissionMode; changed = true }
       if (rest.model !== undefined && rest.model !== reportedModelId) { delete rest.model; changed = true }
       if (rest.effort !== undefined && rest.effort !== reportedEffort) { delete rest.effort; changed = true }
+      if (rest.serviceTier !== undefined && rest.serviceTier !== reportedServiceTier) { delete rest.serviceTier; changed = true }
       return changed ? rest : current
     })
-  }, [reportedPermissionMode, reportedModelId, reportedEffort])
+  }, [reportedPermissionMode, reportedModelId, reportedEffort, reportedServiceTier])
   const permissionMode = picked.permissionMode ?? reportedPermissionMode
   const modelId = picked.model ?? reportedModelId
   const effort = picked.effort ?? reportedEffort
   const model = models.find((each) => each.id === modelId)
+  const serviceTiers = conversation.providerChangePending ? null : serviceTierChoices(features, agent, Boolean(conversation.modelProvider), model)
+  const serviceTier = picked.serviceTier ?? reportedServiceTier
   // What the computer refuses (a task or team sets them) or would only take later.
   const switching = saving > 0
   const memberMode = useSession((s) => memberModeSwitchable(conversation, s.welcome?.features ?? []))
@@ -266,7 +274,8 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
         <>
           <ChoiceList title={t('permissionMode')} choices={modes.map((mode) => ({ value: mode, label: modeName(agent, mode) }))} current={permissionMode} onPick={pick('permissionMode')} disabled={locks.permissionMode} />
           <ChoiceList title={t('model')} choices={models.map((each) => ({ value: each.id, label: each.label, detail: each.description }))} current={modelId} onPick={pick('model')} disabled={locks.model} />
-          <ChoiceList title={t('effort')} choices={(model?.efforts ?? []).map((effort) => ({ value: effort, label: effortName(effort) }))} current={effort} onPick={pick('effort')} disabled={locks.model} />
+          <ChoiceList title={t('effort')} choices={(model?.efforts ?? []).map((effort) => ({ value: effort, label: effortName(effort), detail: effortDetail(effort) }))} current={effort} onPick={pick('effort')} disabled={locks.model} />
+          {serviceTiers ? <ChoiceList title={t('serviceTier')} choices={serviceTiers} current={serviceTier} onPick={pick('serviceTier')} disabled={locks.model} /> : null}
         </>
       ) : null}
     </Sheet>
@@ -324,13 +333,18 @@ function Composer({ conversation, state, canInsert, onOptions, tucked }: { conve
   const permissionMode = live ? state?.permissionMode : chosen?.permissionMode ?? state?.permissionMode
   // A model picked since takes its own default effort unless one was picked for it too.
   const effort = live ? state?.effort : chosen?.effort ?? (chosen?.model && chosen.model !== state?.model ? null : state?.effort)
+  const serviceTier = live ? state?.serviceTier : chosen?.serviceTier ?? (chosen?.model && chosen.model !== state?.model ? null : state?.serviceTier)
+  const features = useSession((s) => s.welcome?.features ?? NO_FEATURES)
   // A long model name ends short of the row, so the chip after it still shows.
   const chipWidth = Math.round(useWindowDimensions().width * 0.42)
   const modelLabel = state && modelId ? state.models.find((each) => each.id === modelId)?.label ?? modelId : null
   const chips = state ? [
     modelLabel ? { key: 'model', label: t('chipModel'), value: modelLabel } : null,
     permissionMode ? { key: 'mode', label: t('chipMode'), value: modeName(conversation.agent, permissionMode) } : null,
-    effort ? { key: 'effort', label: t('chipEffort'), value: effortName(effort) } : null
+    effort ? { key: 'effort', label: t('chipEffort'), value: effortName(effort) } : null,
+    // Only a faster or slower tier than Standard earns a chip, as the row is short.
+    serviceTier && serviceTier !== 'default' ? { key: 'serviceTier', label: t('chipSpeed'),
+      value: serviceTierName(serviceTierChoices(features, conversation.agent, Boolean(conversation.modelProvider), state.models.find((each) => each.id === modelId)), serviceTier) } : null
   ].filter((chip) => chip !== null) : []
   const entry = optionsEntry(shape, chips.length, onOptions !== undefined)
   const submit = (steer = false) => {
@@ -447,6 +461,8 @@ export function ChatScreen({ id }: { id: string }) {
   const rows = useMemo(() => rowsOf(items, working, request).reverse(), [items, working, request])
   // A delegated member's chat hands nothing out of its own.
   const handedOut = useHandedOut(id, Boolean(conversation && !conversation.parentConversationId))
+  const tasks = useSession((s) => s.tasks)
+  const reviews = useMemo(() => taskCallsToReview(handedOut.tasks, tasks), [handedOut.tasks, tasks])
   if (!conversation) {
     // Opened from a push, the conversation arrives once the computer is reached.
     return <Screen title={t('appName')} onBack={() => pop()}><Muted>{t(status === 'connecting' ? 'connecting' : 'noConversations')}</Muted></Screen>
@@ -476,33 +492,37 @@ export function ChatScreen({ id }: { id: string }) {
       <ProjectRoots.Provider value={conversation.projectPaths}>
       <HandedOutContext.Provider value={handedOut}>
       <KeyboardLift>
-        <FlatList
-          inverted
-          // Sized from zero rather than from its rows, so a long chat gives up its room before the
-          // request card below it is squeezed.
-          style={styles.flex}
-          keyboardDismissMode={DRAG_DISMISSES_KEYBOARD}
-          data={rows}
-          keyExtractor={(row) => row.key}
-          contentContainerStyle={[styles.list, rows.length === 0 && styles.grow]}
-          ListEmptyComponent={chat ? <View style={styles.flipped}><EmptyState icon={MessageSquare} title={t('noMessages')} /></View> : undefined}
-          renderItem={({ item: row }) => (
-            <View style={styles.rowGap}>
-              {row.kind === 'tools' ? <ToolGroup tools={row.tools} />
-                : row.kind === 'working' ? <StagePill doing={conversation.chat?.doing?.title ?? null} startedAt={conversation.chat?.turnStartedAt ?? null} />
-                : <ItemView item={row.item} conversation={conversation} />}
-            </View>
-          )}
-          ListFooterComponent={chat?.before || chat?.truncated ? (
-            <View style={styles.top}>
-              {chat.before ? <Pressable onPress={() => void loadOlder(id)} style={[styles.older, { backgroundColor: theme.raised }]}><Text style={[type.caption, { color: theme.text, fontWeight: '600' }]}>{t('loadOlder')}</Text></Pressable> : null}
-              {chat.truncated ? <NoticeLine text={t('truncated')} tone="info" /> : null}
-            </View>
-          ) : undefined}
-        />
-        <TaskReviews handedOut={handedOut} />
-        <WaitersDock id={conversation.id} handedOut={handedOut} />
-        <CallerQuestionsDock handedOut={handedOut} />
+        <View style={styles.chatRegion}>
+          <FlatList
+            inverted
+            style={styles.chatList}
+            keyboardDismissMode={DRAG_DISMISSES_KEYBOARD}
+            keyboardShouldPersistTaps={reviews.length > 0 ? 'handled' : undefined}
+            data={rows}
+            keyExtractor={(row) => row.key}
+            // A long chat opens on its newest screenful; older rows keep filling in as they scroll.
+            initialNumToRender={10}
+            maxToRenderPerBatch={8}
+            windowSize={9}
+            contentContainerStyle={[styles.list, rows.length === 0 && styles.grow]}
+            ListHeaderComponent={reviews.length > 0 ? <TaskReviews key={id} reviews={reviews} /> : undefined}
+            ListEmptyComponent={chat ? <View style={styles.flipped}><EmptyState icon={MessageSquare} title={t('noMessages')} /></View> : undefined}
+            renderItem={({ item: row }) => (
+              <View style={styles.rowGap}>
+                {row.kind === 'tools' ? <ToolGroup tools={row.tools} />
+                  : row.kind === 'working' ? <StagePill doing={conversation.chat?.doing?.title ?? null} startedAt={conversation.chat?.turnStartedAt ?? null} />
+                  : <ItemView item={row.item} conversation={conversation} />}
+              </View>
+            )}
+            ListFooterComponent={chat?.before || chat?.truncated ? (
+              <View style={styles.top}>
+                {chat.before ? <Pressable onPress={() => void loadOlder(id)} style={[styles.older, { backgroundColor: theme.raised }]}><Text style={[type.caption, { color: theme.text, fontWeight: '600' }]}>{t('loadOlder')}</Text></Pressable> : null}
+                {chat.truncated ? <NoticeLine text={t('truncated')} tone="info" /> : null}
+              </View>
+            ) : undefined}
+          />
+          <HandedOutDocks id={conversation.id} handedOut={handedOut} hasReviews={reviews.length > 0} />
+        </View>
         {request && request.kind === 'approval' ? <ApprovalDock key={request.requestId} item={request} tool={requestTool} conversation={conversation} /> : null}
         {request && request.kind === 'question' ? <QuestionDock key={request.requestId} item={request} conversation={conversation} /> : null}
         <ComposerChips conversation={conversation} items={items} state={state} watching={focused && !locked && status === 'online'} composes={operate && !caller} />
@@ -523,6 +543,9 @@ export function ChatScreen({ id }: { id: string }) {
 }
 
 const styles = StyleSheet.create({
+  // The composer and its controls size first. The scrollable docks share what is left with the chat.
+  chatRegion: { flex: 1, overflow: 'hidden' },
+  chatList: { flex: 1, minHeight: '33%' },
   flex: { flex: 1 },
   strong: { fontWeight: '600' },
   subtitle: { flexDirection: 'row', maxWidth: '100%' },

@@ -3,8 +3,9 @@ import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, sym
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Task, type TaskStatus } from '@antumi/protocol'
+import { Task, type PullRequestLink, type PullRequestStatus, type TaskStatus } from '@antumi/protocol'
 import { WorktreeService, type WorktreeTasks } from './worktree-service'
+import { deleteProvenWorktreeBranch } from './worktree-branch-clean'
 import { WorktreeRoots } from './worktree-roots'
 
 describe('WorktreeService', () => {
@@ -67,6 +68,185 @@ describe('WorktreeService', () => {
     busy = new Set()
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it('finds an external squash after main advances, until the branch changes', async () => {
+    const at = worktree('d')
+    task('d', 'done', at)
+    for (const content of ['first', 'second']) {
+      writeFileSync(path.join(at, 'file'), content)
+      git(at, 'add', 'file')
+      git(at, 'commit', '-qm', content)
+    }
+    git(app, 'merge', '--squash', 'antumi/d')
+    git(app, 'commit', '-qm', 'squash')
+    const squash = git(app, 'rev-parse', 'HEAD')
+    writeFileSync(path.join(app, 'other'), 'later')
+    git(app, 'add', 'other')
+    git(app, 'commit', '-qm', 'advance main')
+    git(app, 'push', '-q', 'origin', 'main')
+    const worktrees = service()
+    expect((await worktrees.list())[0]).toMatchObject({
+      pullRequest: null, unmerged: { count: 2, into: 'origin/main', matchingCommit: squash }
+    })
+    writeFileSync(path.join(at, 'file'), 'third')
+    git(at, 'commit', '-qam', 'more work')
+    expect((await worktrees.list())[0]?.unmerged).toEqual({ count: 3, into: 'origin/main' })
+  })
+
+  it('only describes a merged PR for its own repository and head', async () => {
+    const at = worktree('d')
+    const done = task('d', 'done', at)
+    const otherRepo = path.join(dir, 'other')
+    const otherAt = path.join(path.dirname(at), 'other')
+    git(dir, 'clone', '-q', app, otherRepo)
+    git(otherRepo, 'worktree', 'add', '-q', '-b', 'antumi/d', otherAt, 'origin/main')
+    done.repos.push({ path: otherRepo, worktreePath: otherAt, branch: 'antumi/d', startRef: null, start: null })
+    const headSha = git(at, 'rev-parse', 'HEAD')
+    const status: PullRequestStatus = { state: 'merged', headSha, base: 'main', draft: false, title: 'work', mergeable: 'unknown',
+      checks: [], reviews: [], comments: [], mergedAt: 1, updatedAt: 1 }
+    const merged: PullRequestLink = {
+      taskId: done.id, repoPath: app, repo: { host: 'github', owner: 'o', name: 'r' },
+      headBranch: 'antumi/d', base: 'main', number: 7, url: 'https://github.com/o/r/pull/7',
+      status, problem: null, fetchedAt: 1, refreshing: false
+    }
+    const open: PullRequestLink = {
+      ...merged, repoPath: otherRepo, repo: { host: 'github', owner: 'o', name: 'other' },
+      number: 8, url: 'https://github.com/o/other/pull/8',
+      status: { ...status, state: 'open', mergedAt: null }
+    }
+    const worktrees = new WorktreeService(root, hooks, () => {}, undefined, undefined, () => [merged, open])
+    const listed = await worktrees.list()
+    expect(listed.find((row) => row.path === at)?.pullRequest).toMatchObject({ number: 7, state: 'merged' })
+    expect(listed.find((row) => row.path === otherAt)?.pullRequest).toMatchObject({ number: 8, state: 'open' })
+    git(at, 'commit', '-q', '--allow-empty', '-m', 'later')
+    expect((await worktrees.list()).find((row) => row.path === at)?.pullRequest).toBeNull()
+  })
+
+  function completed(prefix: string) {
+    const at = worktree(prefix)
+    const done = task(prefix, 'done', at)
+    const member = done.repos[0]!
+    member.start = { ref: 'origin/main', commit: git(at, 'rev-parse', 'HEAD'), note: null, at: 0 }
+    return { at, done, member }
+  }
+
+  const hasBranch = (prefix: string) => git(app, 'branch', '--list', `antumi/${prefix}`) !== ''
+
+  it('only deletes local task branches when opted in and proven against their recorded base', async () => {
+    const keep = completed('aa').at
+    const gone = completed('bb').at
+    git(app, 'update-ref', 'refs/remotes/origin/antumi/bb', 'HEAD')
+    const worktrees = service()
+    expect(await worktrees.clean([keep])).toEqual([{ path: keep, removed: true, reason: null }])
+    expect(hasBranch('aa')).toBe(true)
+    expect(await worktrees.clean([gone], true)).toMatchObject([
+      { removed: true, branch: { name: 'antumi/bb', deleted: true, base: 'origin/main' } }
+    ])
+    expect(hasBranch('bb')).toBe(false)
+    expect(git(app, 'rev-parse', 'refs/remotes/origin/antumi/bb')).toBe(git(app, 'rev-parse', 'HEAD'))
+  })
+
+  it('keeps the branch for an unmerged commit or an unknown base and keeps a dirty checkout', async () => {
+    const pending = completed('aa').at
+    git(pending, 'commit', '--allow-empty', '-qm', 'unmerged but same tree')
+    const missing = completed('bb')
+    missing.member.start = null
+    const dirty = completed('cc').at
+    writeFileSync(path.join(dirty, 'draft'), 'keep this')
+    const results = await service().clean([pending, missing.at, dirty], true)
+    expect(results).toMatchObject([
+      { removed: true, branch: { deleted: false, reason: 'not-merged', base: 'origin/main' } },
+      { removed: true, branch: { deleted: false, reason: 'no-base' } },
+      { removed: false, reason: 'worktree-dirty' }
+    ])
+    expect(['aa', 'bb', 'cc'].every(hasBranch)).toBe(true)
+    expect(existsSync(path.join(dirty, 'draft'))).toBe(true)
+  })
+
+  it('does not substitute an edited start choice or the default branch for a recorded base', async () => {
+    const { at, member } = completed('aa')
+    git(at, 'commit', '--allow-empty', '-qm', 'unmerged on release')
+    git(app, 'branch', 'release', 'HEAD')
+    git(app, 'merge', '--ff-only', 'antumi/aa')
+    git(app, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    member.start = { ref: 'release', commit: git(app, 'rev-parse', 'release'), note: null, at: 0 }
+    member.startRef = 'refs/heads/main'
+    expect(await service().clean([at], true)).toMatchObject([
+      { removed: true, branch: { deleted: false, reason: 'not-merged', base: 'release' } }
+    ])
+    expect(hasBranch('aa')).toBe(true)
+  })
+
+  it('rechecks ancestry when the base changes after proof', async () => {
+    const { at } = completed('aa')
+    const old = git(at, 'rev-parse', 'HEAD')
+    git(at, 'commit', '--allow-empty', '-qm', 'can be merged')
+    const oid = git(at, 'rev-parse', 'HEAD')
+    const baseRef = 'refs/heads/release'
+    git(app, 'update-ref', baseRef, oid)
+    git(app, 'worktree', 'remove', at)
+    git(app, 'update-ref', baseRef, old)
+    const proof = { ref: 'refs/heads/antumi/aa', oid, base: 'release', baseRef }
+    expect(await deleteProvenWorktreeBranch(app, 'antumi/aa', proof, () => null)).toMatchObject({ deleted: false, reason: 'not-merged' })
+    expect(hasBranch('aa')).toBe(true)
+  })
+
+  it('trusts the exact merged PR head, but not a branch advanced after squash or used by an archive', async () => {
+    for (const prefix of ['aa', 'bb', 'cc']) {
+      const { at, done } = completed(prefix)
+      git(at, 'commit', '--allow-empty', '-qm', 'unmerged by ancestry')
+      const headSha = git(at, 'rev-parse', 'HEAD')
+      if (prefix === 'bb') git(at, 'commit', '--allow-empty', '-qm', 'later')
+      const link: PullRequestLink = {
+        taskId: done.id, repoPath: app, repo: { host: 'github', owner: 'o', name: 'r' },
+        headBranch: `antumi/${prefix}`, base: 'release', number: 7, url: 'https://github.com/o/r/pull/7',
+        status: { state: 'merged', headSha, base: 'release', draft: false, title: 'work', mergeable: 'unknown',
+          checks: [], reviews: [], comments: [], mergedAt: 1, updatedAt: 1 },
+        problem: null, fetchedAt: 1, refreshing: false
+      }
+      const worktrees = new WorktreeService(root, hooks, () => {},
+        { list: () => [], archivedWorktrees: (_repo, branch) => branch === 'antumi/cc' },
+        undefined, (taskId) => taskId === done.id ? [link] : [])
+      const result = (await worktrees.clean([at], true))[0]
+      expect(result).toMatchObject({ removed: true, branch: prefix === 'aa' ? { deleted: true, base: 'release' }
+        : { deleted: false, reason: prefix === 'bb' ? 'not-merged' : 'archived' } })
+      expect(hasBranch(prefix)).toBe(prefix !== 'aa')
+    }
+  })
+
+  it('deletes the branch of a task on a folder inside the repo, and reports nothing for a branch no task owns', async () => {
+    const { at, member } = completed('aa')
+    member.path = path.join(app, 'sub')
+    mkdirSync(member.path)
+    const orphan = worktree('bb')
+    const [inside, other] = await service().clean([at, orphan], true)
+    expect(inside).toMatchObject({ removed: true, branch: { deleted: true, base: 'origin/main' } })
+    expect(other).toEqual({ path: orphan, removed: true, reason: null })
+    expect(hasBranch('aa')).toBe(false)
+    expect(hasBranch('bb')).toBe(true)
+  })
+
+  it('keeps a completed branch when a pending task will start from it', async () => {
+    const { at, done } = completed('aa')
+    const next = task('bb', 'pending', null)
+    next.dependsOn = [done.id]
+    expect(await service().clean([at], true)).toMatchObject([
+      { removed: true, branch: { deleted: false, reason: 'task-dependency' } }
+    ])
+    expect(hasBranch('aa')).toBe(true)
+  })
+
+  it('rechecks other checkouts and requires the checked OID when deleting a ref', async () => {
+    const at = completed('aa').at
+    const oid = git(at, 'rev-parse', 'HEAD')
+    const proof = { ref: 'refs/heads/antumi/aa', oid, base: 'main' }
+    expect(await deleteProvenWorktreeBranch(app, 'antumi/aa', proof, () => null)).toMatchObject({ deleted: false, reason: 'checked-out' })
+    git(at, 'commit', '--allow-empty', '-qm', 'concurrent')
+    const newOid = git(at, 'rev-parse', 'HEAD')
+    git(app, 'worktree', 'remove', at)
+    expect(await deleteProvenWorktreeBranch(app, 'antumi/aa', proof, () => null)).toMatchObject({ deleted: false, reason: 'branch-changed' })
+    expect(git(app, 'rev-parse', proof.ref)).toBe(newOid)
+  })
 
   it('lists every worktree Antumi laid out, with its task and what git says of it', async () => {
     const done = worktree('d')

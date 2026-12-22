@@ -15,7 +15,7 @@ export function ProjectColorPicker({ path }: { path: string }) {
     size="large"
     options={[
       { value: 'default', label: t('ProjectColor.default'), icon: swatch(defaultProjectColor(path)) },
-      ...PROJECT_COLORS.map((color) => ({ value: color, label: t(`ProjectColor.${color}`), icon: swatch(color) }))
+      ...PROJECT_COLORS.map((color) => ({ value: color, label: t(`ProjectColor.color.${color}`), icon: swatch(color) }))
     ]}
     onChange={(value) => setProjectColor(path, value)}
   />

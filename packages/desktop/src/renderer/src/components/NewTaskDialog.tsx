@@ -21,6 +21,7 @@ import { executorOptions, executorValue, pickedExecutor, useTaskProfiles } from 
 import { MarkdownEditor } from './MarkdownEditor'
 import { SourceLink } from './SourceLink'
 import { useOccludesBrowser } from '../browser-occlusion'
+import { taskGitCheck, useGitMissing, useNonGitProjects } from '../git-requirement'
 
 function PaperclipIcon() {
   return (
@@ -63,7 +64,7 @@ export function NewTaskDialog() {
   const profiles = sourceDraft ? [] : offered
   const [profileId, setProfileId] = useState<string | null>(sourceDraft ? null : draft?.profileId ?? null)
   const [dependsOn, setDependsOn] = useState<string[]>(() => proposal?.dependsOn?.filter((id) => tasks[id]) ?? [])
-  const [details, setDetails] = useState(proposal?.details ?? '')
+  const [details, setDetails] = useState(proposal?.details ?? draft?.details ?? '')
   // The details editor holds its own text; a new key starts it empty for the next task.
   const [detailsKey, setDetailsKey] = useState(0)
   const [images, setImages] = useState<TaskImage[]>([])
@@ -76,7 +77,12 @@ export function NewTaskDialog() {
   const [busy, setBusy] = useState(false)
   // State lags a render behind; the ref stops a double press from creating twice.
   const submitting = useRef(false)
-  const canSubmit = title.trim() !== '' && connected && !busy && uploading === 0
+  // Said before creating rather than refused after: a sole plain folder is worked in place, several must each be git.
+  const gitCheck = taskGitCheck(repos, useGitMissing(), useNonGitProjects(repos))
+  const gitNote = !gitCheck ? null
+    : gitCheck.blocks ? t(gitCheck.shortfall === 'git-missing' ? 'gitRequirement.gitNotFound' : 'labels.everyDirectoryMustBeAGitRepositoryWhen')
+      : t(gitCheck.shortfall === 'git-missing' ? 'gitRequirement.gitNotFoundWritesInPlace' : 'SquadLaunchDialog.thisProjectIsNotAGitRepositoryChanges')
+  const canSubmit = title.trim() !== '' && connected && !busy && uploading === 0 && !gitCheck?.blocks
 
   // Images go up as soon as they are added; the task only names them on creation.
   const addImages = async (files: File[]) => {
@@ -223,7 +229,7 @@ export function NewTaskDialog() {
           <MarkdownEditor
             key={detailsKey}
             className="new-task-details"
-            value={proposal?.details ?? ''}
+            value={details}
             onChange={setDetails}
             onSubmit={() => void submit()}
             label={t('NewTaskDialog.taskDetails')}
@@ -286,6 +292,7 @@ export function NewTaskDialog() {
             )}
           </span>
           {dependsOn.length > 0 && <span className="new-task-dependency-count">{tr('NewTaskDialog.dependencies_1266', { value1: dependsOn.length })}</span>}
+          {gitNote && <p className="task-launch-note">{gitNote}</p>}
         </div>
         {viewing !== null && images.length > 0 && (
           <ImageViewer

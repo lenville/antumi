@@ -11,11 +11,15 @@ const SCHEDULE_RULES = () => t('SchedulePicker.waitsIfQuotaOrRunSlotsAreUnavaila
 
 type When = 'quota' | 'time'
 
-// Where the unattended mode is set.
-export function SettingsLink() {
+// Where the unattended mode is set, for a sentence that links there: its text picks between
+// "change in settings" and "see Settings" by `settings`, the link opens the page.
+export function useSettingsLink(): { settings: 'explained' | 'change'; link: (children: ReactNode) => ReactNode } {
   // A core that allows every such run everything leaves nothing to change there, only to read.
   const fixed = useCore((s) => s.rpc?.features.includes('unattended-allowed') ?? false)
-  return <button type="button" className="link-button settings-link" onClick={() => setSettingsOpen(true, 'permissions')}>{t(fixed ? 'SchedulePicker.explainedInSettings' : 'SchedulePicker.changeInSettings')}</button>
+  return {
+    settings: fixed ? 'explained' : 'change',
+    link: (children) => <button type="button" className="link-button settings-link" onClick={() => setSettingsOpen(true, 'permissions')}>{children}</button>
+  }
 }
 
 // When a run may start: as soon as its agent's quota allows, or not before a time, a night hour
@@ -37,6 +41,7 @@ export function SchedulePicker({ title, note, children, initial, submitLabel = t
 }) {
   const labelId = useId()
   const mode = useCore((s) => s.chatSettings?.unattendedMode ?? 'acceptEdits')
+  const settingsLink = useSettingsLink()
   const [when, setWhen] = useState<When>(initial ? 'time' : 'quota')
   const [time, setTime] = useState(() => toLocalInput(initial ?? nextNight(Date.now())))
   const [busy, setBusy] = useState(false)
@@ -71,7 +76,7 @@ export function SchedulePicker({ title, note, children, initial, submitLabel = t
           />
         )}
         {/* How it runs, in a line; the rest of how scheduling works waits behind the icon. */}
-        <p className="menu-note schedule-picker-mode">{tr('SchedulePicker.runsUnattendedInMode', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink />, value3: <span
+        <p className="menu-note schedule-picker-mode">{tr('SchedulePicker.runsUnattendedInMode', { value1: UNATTENDED_LABEL[mode], ...settingsLink, value3: <span
             className="schedule-picker-info"
             tabIndex={0}
             aria-label={SCHEDULE_RULES()}

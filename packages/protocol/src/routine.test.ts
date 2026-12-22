@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { isValidSchedule, latestOccurrenceAtOrBefore, nextOccurrence, Routine, RoutineList, RoutineSchedule } from './routine'
+import { isValidSchedule, latestOccurrenceAtOrBefore, nextOccurrence, Routine, RoutineHandoff, RoutineList, RoutineSchedule } from './routine'
 
 const at = (year: number, month: number, day: number, hour: number, minute = 0) => new Date(year, month - 1, day, hour, minute).getTime()
 
@@ -188,6 +188,49 @@ describe('RoutineList', () => {
     const Before = Routine.extend({ target: z.object({ kind: z.literal('new') }) })
     const list = (routines: unknown[]) => routines.flatMap((each) => { const parsed = Before.safeParse(each); return parsed.success ? [parsed.data.id] : [] })
     expect(list([routine, agents])).toEqual([routine.id])
+  })
+})
+
+describe('Routine handoff', () => {
+  const routine = {
+    id: '00000000-0000-4000-8000-000000000001',
+    title: '审查',
+    enabled: true,
+    schedule: { kind: 'daily', time: '09:00' },
+    target: { kind: 'new', agent: 'auto', projectPaths: [], text: '审查今天的改动' },
+    nextRunAt: 1,
+    lastFiredAt: null,
+    unread: 0,
+    lastRun: null,
+    createdAt: 0,
+    updatedAt: 0
+  }
+
+  it('takes a handoff naming an agent, a saved agent or a team', () => {
+    expect(RoutineHandoff.parse({ kind: 'agent', agent: 'codex' })).toEqual({ kind: 'agent', agent: 'codex' })
+    expect(RoutineHandoff.parse({ kind: 'agent', agent: 'codex', instruction: '修复审查发现的问题', autoStart: false })).toEqual({ kind: 'agent', agent: 'codex', instruction: '修复审查发现的问题', autoStart: false })
+    const profileId = '00000000-0000-4000-8000-000000000009'
+    expect(RoutineHandoff.parse({ kind: 'profile', profileId })).toEqual({ kind: 'profile', profileId })
+    const squadId = '00000000-0000-4000-8000-000000000010'
+    expect(RoutineHandoff.parse({ kind: 'squad', squadId, instruction: '安排修复' })).toEqual({ kind: 'squad', squadId, instruction: '安排修复' })
+  })
+
+  it('rejects a handoff that names nothing that can take the work', () => {
+    expect(RoutineHandoff.safeParse({ kind: 'agent', agent: 'no-such-agent' }).success).toBe(false)
+    expect(RoutineHandoff.safeParse({ kind: 'profile', profileId: 'not-a-uuid' }).success).toBe(false)
+    expect(RoutineHandoff.safeParse({ kind: 'squad' }).success).toBe(false)
+    expect(RoutineHandoff.safeParse({ kind: 'office' }).success).toBe(false)
+    expect(RoutineHandoff.safeParse({ kind: 'agent', agent: 'claude', instruction: 'x'.repeat(10_001) }).success).toBe(false)
+  })
+
+  it('keeps a routine that names none, and one an older client leaves out', () => {
+    expect(Routine.parse(routine).handoff ?? null).toBeNull()
+    const handed = { ...routine, handoff: { kind: 'agent', agent: 'codex', autoStart: false } }
+    expect(Routine.parse(handed).handoff).toEqual({ kind: 'agent', agent: 'codex', autoStart: false })
+    expect(Routine.parse({ ...routine, handoff: null }).handoff ?? null).toBeNull()
+    // A client from before the feature reads the routine, leaving the handoff out.
+    const Before = Routine.omit({ handoff: true })
+    expect(Before.parse(handed)).not.toHaveProperty('handoff')
   })
 })
 

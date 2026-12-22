@@ -1,11 +1,12 @@
-import { StyleSheet } from 'react-native'
-import { QrCode, Settings } from 'lucide-react-native'
+import { StyleSheet, View } from 'react-native'
+import { QrCode, Settings, Terminal } from 'lucide-react-native'
 import { ComputerList, openPairedComputer } from '../components/computers'
 import { UpdateBanner } from '../components/update-banner'
 import { Button, EmptyState, IconButton, Screen } from '../components/ui'
 import { t } from '../i18n'
 import { push, reset } from '../navigation'
 import { useSession } from '../session'
+import { sshAvailable } from '../ssh'
 
 // Shown while no computer is picked: pairing the first one, or picking one of those paired. A
 // computer picked opens the home screen in its place, so nothing is left under it.
@@ -20,7 +21,12 @@ export function ComputersScreen() {
           image={require('../../assets/icon.png')}
           title={t('connectTitle')}
           body={t('noComputers')}
-          action={<Button label={t('scanToPair')} kind="primary" icon={QrCode} onPress={() => push({ name: 'pair' })} style={styles.cta} />}
+          action={(
+            <View style={styles.actions}>
+              <Button label={t('scanToPair')} kind="primary" icon={QrCode} onPress={() => push({ name: 'pair' })} style={styles.cta} />
+              {sshAvailable ? <Button label={t('addViaSsh')} icon={Terminal} onPress={() => push({ name: 'sshPair' })} style={styles.cta} /> : null}
+            </View>
+          )}
         />
       </Screen>
     )
@@ -36,5 +42,6 @@ export function ComputersScreen() {
 }
 
 const styles = StyleSheet.create({
-  cta: { marginTop: 8, alignSelf: 'stretch' }
+  actions: { alignSelf: 'stretch', gap: 8 },
+  cta: { alignSelf: 'stretch' }
 })

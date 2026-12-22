@@ -1,10 +1,24 @@
 import { z } from 'zod'
 
+// Where a pasted text came from when a plugin gave it: an item picked from its `@` source (source
+// and item), or context core added before sending (context). Older clients drop it and show the
+// pasted text as any other.
+export const PastedTextOrigin = z.object({
+  plugin: z.string().min(1).max(120),
+  title: z.string().min(1).max(120),
+  source: z.string().min(1).max(32).optional(),
+  item: z.string().min(1).max(200).optional(),
+  url: z.string().max(2048).regex(/^https?:\/\//i).optional(),
+  context: z.literal(true).optional()
+})
+export type PastedTextOrigin = z.infer<typeof PastedTextOrigin>
+
 export const ChatReferenceTarget = z.discriminatedUnion('kind', [
   // pasted: a long paste core keeps as this file, shown by its size rather than its name.
   z.object({
     kind: z.literal('file'), path: z.string(), relative: z.string().nullable(),
-    pasted: z.object({ lines: z.number().int().positive() }).optional(),
+    // An origin a later version writes differently is dropped rather than the reference with it.
+    pasted: z.object({ lines: z.number().int().positive(), origin: PastedTextOrigin.optional().catch(undefined) }).optional(),
     // A file the user picked on the phone and core keeps for this conversation.
     uploaded: z.object({ name: z.string().min(1).max(255), size: z.number().int().nonnegative() }).optional()
   }),

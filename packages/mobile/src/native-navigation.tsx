@@ -15,6 +15,9 @@ import { NewScreen } from './screens/NewScreen'
 import { PairScreen } from './screens/PairScreen'
 import { RoutineScreen } from './screens/RoutineScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
+import { SshKeysScreen } from './screens/SshKeysScreen'
+import { SshPairScreen } from './screens/SshPairScreen'
+import { SshScreen } from './screens/SshScreen'
 import { TaskScreen } from './screens/TaskScreen'
 
 type Props<K extends keyof RootParamList> = NativeStackScreenProps<RootParamList, K>
@@ -39,6 +42,7 @@ function TaskRoute({ route }: Props<'task'>) { return <TaskScreen id={route.para
 // Both new routes are the one sheet, opened on the kind its tab makes.
 function NewConversationRoute({ route }: Props<'new'>) { return <NewScreen initial="conversation" agent={route.params?.agent} /> }
 function NewTaskRoute() { return <NewScreen initial="task" /> }
+function SshRoute({ route }: Props<'ssh'>) { return <SshScreen computerKey={route.params.computer} /> }
 
 function sync(): void {
   syncNativeRoutes(navigationRef.getState()?.routes.map((route) => ({ key: route.key, name: route.name, params: route.params as Record<string, unknown> | undefined })) ?? [])
@@ -88,6 +92,9 @@ export function NativeNavigator() {
         <Stack.Screen name="quota" component={QuotaRoute} />
         <Stack.Screen name="task" component={TaskRoute} />
         <Stack.Screen name="newTask" component={NewTaskRoute} options={SHEET} />
+        <Stack.Screen name="ssh" component={SshRoute} />
+        <Stack.Screen name="sshPair" component={SshPairScreen} />
+        <Stack.Screen name="sshKeys" component={SshKeysScreen} />
         {/* Settings with no computer picked; a computer's are the 我的 tab. */}
         <Stack.Screen name="settings" component={SettingsScreen} />
       </Stack.Navigator>

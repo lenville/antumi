@@ -10,10 +10,11 @@ import { AgentProfile, heldMode, type AgentPermissions, type Task, type Terminal
 import { UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { AgentRunStore } from './agent-run-store'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
+import { antigravity } from './agents/antigravity/antigravity-adapter'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
-import { fakeChatDaemon } from './fake-chat-agent'
+import { fakeChatDaemon, forgetTestChats } from './fake-chat-agent'
 import { gifBytes, pngBytes } from './image-fixtures'
 import { ProjectRegistry } from './project-registry'
 import { CredentialStore } from './credential-store'
@@ -116,6 +117,18 @@ describe('TaskService', () => {
     } finally { fixes.close() }
   })
 
+  it('writes a creation link with the task, and makes no task when the link refuses', () => {
+    // A routine's handoff marks its run done through this link; a link dropped on the way would
+    // leave the run waiting and make a task every pass.
+    const writes: string[] = []
+    const task = service.create({ title: 'Handed on' }, undefined, undefined, undefined, { id: randomUUID(), write: () => { writes.push('written') } })
+    expect(writes).toEqual(['written'])
+    const before = service.list().length
+    expect(() => service.create({ title: 'Twice' }, undefined, undefined, undefined, { id: randomUUID(), write: () => { throw new Error('taken') } })).toThrow('taken')
+    expect(service.list().length).toBe(before)
+    expect(service.get(task.id).title).toBe('Handed on')
+  })
+
   it('marks background source snapshots as data-only without changing the task status', () => {
     const task = service.create({ title: 'Imported issue' })
     const before = daemon.spawns.length
@@ -131,6 +144,8 @@ describe('TaskService', () => {
     let frozen = true
     service.setInvestigationTasks({ ref: () => 'source-fix:first', check() {}, transfer: () => null, beforeDelete() {}, launchable: () => launchable, frozen: () => frozen })
     await expect(service.start(task.id, true, 'bypass')).rejects.toMatchObject({ reason: 'source-fix-automatic' })
+    // A team's start names nobody watching by its hook alone.
+    await expect(service.start(task.id, true, undefined, {}, 'lead', false, undefined, { automaticSource: true })).rejects.toMatchObject({ reason: 'source-fix-automatic' })
     const kept = service.setSnapshot(task.id, { markdown: 'edited after the go-ahead', images: [], fetchedAt: 1000 }, true)
     expect(kept.sourceSnapshot).toBeFalsy()
     frozen = false
@@ -157,6 +172,7 @@ describe('TaskService', () => {
       await schedules.tick()
       await schedules.stop()
     }
+    forgetTestChats(conversations)
     runs.close()
     projects.close()
     conversationsStore.close()
@@ -439,6 +455,31 @@ describe('TaskService', () => {
     const task = service.create({ title: 'A' })
     expect(service.get(task.id.slice(0, 8)).id).toBe(task.id)
     expect(() => service.get('ffffffff')).toThrow(/no task/)
+  })
+
+  it('cancels a task whose agent is still signing in, in one go', async () => {
+    const repo = initRepo('cancel-starting')
+    const task = service.update({ id: service.create({ title: 'Signing in' }).id, details: 'x', repos: [repo], agent: 'antigravity' })
+    vi.spyOn(conversations, 'validateStartOptions').mockResolvedValue(undefined)
+    if (!antigravity.launch) throw new Error('missing Antigravity launch')
+    vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
+    const starting = service.start(task.id, false, undefined, { permissionMode: 'ask' }).catch((error: unknown) => error)
+    await vi.waitFor(() => expect(conversationsStore.byTask(task.id)?.sessionId).toBeTruthy())
+    const chat = conversationsStore.byTask(task.id)!.id
+    const sessionId = conversations.get(chat).sessionId!
+    const written = (method: string) => vi.waitFor(() => expect(daemon.written(sessionId)).toContainEqual(expect.objectContaining({ method })))
+    await written('initialize')
+    daemon.emit(sessionId, { id: 'antigravity-init', result: { protocolVersion: 1, authMethods: [{ id: 'oauth-personal' }] } })
+    await written('authenticate')
+    expect(service.isLaunching(task.id)).toBe(true)
+
+    await expect(service.cancel(task.id, undefined)).resolves.toMatchObject({ status: 'abandoned' })
+    expect(await starting).toMatchObject({ reason: 'chat-start-cancelled' })
+    expect(daemon.killed).toEqual([{ sessionId, force: false }])
+    expect(daemon.written(sessionId)).not.toContainEqual(expect.objectContaining({ method: 'session/prompt' }))
+    expect(service.isLaunching(task.id)).toBe(false)
+    expect(service.get(task.id).status).toBe('abandoned')
+    expect(conversations.get(chat)).toMatchObject({ sessionId: null, starting: false })
   })
 
   it('starts a single repo inside its own worktree and waits for review once handed in', async () => {
@@ -766,6 +807,20 @@ describe('TaskService', () => {
     expect([mineRule, theirsRule]).toEqual(claudeReadRules([path.join(dir, mine.id), path.join(dir, theirs.id)]))
     // And what the user pastes into the conversation as files, in its own folder.
     expect(pastedRule).toMatch(/\/pasted\/[0-9a-f-]{36}\/\*\*\)$/)
+  })
+
+  it('takes a team member for one working on the automatic fix its run carries out', () => {
+    const automatic = service.create({ title: 'Automatic' })
+    const attended = service.create({ title: 'Attended' })
+    const runs: Record<string, { taskId: string }> = { fix: { taskId: automatic.id }, own: { taskId: attended.id } }
+    service.setInvestigationTasks({ ref: () => 'source-fix:first', check() {}, transfer: () => null, beforeDelete() {}, delivered: (task) => task.id === automatic.id })
+    service.setSquads({ runOf: (id: string) => runs[id] ?? null } as unknown as Parameters<TaskService['setSquads']>[0])
+    expect(service.worksOnDelivered({ taskId: automatic.id })).toBe(true)
+    expect(service.worksOnDelivered({ squadRunId: 'fix' })).toBe(true)
+    expect(service.worksOnDelivered({ squadRunId: 'own' })).toBe(false)
+    expect(service.worksOnDelivered({ squadRunId: 'gone' })).toBe(false)
+    expect(service.worksOnDelivered({ taskId: attended.id })).toBe(false)
+    expect(service.worksOnDelivered({})).toBe(false)
   })
 
   it('points an automatic fix at nothing past the issue text it was let go with', async () => {

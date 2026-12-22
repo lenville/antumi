@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { handedOutItems, TASK_CALL_GONE, type AgentKind, type TaskCall } from '@antumi/protocol'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
@@ -15,6 +15,7 @@ import { ProjectRegistry } from './project-registry'
 import { TaskCallService } from './task-call-service'
 import { TaskCallStore } from './task-call-store'
 import { TaskService } from './task-service'
+import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
 import { WorkNotes } from './work-notes'
 
@@ -408,5 +409,19 @@ describe('a conversation handing a task out', () => {
     const planning = (await chats.create('claude', [repo], false, { permissionMode: 'plan' })).id
     await expect(calls.dispatch(planning, { title: 't', brief: 'b', ref: 'g', agent: 'claude' })).rejects.toMatchObject({ reason: 'task-call-read-only' })
     expect(tasks.list()).toEqual([])
+  })
+
+  it('queues a call whose task cannot start while the previous route is still shutting down', async () => {
+    // The gateway of the route the old key was started on is still up, so a start on the new one has nothing to
+    // attach to yet: the call waits its turn rather than failing on a wait the user has no part in.
+    const start = vi.spyOn(taskService, 'start').mockRejectedValue(new Rejection('provider-route-busy', 'old route'))
+    const call = await dispatch()
+    // Waited on for the attempt itself: a call is queued before anything is asked of it, so the state alone
+    // would pass on the dispatch and before the refusal ever came.
+    await expect.poll(() => start.mock.calls.length, { timeout: 5000 }).toBeGreaterThan(0)
+    await waitFor(() => store.get(call.id).state === 'queued')
+    expect(store.get(call.id)).toMatchObject({ state: 'queued' })
+    await calls.close()
+    start.mockRestore()
   })
 })

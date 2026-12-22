@@ -33,6 +33,11 @@ export const SavedChatCommand = ChatCommandFields.extend({
   id: z.string().uuid(),
   createdAt: z.number(),
   // When it was pinned above the composer, which orders the pinned ones; null or absent, not pinned.
-  pinnedAt: z.number().nullable().optional()
+  pinnedAt: z.number().nullable().optional(),
+  // The plugin this command came from, which keeps it read-only for the user; null or absent, the user's own.
+  pluginId: z.string().max(200).nullable().optional(),
+  // Feature plugin-commands: the plugin command this one runs instead of expanding its prompt (which
+  // then holds the description, for a client that does not know run).
+  run: z.string().max(64).optional()
 })
 export type SavedChatCommand = z.infer<typeof SavedChatCommand>

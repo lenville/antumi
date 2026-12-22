@@ -5,6 +5,7 @@ import { actionableItems, type ActionableItem, type ActionableReason, type Snaps
 import { runOutcomeText } from './routines'
 import { openQueueRuns, scheduleState, scheduleTime, TARGET_LABEL } from './schedules'
 import { waitingOn } from './task-waiting'
+import { parenthesized } from './text-punctuation'
 
 export type OverviewRow = {
   key: string
@@ -243,7 +244,7 @@ export function overview(input: OverviewInput): Overview {
     } else {
       if (run.resetsAt !== null) {
         row.at = run.resetsAt
-        if (run.resetsAt <= now) row.reason += `（${scheduleTime(run.resetsAt, now)}）`
+        if (run.resetsAt <= now) row.reason += parenthesized(scheduleTime(run.resetsAt, now))
       }
       byCondition.push(row)
     }

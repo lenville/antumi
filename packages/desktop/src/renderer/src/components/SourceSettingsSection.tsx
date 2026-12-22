@@ -1,9 +1,9 @@
 import { SupportActions } from './ContactAuthor'
 import { AutoInvestigationSettings } from './AutoInvestigationSettings'
 import { SourceWritebackSettings, type LaneType } from './SourceWritebackSettings'
-import { getLocale, t, tr } from '../i18n'
+import { t, tr, translated } from '../i18n'
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { DEFAULT_INSTANCE, translatedText, type SettingField, type SourceDescriptor } from '@antumi/protocol'
+import { DEFAULT_INSTANCE, type SettingField, type SourceDescriptor } from '@antumi/protocol'
 import { perform, startLogin, useCore } from '../core-store'
 import { inboxKey } from '../source-inboxes'
 import { sourceProblemText } from '../labels'
@@ -22,7 +22,7 @@ function FieldInput({
   value: string
   onChange: (value: string) => void
 }) {
-  field = translatedText(field, getLocale())
+  field = translated(field)
   const className = field.mono ? 'input mono' : 'input'
   if (field.type === 'textarea') {
     return (
@@ -39,7 +39,7 @@ function FieldInput({
     )
   }
   if (field.type === 'select') {
-    const options = (field.options ?? []).map((option) => ({ value: option.value, label: translatedText(option, getLocale()).label }))
+    const options = (field.options ?? []).map((option) => ({ value: option.value, label: translated(option).label }))
     if (value && !options.some((option) => option.value === value)) options.push({ value, label: value })
     return (
       <ChatPicker id={id} label={field.label} size="field" placement="below" value={value} placeholder={field.placeholder ?? field.label} options={options} onChange={onChange} />
@@ -124,7 +124,7 @@ export function SourceSettingsSection({ source }: { source: SourceDescriptor }) 
         <summary><PlugIcon /><span className="source-settings-title">{t('SourceSettingsSection.connection')}</span><span className="source-connection-summary">{status}</span><ChevronRightIcon /></summary>
       <form className="settings-form source-connection-settings" onSubmit={onSubmit}>
         {source.settings.map((original) => {
-          const field = translatedText(original, getLocale())
+          const field = translated(original)
           return (
           <div key={field.key} className="settings-field">
             <label className="settings-field-label" htmlFor={`${ids}-${field.key}`}>

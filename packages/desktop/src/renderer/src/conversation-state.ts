@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import { reasonText } from './labels'
+import { reasonText, sourceProblemText } from './labels'
 import { conversationWaiting, type Conversation } from '@antumi/protocol'
 
 export type ConversationState = { label: string; running: boolean; failed: boolean; detail: string | null }
@@ -64,5 +64,7 @@ export function conversationState(conversation: Conversation): ConversationState
 
 // Why an issue's fetch stopped, in the words the reason has here; the core's own words otherwise.
 export function preparingError(preparing: NonNullable<Conversation['preparing']>): string {
+  // The core's words tell a plugin handshake from a network timeout, as the inbox's problem line does.
+  if (preparing.reason === 'source-request-failed' && preparing.error) return sourceProblemText({ code: 'request-failed', message: preparing.error })
   return preparing.reason ? reasonText(preparing.reason, preparing.error ?? '') : preparing.error ?? ''
 }

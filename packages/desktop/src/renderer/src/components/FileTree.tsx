@@ -1,4 +1,4 @@
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import type { ProjectFileMatch, ResolvedFile } from '@antumi/protocol'
 import { useCore } from '../core-store'
@@ -38,7 +38,7 @@ export function FileTree({ scope, roots, expanded, active, reveal, refresh, onTo
 
   useEffect(() => { setListings({}); requested.current = { refresh, folders: new Set() } }, [key])
 
-  const { rows, needed: shown } = useMemo(() => treeRows(roots, expanded, listings), [roots, expanded, listings, getLocale()])
+  const { rows, needed: shown } = useMemo(() => treeRows(roots, expanded, listings), [roots, expanded, listings, getLanguage()])
 
   // The open folders the tree shows; again, all of them, when the disk may have changed.
   useEffect(() => {

@@ -30,6 +30,30 @@ describe('ChatCommandStore', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
+  it('tells clients once for a batch of saves, still checking each', () => {
+    const kept = store.batch(() => {
+      store.save(command('one'))
+      store.save(command('two', '/repo'))
+      expect(() => store.save(command('ONE'))).toThrow(expect.objectContaining({ reason: 'chat_command_taken' }))
+      store.save(command('one', '/repo'))
+      expect(emitted).toEqual([])
+      return store.list().length
+    })
+    expect(kept).toBe(3)
+    expect(emitted).toEqual([store.list()])
+    expect(store.batch(() => 0)).toBe(0)
+    expect(emitted).toHaveLength(1)
+  })
+
+  it('tells clients of a batch that failed part way, for what it did write', () => {
+    expect(() => store.batch(() => {
+      store.save(command('one'))
+      throw new Error('stop')
+    })).toThrow('stop')
+    expect(emitted).toEqual([store.list()])
+    expect(store.list().map((each) => each.name)).toEqual(['one'])
+  })
+
   it('adds commands oldest first and tells every client', () => {
     const fix = store.save({ ...command('fix', '/repo'), description: 'Fix the failing test' })
     store.save(command('explain'))

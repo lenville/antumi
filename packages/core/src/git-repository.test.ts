@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { checkoutKey, checkoutKeys } from './git-repository'
+import { checkoutKey, checkoutKeys, GIT_MISSING_DETAIL, writeGit } from './git-repository'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const { withoutTempAncestorGit } = await import('./git-fixtures')
@@ -35,5 +35,19 @@ describe('checkoutKey', () => {
     for (const dir of dirs) expect(await checkoutKey(dir), dir).toBe(gitTop(dir))
     expect(await checkoutKey(path.join(root, 'missing'))).toBeNull()
     expect(await checkoutKeys([repo, path.join(repo, 'nested'), worktree, repo])).toEqual(new Map([[repo, repo], [path.join(repo, 'nested'), repo], [worktree, worktree]]))
+  })
+})
+
+describe('writing with git', () => {
+  it('says git is not installed when there is none to run', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'antumi-no-git-'))
+    const before = process.env.PATH
+    process.env.PATH = path.join(root, 'empty')
+    try {
+      await expect(writeGit(root, ['init'])).rejects.toMatchObject({ reason: 'git-operation-failed', message: GIT_MISSING_DETAIL })
+    } finally {
+      process.env.PATH = before
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

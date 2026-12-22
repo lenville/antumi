@@ -4,7 +4,8 @@ import { CheckIcon, ChevronRightIcon } from './icons'
 import { useOccludesBrowser } from '../browser-occlusion'
 
 // origin: what the menu was opened on, so that only a scroll moving it closes the menu.
-export type MenuPoint = { x: number; y: number; origin?: Element }
+// flipY: where the menu should end if it opens upwards, clear of its button.
+export type MenuPoint = { x: number; y: number; flipY?: number; origin?: Element }
 
 // Opened from the keyboard (context-menu key, Shift+F10) there is no pointer, so it opens under the row.
 export function menuPoint(event: MouseEvent<HTMLElement>, anchor = event.currentTarget): MenuPoint {
@@ -53,7 +54,8 @@ export function placeContextMenu(
   const x = align === 'end'
     ? Math.min(Math.max(EDGE, at.x - width), viewport.width - width - EDGE)
     : at.x + width > viewport.width - EDGE ? Math.max(EDGE, at.x - width) : at.x
-  const y = above || at.y + height > viewport.height - EDGE ? Math.max(EDGE, at.y - height - (above ? 4 : 0)) : at.y
+  const bottom = above ? at.y - 4 : at.flipY ?? at.y
+  const y = above || at.y + height > viewport.height - EDGE ? Math.max(EDGE, bottom - height) : at.y
   return { x, y }
 }
 

@@ -1,5 +1,5 @@
 import type { Discussion } from '@antumi/protocol'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { DiscussionMemberMark } from './DiscussionMemberMark'
 
 const MOST_FACES = 9
@@ -20,7 +20,7 @@ const MOST_STACKED = 3
 
 // A group chat's picture: a few members' faces large and overlapping, more of them tiled in rows.
 export function DiscussionAvatar({ discussion }: { discussion: Pick<Discussion, 'members'> }) {
-  const names = new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(discussion.members.map((member) => member.name))
+  const names = new Intl.ListFormat(getLanguage(), { type: 'conjunction' }).format(discussion.members.map((member) => member.name))
   const label = { role: 'img', 'aria-label': t('PinnedDiscussionSection.members', { names }), title: names }
   const face = (member: Discussion['members'][number], at?: number) =>
     <span key={member.id} className="discussion-avatar-face" data-at={at}><DiscussionMemberMark member={member} /></span>

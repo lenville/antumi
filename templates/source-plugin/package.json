@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "engines": {
     "node": ">=22.13"
   },
@@ -14,7 +14,7 @@
     "check": "npm run typecheck && npm test && npm run build"
   },
   "dependencies": {
-    "@antumi/plugin-sdk": "^0.1.2"
+    "@antumi/plugin-sdk": "^0.15.0"
   },
   "devDependencies": {
     "@types/node": "26.6.2",

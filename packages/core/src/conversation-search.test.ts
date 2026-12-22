@@ -20,6 +20,7 @@ describe('searchMessage', () => {
   it('reads the turn and side from a chat message key', () => {
     expect(searchMessage('s', 'chat:abc:user')).toEqual({ stageId: 's', ref: 'abc', role: 'user' })
     expect(searchMessage('s', 'chat:discussion:abc:assistant')).toEqual({ stageId: 's', ref: 'discussion:abc', role: 'assistant' })
+    expect(searchMessage('s', 'background:assistant:3')).toEqual({ stageId: 's', ref: 'background:assistant:3', role: 'assistant' })
   })
 
   it('leaves a message recorded some other way unplaced', () => {

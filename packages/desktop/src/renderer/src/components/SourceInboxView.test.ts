@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
 import { Conversation, createRpcClient, type RpcConnection, type SourceInbox, type SourceIssue } from '@antumi/protocol'
 import { openConversationDraft, useCore } from '../core-store'
+import { setInboxTypeFilter } from '../source-inboxes'
 import { SourceInboxView } from './SourceInboxView'
 
 // Read the live store instead of Zustand's fixed SSR hydration snapshot.
@@ -142,5 +143,22 @@ describe('source inbox', () => {
     expect(useCore.getState()).toMatchObject({ conversationDraft: true, section: 'conversations', conversationDraftIssue: picked, conversationDraftProjects: { paths: ['/code/app'] } })
     openConversationDraft()
     expect(useCore.getState().conversationDraftIssue).toBeNull()
+  })
+
+  it('narrows the list to one type once an inbox holds two, falling back when that type is gone', () => {
+    connect(['source-issue-preview'])
+    expect(render()).not.toContain('inbox-type-filter')
+    useCore.setState({ inboxes: { 'github/default': inbox([issue('1'), issue('2', { type: 'Pull request' }), issue('3')]) } })
+    expect(render()).toMatch(/aria-checked="true">全部<span class="count">3<\/span>/)
+    setInboxTypeFilter('github/default', 'Pull request')
+    let html = render()
+    expect(html).toMatch(/aria-checked="true">Pull request<span class="count">1<\/span>/)
+    expect(row(html, '2')).not.toBe('')
+    expect(row(html, '1')).toBe('')
+    useCore.setState({ inboxes: { 'github/default': inbox([issue('1'), issue('3'), issue('4', { type: 'Bug' })]) } })
+    html = render()
+    expect(row(html, '1')).not.toBe('')
+    expect(html).toMatch(/aria-checked="true">全部/)
+    setInboxTypeFilter('github/default', null)
   })
 })

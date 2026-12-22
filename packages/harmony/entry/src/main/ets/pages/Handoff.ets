@@ -52,6 +52,8 @@ struct HandoffPage {
   private pickAgent(agent: string): void {
     const pick = new StartPick();
     pick.agent = agent;
+    pick.nativeModes = (this.session?.welcome?.features.indexOf('codebuddy-native-permission-modes') ?? -1) >= 0;
+    pick.nativeDshPresets = (this.session?.welcome?.features.indexOf('dsh-native-permission-presets') ?? -1) >= 0;
     const current = this.conversation();
     pick.provider = current === null ? null : current.modelProvider;
     pick.from = current === null ? null : current.permissionMode;

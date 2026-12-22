@@ -5,6 +5,7 @@ import { closePanelWindow, focusPanelWindow, forwardPanelShortcut, onBrowserShor
 import type { PanelKind } from '../../shared/panel-window'
 import { focusSplitPane, openSearch, setNewTaskOpen, toggleSplit, toggleBrowserPanel, toggleFilesPanel, toggleGitPanel, toggleTerminalPanel, setSettingsOpen, useCore } from './core-store'
 import { toggleSidebar } from './components/WindowBrand'
+import { toggleHelper } from './helper-conversations'
 import { usePreferences } from './preferences'
 import { isShortcut, recordingShortcut, SHORTCUT_PLATFORM, useShortcutLabel } from './keyboard-shortcuts'
 
@@ -60,6 +61,7 @@ function runAppShortcut(action: ShortcutAction, addressFocused?: boolean): boole
   else if (action === 'search') openSearch()
   else if (action === 'focus-left' || action === 'focus-right') return focusSplitPane(action === 'focus-left' ? 0 : 1)
   else if (action === 'toggle-split' && state.section === 'conversations') toggleSplit()
+  else if (action === 'toggle-helper') return toggleHelper()
   else return false
   return true
 }

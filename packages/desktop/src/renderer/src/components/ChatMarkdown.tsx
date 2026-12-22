@@ -1,16 +1,19 @@
 import { t, tr, useLocale } from '../i18n'
 import { createContext, memo, useContext, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import Markdown, { defaultUrlTransform, type Components, type ExtraProps } from 'react-markdown'
+import Markdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import rehypeRaw from 'rehype-raw'
 import { rehypeMath, remarkChatHtml, remarkMathSyntax, remarkPlugins } from '../markdown-syntax'
+import { codeBlockOf, type HastElement } from '../markdown-code-block'
 import { remarkChatLinks } from '../markdown-links'
 import { perform, showError, useCore, useFindFileSupported } from '../core-store'
 import { canRevealFile, revealFile } from '../desktop-bridge'
+import { openWebPage } from '../browser-state'
 import { fileCandidates, fileReference, isAbsolutePath, isImagePath, linkTarget, previewUrl, type FileReference, type LinkTarget } from '../file-links'
 import { CopyButton } from './CopyButton'
 import { ChatCodeRun, ChatRunnable } from './ChatCodeRun'
+import { ChatBoxDiagram } from './ChatBoxDiagram'
 import { ChatDiagram } from './ChatDiagram'
 import { blockCommand } from '../code-commands'
 import { FILE_MANAGER, showChatFile, useFilePreviewSupported } from '../file-actions'
@@ -20,6 +23,7 @@ import { ExternalIcon } from './icons'
 import { codexVisualizations, conversationReferenceId } from '@antumi/protocol'
 import { ConversationReferenceLink } from './ConversationReferenceLink'
 import { usePreferences } from '../preferences'
+import { useMarkdownThemePacks } from '../markdown-theme-choices'
 import { MarkdownSurface } from './MarkdownSurface'
 import { ChatVisualization, type VisualizationScope } from './ChatVisualization'
 
@@ -126,7 +130,10 @@ function ChatLink({ href, title, className, children }: { href?: string; title?:
   if (image) return <ImageLink image={image}>{children}</ImageLink>
   if (target?.kind === 'file') return <FileLink reference={target} code={false}>{children}</FileLink>
   const standalone = className?.split(' ').includes('chat-link-standalone')
-  return <a href={href} title={title ?? href} className={className} target="_blank" rel="noreferrer">{standalone ? <><span className="chat-web-link-label">{children}</span><ExternalIcon /></> : children}</a>
+  // The Harmony shell hosts its own browser, so a page opens in the app's own tab instead of a window.
+  // Only a page: an obsidian link, a mailto or an anchor keeps the scheme the reply wrote.
+  const page = typeof window !== 'undefined' && window.antumi?.platform === 'ohos' && target?.kind === 'web' ? target.href : null
+  return <a href={href} title={title ?? href} className={className} target="_blank" rel="noreferrer" onClick={page ? (event) => { event.preventDefault(); void openWebPage(page) } : undefined}>{standalone ? <><span className="chat-web-link-label">{children}</span><ExternalIcon /></> : children}</a>
 }
 
 // An image a reply embeds. One on this machine is shown; one on the web is not fetched, which would
@@ -140,20 +147,12 @@ function ReplyImage({ src, alt }: { src?: string; alt?: string }) {
   return <>{alt}</>
 }
 
-type HastElement = NonNullable<ExtraProps['node']>
-type HastChild = HastElement['children'][number]
-
 const streamingRehypePlugins = [rehypeRaw, rehypeMath]
 const rehypePlugins = [...streamingRehypePlugins, rehypeHighlight]
 const chatRemarkPlugins = [...remarkPlugins, remarkMathSyntax, remarkChatHtml, remarkChatLinks]
 
 // Whether the text is final: a reply still streaming draws no diagram, it would redraw at every delta.
 const ChatSettled = createContext(true)
-
-function textOf(node: HastElement | HastChild): string {
-  if (node.type === 'text') return node.value
-  return 'children' in node ? node.children.map(textOf).join('') : ''
-}
 
 // Blocks show their own linked images; a paragraph or list item looks only at its inline content.
 const BLOCKS = new Set(['p', 'ul', 'ol', 'pre', 'blockquote', 'table', 'div'])
@@ -187,12 +186,6 @@ function urlTransform(url: string, windowsPaths: boolean): string {
   return kind === 'app' ? url : defaultUrlTransform(url)
 }
 
-function languageOf(code: HastElement | undefined): string | null {
-  const classes = code?.properties.className
-  const fence = Array.isArray(classes) ? classes.map(String).find((name) => name.startsWith('language-')) : undefined
-  return fence ? fence.slice('language-'.length) : null
-}
-
 // A web link goes to the browser; a file's link and image are Antumi's to show. A code block
 // carries its language and a copy button above it.
 const components: Components = {
@@ -216,18 +209,17 @@ const components: Components = {
     return reference ? <FileLink reference={reference}>{children}</FileLink> : <code className={className} {...props}>{children}</code>
   },
   pre: ({ node, ...props }) => {
-    const code = node?.children.find((child): child is HastElement => child.type === 'element' && child.tagName === 'code')
-    const language = languageOf(code)
-    const text = code ? textOf(code) : ''
-    const command = blockCommand(language, text)
-    if (language === 'mermaid') return <SettledDiagram source={text} code={<pre {...props} />} />
+    const { language, source, diagram, boxDiagram } = codeBlockOf(node)
+    const command = blockCommand(language, source)
+    if (diagram) return <SettledDiagram source={source} code={<pre className="code__pre" {...props} />} />
+    if (boxDiagram) return <SettledBoxDiagram language={language} source={source} code={<pre className="code__pre" {...props} />} />
     return (
       <div className="chat-code">
         <div className="chat-code-header">
           <span className="chat-code-language">{language ?? ''}</span>
           <span className="chat-code-actions">
             {command && <ChatCodeRun command={command} />}
-            <CopyButton text={text.replace(/\n$/, '')} label={t('ChatContextMenu.copyCode')} />
+            <CopyButton text={source} label={t('ChatContextMenu.copyCode')} />
           </span>
         </div>
         <pre className="code__pre" {...props} />
@@ -238,6 +230,12 @@ const components: Components = {
 
 function SettledDiagram({ source, code }: { source: string; code: ReactNode }) {
   return useContext(ChatSettled) ? <ChatDiagram source={source} code={code} /> : <div className="chat-code"><div className="chat-code-header"><span className="chat-code-language">mermaid</span></div>{code}</div>
+}
+
+function SettledBoxDiagram({ language, source, code }: { language: string | null; source: string; code: ReactNode }) {
+  return useContext(ChatSettled)
+    ? <ChatBoxDiagram language={language} source={source} code={code} />
+    : <div className="chat-code"><div className="chat-code-header"><span className="chat-code-language">{language ?? ''}</span></div>{code}</div>
 }
 
 const transformWindowsUrl = (url: string) => urlTransform(url, true)
@@ -264,9 +262,9 @@ function sameChatMarkdownProps(prev: ChatMarkdownProps, next: ChatMarkdownProps)
 // A reply still streaming is left uncoloured: it would be highlighted again at every delta.
 // runnable: its shell blocks may be run in the conversation's terminal (see ChatRunScope).
 export const ChatMarkdown = memo(function ChatMarkdown({ text, highlight = true, runnable = false, visualization }: ChatMarkdownProps) {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const theme = usePreferences((state) => state.markdownTheme)
-  const packs = usePreferences((state) => state.markdownThemePacks)
+  const packs = useMarkdownThemePacks()
   const windowsPaths = useCore((state) => state.rpc?.home?.windows) ?? (globalThis.window?.antumi?.platform === 'win32')
   const transform = windowsPaths ? transformWindowsUrl : transformPosixUrl
   return (

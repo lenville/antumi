@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setLocale } from '../i18n'
 import { usePreferences } from '../preferences'
 import { PROJECT_COLORS } from '../project-colors'
-import { MenuItem, MenuRadioItem, MenuSubmenu } from './ContextMenu'
-import { metaProjects, ProjectContextMenu } from './ConversationList'
+import { MenuCheckboxItem, MenuItem, MenuRadioItem, MenuSubmenu } from './ContextMenu'
+import { ArchiveMenu, metaProjects, ProjectContextMenu } from './ConversationList'
 
 vi.mock('react', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react')>()
@@ -47,11 +47,26 @@ describe('metaProjects', () => {
   })
 })
 
+describe('ArchiveMenu', () => {
+  it('offers only automatic sorts directly, leaving the main order alone', () => {
+    usePreferences.setState({ conversationSort: 'manual' })
+    const onClose = vi.fn()
+    const items = collect(ArchiveMenu({ at: { x: 10, y: 20 }, trigger: null, sortBy: 'recent', onClose }))
+    const radios = items.filter((node): node is ReactElement<ComponentProps<typeof MenuRadioItem>> => node.type === MenuRadioItem)
+    expect(items.some((node) => node.type === MenuSubmenu || node.type === MenuCheckboxItem)).toBe(false)
+    expect(radios.map((node) => node.props.label)).toEqual(['最近活动', '创建时间', '标题'])
+    expect(radios.map((node) => node.props.checked)).toEqual([true, false, false])
+    radios[2]?.props.onSelect()
+    expect(usePreferences.getState()).toMatchObject({ conversationSort: 'manual', archivedConversationSort: 'title' })
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+})
+
 describe('ProjectContextMenu', () => {
   it('offers project color choices alongside rename and updates preferences immediately', () => {
     const onRename = vi.fn()
     const onClose = vi.fn()
-    const render = () => ProjectContextMenu({ path: '/code/antumi/', at: { x: 10, y: 20 }, onRename, onClose })
+    const render = () => ProjectContextMenu({ path: '/code/antumi/', at: { x: 10, y: 20 }, conversations: [], onRename, onClose })
 
     const items = collect(render())
     const rename = items.find((node): node is ReactElement<ComponentProps<typeof MenuItem>> => node.type === MenuItem)

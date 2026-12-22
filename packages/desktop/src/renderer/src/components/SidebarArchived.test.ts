@@ -35,7 +35,7 @@ beforeEach(() => {
     conversations: { [id(1)]: chat(1, '在用的会话', null), [id(2)]: chat(2, '归档的会话', 5) },
     discussions: { [id(3)]: discussion(3, '在用的群聊', null), [id(4)]: discussion(4, '归档的群聊', 5) }
   })
-  usePreferences.setState({ showArchivedConversations: false, conversationKinds: 'all', conversationGroup: 'project', foldedConversationGroups: [] })
+  usePreferences.setState({ showArchivedConversations: false, archivedConversationsOpen: true, archivedConversationSort: null, conversationKinds: 'all', conversationGroup: 'project', foldedConversationGroups: [] })
 })
 
 describe('conversations and group chats in the sidebar', () => {
@@ -80,6 +80,21 @@ describe('conversations and group chats in the sidebar', () => {
   it('shows both kinds, opened, at the end once asked for', () => {
     usePreferences.setState({ showArchivedConversations: true })
     expect(renderToStaticMarkup(createElement(ConversationList))).toMatch(/已归档.*归档的(会话|群聊).*归档的(会话|群聊)/s)
+  })
+
+  it('uses the list order until overridden and keeps archive options available when folded', () => {
+    useCore.setState({ conversations: { [id(1)]: chat(1, 'Alpha', 5), [id(2)]: chat(2, 'Bravo', 6) }, discussions: {} })
+    usePreferences.setState({ showArchivedConversations: true, conversationSort: 'title' })
+    const render = () => renderToStaticMarkup(createElement(ConversationList))
+    expect(render()).toMatch(/已归档.*Alpha.*Bravo/s)
+    usePreferences.setState({ archivedConversationSort: 'created' })
+    expect(render()).toMatch(/已归档.*Bravo.*Alpha/s)
+    usePreferences.setState({ archivedConversationsOpen: false })
+    const folded = render()
+    expect(folded).toContain('aria-label="已归档排序方式"')
+    expect(folded).not.toMatch(/Alpha|Bravo/)
+    usePreferences.setState({ archivedConversationsOpen: true })
+    expect(render()).toMatch(/已归档.*Bravo.*Alpha/s)
   })
 
   it('keeps to one kind with the filter in sight, and to conversations on a core without group chats', () => {

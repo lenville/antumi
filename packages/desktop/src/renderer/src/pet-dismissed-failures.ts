@@ -25,6 +25,18 @@ export function workFailureKey(workFailure: WorkFailureNotice | null | undefined
   return `work:${workFailure.id}`
 }
 
+export function lastTurnKey(conversation: Conversation | undefined): string | null {
+  const turn = conversation?.lastTurn
+  return turn ? `${turn.stageId}:${turn.id}` : null
+}
+
+// A turn that completes after a work failure arrived recovers it. Judged when the turn is seen, since
+// a conversation whose agent is reclaimed no longer reports its last turn.
+export function workFailureRecovered(workFailure: WorkFailureNotice | null, failedAfterTurn: string | null, conversation: Conversation): boolean {
+  if (!workFailure || workFailure.conversationId !== conversation.id || conversation.lastTurn?.state !== 'completed') return false
+  return lastTurnKey(conversation) !== failedAfterTurn
+}
+
 export function conversationFailureKeys(conversation: Conversation, workFailure?: WorkFailureNotice | null): string[] {
   const keys: string[] = []
   const crash = crashFailureKey(conversation)

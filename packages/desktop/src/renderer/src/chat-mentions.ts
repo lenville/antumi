@@ -79,6 +79,8 @@ export type MentionedText = { text: string; mentions: readonly Mention[] }
 export function mentionLabel(target: MentionTarget): string {
   if (target.kind === 'agent' || target.kind === 'squad') return target.name
   if (target.kind === 'conversation') return target.title.replace(/\s+/g, ' ').trim() || target.id
+  // What a plugin gave is named for what it is; the chip says whose.
+  if (target.kind === 'file' && target.pasted?.origin) return target.pasted.origin.title
   if (target.kind === 'file' && target.pasted) return t('chatMentions.pastedText', { lines: target.pasted.lines })
   // Core stores an uploaded file under a content hash and a safe name; the phone's own name is the one to show.
   if (target.kind === 'file' && target.uploaded) return target.uploaded.name

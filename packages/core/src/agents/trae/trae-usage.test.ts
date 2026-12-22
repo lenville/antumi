@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UsageFetchError, type UsageAccountContext } from '../../usage-source'
-import { parseTraeRateLimits, readTraeUsage, type AppServerIo, type SpawnAppServer } from './trae-usage'
+import { parseTraeRateLimits, readTraeAccount, readTraeUsage, type AppServerIo, type SpawnAppServer } from './trae-usage'
 
 vi.mock('node:child_process', async (original) => {
   const childProcess = await original<typeof import('node:child_process')>()
@@ -386,6 +386,27 @@ describe('readTraeUsage over the app server', () => {
     const spawn: SpawnAppServer = vi.fn(() => { throw new Error('must not start the CLI') })
     expect(await readTraeUsage(root, { id: 'default', site: null, signedIn: false }, { command: process.execPath, spawn })).toEqual({ signedIn: false })
     expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it.skipIf(process.arch !== 'x64')('distinguishes a logout from a Windows build unable to open the store', async () => {
+    const read = (version: string) => {
+      const server = new FakeServer()
+      server.frame({ id: 0, result: { userAgent: `antumi/${version} (Windows 10; x86_64)` } })
+      server.frame({ id: 1, result: { account: null } })
+      return readTraeAccount(root, { command: process.execPath, spawn: () => server.io })
+    }
+    await expect(read('0.219.0')).resolves.toBeNull()
+    await expect(read('0.221.0')).rejects.toThrow()
+  })
+
+  it('asks for quota directly when an encrypted login appeared since the last account check', async () => {
+    mkdirSync(path.join(root, 'cli', 'secrets'), { recursive: true })
+    writeFileSync(path.join(root, 'cli', 'secrets', 'traecli_auth.age'), 'fixture')
+    const server = answering()
+    const spawn = vi.fn<SpawnAppServer>(() => server.io)
+    expect(await readTraeUsage(root, { ...account, signedIn: false }, { command: process.execPath, spawn })).toMatchObject({ signedIn: true })
+    expect(spawn).toHaveBeenCalledOnce()
+    expect(spawn.mock.calls[0]?.[1]).toEqual(['-c', 'features.secret_auth_storage=true', 'app-server', '--stdio'])
   })
 
   it('starts the process when a sign-in the store has not checked is already in the folder', async () => {

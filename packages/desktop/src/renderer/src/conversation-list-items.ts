@@ -1,5 +1,5 @@
 import { AGENT_KINDS, compareConversations, conversationAsking, conversationOrigin, conversationProject, conversationWaiting, nestByOrigin, taskOrigin, type AgentKind, type Conversation, type ConversationSort as SortBy, type Discussion, type ItemOrigin, type LineageNode, type Task } from '@antumi/protocol'
-import { getLocale, t } from './i18n'
+import { getLanguage, getLocale, t } from './i18n'
 import { agentLabel } from './labels'
 import { conversationState, delegationNeedsInput } from './conversation-state'
 import { primaryProjectName, projectName } from './components/ProjectPicker'
@@ -178,7 +178,7 @@ export function arrangeItems(items: readonly ListItem[], by: GroupBy, sort: Sort
     groups.set(key, group)
   }
   for (const group of groups.values()) group.families = itemFamilies(group.items, { nest: by === 'project' && !flat, sort })
-  return [...top, ...[...groups.values()].sort((a, b) => a.rank - b.rank || (a.label ?? '').localeCompare(b.label ?? '', getLocale()))]
+  return [...top, ...[...groups.values()].sort((a, b) => a.rank - b.rank || (a.label ?? '').localeCompare(b.label ?? '', getLanguage()))]
 }
 
 // A group shows its first few rows, and a few more each time it is asked; the open one stays in

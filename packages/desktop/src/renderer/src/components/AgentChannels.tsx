@@ -12,6 +12,7 @@ import { t, useLocale } from '../i18n'
 import { agentLabel, channelBlockerText, channelProblemText } from '../labels'
 import { opensConnection } from '../agent-permission-fields'
 import { useOccludesBrowser } from '../browser-occlusion'
+import { useGitShortfall } from '../git-requirement'
 import { CopyButton } from './CopyButton'
 import { ChannelRequestDetail } from './ChannelRequestDetail'
 import { ChatPicker } from './ChatPicker'
@@ -20,6 +21,7 @@ import { InfoTip } from './InfoTip'
 import { Toggle } from './SettingsControls'
 import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
 import './agent-channels.css'
+import { parenthesized } from '../text-punctuation'
 
 // The whole chat, loaded when a question's conversation is opened: the agent page does without it.
 const ChannelConversationDialog = lazy(() => import('./ChannelConversationDialog').then((module) => ({ default: module.ChannelConversationDialog })))
@@ -215,6 +217,11 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
   const query = filter.trim().toLowerCase()
   const shown = query ? offered.filter((project) => project.toLowerCase().includes(query)) : offered
   const opened = draft.open === true
+  // Core refuses a project that is not a git repo; one ticked says so beside it, before saving.
+  // Only ticked ones are asked: the recent list can be long.
+  const picked = useGitShortfall(draft.projectPaths)
+  const gitNote = (project: string) => !draft.projectPaths.includes(project) ? null
+    : picked.gitMissing ? t('gitRequirement.gitNotFound') : picked.nonGit.has(project) ? t('GitInspector.thisProjectIsNotInAGitRepository') : null
   // What the agent's kind allows each way, so a way it cannot run is not offered.
   const unfit = { locked: checkChannelProfile({ agent, capability }, false), open: checkChannelProfile({ agent, capability }, true) }
   const save = async () => {
@@ -311,6 +318,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
         {shown.map((project) => <label key={project} className="agent-profile-check" title={project}>
           <input type="checkbox" checked={draft.projectPaths.includes(project)} onChange={(event) => setDraft({ ...draft, projectPaths: event.target.checked ? [...draft.projectPaths, project] : draft.projectPaths.filter((each) => each !== project) })} />
           <span className="agent-channel-project">{folder(project)} <span className="muted">{project}</span></span>
+          {gitNote(project) && <span className="agent-channel-project-note">{gitNote(project)}</span>}
         </label>)}
         {shown.length === 0 && <p className="squad-block-hint muted">{t('AgentChannels.noMatch')}</p>}
       </div>}
@@ -325,7 +333,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       <Option checked={draft.allowDirect} onChange={(allowDirect) => setDraft({ ...draft, allowDirect })} label={t('AgentChannels.allowDirect')} />
       {followUpsSupported && <Option checked={draft.followUps} onChange={(followUps) => setDraft({ ...draft, followUps })} label={t('AgentChannels.followUps')} info={t('AgentChannels.followUpsHint')} />}
       {followUpsSupported && draft.followUps && descriptor.followUpScopes && <div className="agent-channel-needs">
-        <p className="squad-block-hint muted">{t('AgentChannels.followUpsScope', { scope: descriptor.followUpScopes.join('、') })}</p>
+        <p className="squad-block-hint muted">{t('AgentChannels.followUpsScope', { scope: descriptor.followUpScopes.join(t('labels.listSeparator')) })}</p>
         <CopyButton text={JSON.stringify({ scopes: { tenant: descriptor.followUpScopes, user: [] } }, null, 2)} label={t('AgentChannels.copyScopes')}>{t('AgentChannels.copyScopes')}</CopyButton>
       </div>}
     </div>
@@ -476,7 +484,7 @@ export function ChannelRequests({ channel }: { channel: Channel }) {
         <button type="button" className="agent-channel-request" aria-expanded={opened === request.id} onClick={() => setOpened(opened === request.id ? null : request.id)}>
           <span className="agent-channel-request-heading"><span className="agent-channel-request-text">{request.text || t('AgentChannels.imagesOnly')}</span><span className="agent-channel-request-toggle">{t(opened === request.id ? 'AgentChannels.collapseDetail' : 'AgentChannels.viewDetail')}</span></span>
           <span className="agent-channel-request-meta">
-            <span data-state={request.state}>{t(`AgentChannels.request.${request.state}`)}{request.refusal ? `（${refusalText(request.refusal)}）` : ''}</span>
+            <span data-state={request.state}>{t(`AgentChannels.request.${request.state}`)}{request.refusal ? parenthesized(refusalText(request.refusal)) : ''}</span>
             <span>{request.asker}{request.direct ? ` · ${t('AgentChannels.direct')}` : ` · ${request.place}`}</span>
             <span>{timeAgo(request.createdAt, now)}</span>
             {request.images > 0 && <span>{t('AgentChannels.images', { count: request.images })}</span>}

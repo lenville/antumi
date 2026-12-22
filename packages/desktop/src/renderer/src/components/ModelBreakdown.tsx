@@ -6,12 +6,13 @@ import { acceptance } from '../dashboard-model'
 import { agentLabel } from '../labels'
 import { compact, durationText, percent } from '../stat-format'
 import { AgentIcon, ChevronRightIcon } from './icons'
+import { parenthesized } from '../text-punctuation'
 
 const key = (row: DashboardModel) => `${row.agent}:${row.model ?? ''}`
 
 // A count, with its share once there are enough for a share to mean much.
 function share(count: number, whole: number): string {
-  return whole >= MIN_DECIDED_RUNS && count > 0 ? `${count}（${percent(count, whole)}）` : String(count)
+  return whole >= MIN_DECIDED_RUNS && count > 0 ? `${count}${parenthesized(percent(count, whole))}` : String(count)
 }
 
 // What the columns leave out: how judged runs went besides acceptance, and how turns broke off. Absent

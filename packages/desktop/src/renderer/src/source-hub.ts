@@ -1,6 +1,6 @@
 import { checkHubProfile, sourceHubRun, type AgentProfile, type AutoInvestigationConfig, type ChatPermissionMode } from '@antumi/protocol'
 
-export type CoordinatorChoice = Pick<AutoInvestigationConfig, 'agent' | 'modelProvider' | 'model' | 'effort' | 'permissionMode' | 'profileId'>
+export type CoordinatorChoice = Pick<AutoInvestigationConfig, 'agent' | 'modelProvider' | 'model' | 'effort' | 'permissionMode' | 'profileId' | 'squadId'>
 
 // The saved agents a source's hub can be picked to run as, by name: those that can, and the one
 // picked, whatever has become of it, so the picker still names it.
@@ -11,8 +11,8 @@ export function hubChoices(profiles: readonly AgentProfile[], picked: string | n
 // The settings with the hub picked in the dialog: every field of the choice, so one it left out
 // (a model or mode picked for the bare agent before) does not linger under a saved agent.
 export function withCoordinator<T extends CoordinatorChoice>(settings: T, choice: CoordinatorChoice): T {
-  const { agent, modelProvider, model, effort, permissionMode, profileId } = choice
-  return { ...settings, agent, modelProvider, model, effort, permissionMode, profileId }
+  const { agent, modelProvider, model, effort, permissionMode, profileId, squadId } = choice
+  return { ...settings, agent, modelProvider, model, effort, permissionMode, profileId, squadId }
 }
 
 // The mode a saved agent's hub runs in, as the summary names it: the one picked, else the one the

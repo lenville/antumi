@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { checkEditReference, checkEditStart, START_HEAD, type RepoStartOptions, type Task, type TaskRepo } from '@antumi/protocol'
 import { perform, updateTask, useCore, useTaskStartSupported } from '../core-store'
@@ -11,7 +11,7 @@ import { projectName } from './ProjectPicker'
 // Tasks by the branch they made, so a dependency's branch can go by its task's title.
 function useBranchTasks(): ReadonlyMap<string, Task> {
   const tasks = useCore((s) => s.tasks)
-  return useMemo(() => new Map(Object.values(tasks).flatMap((task) => task.repos.flatMap((repo) => (repo.branch ? [[repo.branch, task] as const] : [])))), [tasks, getLocale()])
+  return useMemo(() => new Map(Object.values(tasks).flatMap((task) => task.repos.flatMap((repo) => (repo.branch ? [[repo.branch, task] as const] : [])))), [tasks, getLanguage()])
 }
 
 const titleIn = (branchTasks: ReadonlyMap<string, Task>) => (branch: string) => branchTasks.get(branch)?.title

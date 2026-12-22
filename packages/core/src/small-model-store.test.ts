@@ -166,6 +166,17 @@ describe('small-model accounting', () => {
     expect(report.smallModels).toMatchObject({ current: { count: 2 }, previous: { count: 1 } })
   })
 
+  it('breaks the use of plugins out by plugin beside the translation kind', () => {
+    store.finish(begin('translation'), 'completed', metering)
+    for (const plugin of ['a.one', 'a.one', 'b.two']) {
+      store.finish(store.begin({ kind: 'translation', agent: 'claude', model: null, conversationId: null, baseline, plugin }), 'completed', metering)
+    }
+    const report = summarizeDashboard([], [], { range: 7, timeZone: 'Asia/Shanghai', now: NOW }, store.statsSince(0))
+    expect(report.smallModels?.plugins).toMatchObject([{ plugin: 'a.one', count: 2, costUsd: 0.1 }, { plugin: 'b.two', count: 1 }])
+    expect(report.smallModels?.kinds.find((row) => row.kind === 'translation')).toMatchObject({ count: 4 })
+    expect(summarizeDashboard([], [], { range: 7, timeZone: 'Asia/Shanghai', now: NOW }, []).smallModels?.plugins).toEqual([])
+  })
+
   it('records translation execution once per cache miss, excluding untracked branch naming', async () => {
     const quick = new QuickRequests({
       accounting: store, catalog: async () => null,

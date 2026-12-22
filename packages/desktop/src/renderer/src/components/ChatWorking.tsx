@@ -1,8 +1,9 @@
 import { localized, t, tr } from '../i18n'
-import { useEffect, useState } from 'react'
-import type { ChatItem } from '@antumi/protocol'
+import { useEffect, useRef, useState } from 'react'
+import { formatTps, type ChatItem } from '@antumi/protocol'
 import { formatTokens, isSubagent, workedFor } from '../chat-tools'
 import { useTick } from '../chat-motion'
+import { WorkingOutput } from '../output-speed'
 import { itemKey } from '../chat-state'
 import { backgroundLabel, bareCommand, isBackgroundCommand, limitAt, limitText, LIMIT_SOON_MS } from '../background-work'
 import { ChatToolIcon } from './ChatToolIcon'
@@ -97,19 +98,45 @@ function BackgroundList({ tools, now, onPick }: { tools: readonly ToolItem[]; no
 // kind of step this is. What the agent is at shows in the conversation itself, just above. The
 // clock ticks for the eye only; a screen reader hears the phase, not every second. What runs in the
 // background is named: the one thing itself, or a list of them, each leading to its call.
-export function ChatWorking({ phase, tokens, background, since, onReveal }: {
+// The elapsed clock ticks each second, while the output count and speed refresh on a slower fixed beat
+// so the number stays readable instead of shivering with every delta.
+const CLOCK_MS = 1000
+const OUTPUT_REFRESH_MS = 2000
+
+export function ChatWorking({ phase, tokens, streamedTokens, background, since, onReveal }: {
   phase: WorkingPhase
-  // Output tokens the turn has written so far, where the agent reports them as it goes.
+  // Output tokens the agent reports, where it reports them as it goes; most do not, and say only at the end.
   tokens: number | null
+  // What the text on screen has come to, which every agent's writing shows up in, thinking included.
+  streamedTokens?: number | null
   // What works in the background: subagents, and commands run there.
   background: readonly ToolItem[]
   since: number | null
   onReveal: (tool: ToolItem) => void
 }) {
+  // What the agent has written so far, whichever of the two counts more: an agent that reports usage only
+  // when its turn ends is measured all the same, as the text on screen grows, and one that reports as it goes
+  // counts what it wrote, tool input included, which the screen does not show.
+  const written = Math.max(tokens ?? 0, streamedTokens ?? 0)
   const [now, setNow] = useState(() => Date.now())
+  const [shown, setShown] = useState<{ tokens: number; speed: number | null }>(() => ({ tokens: written, speed: null }))
   const [listing, setListing] = useState(false)
+  // Sample every delta so the speed window is accurate, but publish only on the refresh tick so the
+  // displayed count and speed change at a steady pace instead of shimmering with every delta.
+  const output = useRef<WorkingOutput | null>(null)
+  output.current ??= new WorkingOutput()
+  useEffect(() => { output.current?.reset() }, [since])
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
+    output.current?.sample(tokens, streamedTokens, Date.now())
+  }, [tokens, streamedTokens])
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), CLOCK_MS)
+    return () => clearInterval(timer)
+  }, [])
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (output.current) setShown(output.current.read(Date.now()))
+    }, OUTPUT_REFRESH_MS)
     return () => clearInterval(timer)
   }, [])
   const subagents = background.filter((tool) => isSubagent(tool.name)).length
@@ -119,7 +146,7 @@ export function ChatWorking({ phase, tokens, background, since, onReveal }: {
   const out = [
     subagents > 0 ? t('ChatWorking.subAgents', { value1: subagents }) : null,
     commands > 0 ? t('ChatWorking.commands', { value1: commands }) : null
-  ].filter((part): part is string => part !== null).join('、')
+  ].filter((part): part is string => part !== null).join(t('labels.listSeparator'))
   const waiting = phase === 'waiting' && out !== ''
   const only = background.length === 1 ? background[0] : undefined
   // The nearest time limit, once it is close enough to warn of.
@@ -138,10 +165,14 @@ export function ChatWorking({ phase, tokens, background, since, onReveal }: {
       </span>
     )
   // The count of tokens ticks up as the agent writes: each change lands with a small motion.
-  const tick = useTick(tokens)
+  const tick = useTick(shown.tokens)
+  const elapsed = since === null ? null : Math.max(0, now - since)
   const parts = [
-    ...(since === null ? [] : [workedFor(Math.max(0, now - since))]),
-    ...(tokens !== null && tokens > 0 ? [<>↓ <span key={tick ?? 0} className="chat-working-tick">{formatTokens(tokens)}</span></>] : [])
+    ...(elapsed === null ? [] : [workedFor(elapsed)]),
+    ...(shown.tokens > 0 ? [<>↓ <span key={tick ?? 0} className="chat-working-tick">{formatTokens(shown.tokens)}</span></>] : []),
+    // The speed so far, over the text on screen, is a guess at the tokens rather than a count of them, and
+    // marked as one: the average a finished turn reports divides what the agent itself said it wrote.
+    ...(shown.speed !== null ? [`≈ ${formatTps(shown.speed, '')}`] : [])
   ]
   return (
     <div className="chat-working" role="status">

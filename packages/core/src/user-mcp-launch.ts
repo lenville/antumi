@@ -48,15 +48,17 @@ function agentMessage(line: string): Record<string, unknown> | null {
 }
 
 // What the user's server starts with of this launcher's environment. ELECTRON_RUN_AS_NODE is set
-// where the launcher runs as Antumi's bundled Node, which the server is not. An agent on a model
-// provider passes its environment on, the provider's key with it, which the server is not given;
-// nor where ZCode's file with the key is (zcode-provider.ts).
+// where the launcher runs as Antumi's bundled Node, which the server is not; UV_THREADPOOL_SIZE is
+// the launcher's own cap (mcp-command.ts), not the server's. An agent on a model provider passes
+// its environment on, the provider's key with it, which the server is not given; nor where ZCode's
+// file with the key is (zcode-provider.ts).
 export function serverEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const { ELECTRON_RUN_AS_NODE: _ours, ...rest } = env
+  const { ELECTRON_RUN_AS_NODE: _ours, UV_THREADPOOL_SIZE: _threads, ...rest } = env
   if (!rest[PROVIDER_MARK_ENV]) return rest
   for (const name of Object.values(GEMINI_RELAY_ENV)) delete rest[name]
   const {
     [PROVIDER_KEY_ENV]: _key, [PROVIDER_MARK_ENV]: _mark, ANTHROPIC_AUTH_TOKEN: _token, ANTHROPIC_API_KEY: _apiKey,
+    OPENAI_API_KEY: _openaiKey, OPENCODE_GO_API_KEY: _goKey, OPENCODE_ZEN_API_KEY: _zenKey, GOOGLE_API_KEY: _googleKey,
     GEMINI_API_KEY: _geminiKey, GOOGLE_GEMINI_BASE_URL: _geminiUrl,
     ZCODE_DATA_BASE_DIR: _data, ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: _providers, ZCODE_CLI_CREDENTIALS_FILE: _credentials,
     ...clean

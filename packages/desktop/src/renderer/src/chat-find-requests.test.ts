@@ -18,6 +18,10 @@ describe('chat find requests', () => {
     expect(pendingChatFind('a')).toBeNull()
   })
 
+  it('targets a background reply directly without a user turn', () => {
+    expect(findTarget({ stageId: 's', ref: 'background:assistant:3', role: 'assistant' })).toEqual({ entryKey: 'item:s/background:assistant:3', role: 'assistant' })
+  })
+
   it('starts anywhere when the search did not say which message', () => {
     expect(findTarget(undefined)).toBeNull()
     expect(findTarget({ stageId: 's', ref: 'r', role: 'user' })).toEqual({ entryKey: 'item:s/u:r', role: 'user' })

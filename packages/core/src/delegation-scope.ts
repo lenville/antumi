@@ -1,8 +1,9 @@
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { Rejection } from './rejection'
 
-type Paths = Pick<typeof path, 'relative' | 'isAbsolute' | 'sep'>
+type Paths = Pick<typeof path, 'relative' | 'isAbsolute' | 'sep' | 'dirname' | 'join'>
 
 // Whether dir is root or lies in it.
 export function within(root: string, dir: string, paths: Paths = path): boolean {
@@ -10,9 +11,29 @@ export function within(root: string, dir: string, paths: Paths = path): boolean 
   return relative === '' || (!relative.startsWith(`..${paths.sep}`) && relative !== '..' && !paths.isAbsolute(relative))
 }
 
-// Whether any directory of one set lies in, or holds, one of the other.
-export function overlapping(left: readonly string[], right: readonly string[], paths: Paths = path): boolean {
-  return left.some((a) => right.some((b) => within(a, b, paths) || within(b, a, paths)))
+// Whether dir is a linked worktree's checkout (its .git a file pointing into another repository's
+// worktrees), which shares no file with a checkout it happens to sit in, such as one kept under
+// the project's own ignored .claude/worktrees.
+export function linkedWorktree(dir: string, paths: Paths = path): boolean {
+  try {
+    const gitdir = /^gitdir:\s*(.+)$/m.exec(readFileSync(paths.join(dir, '.git'), 'utf8'))?.[1]?.trim()
+    return gitdir !== undefined && paths.dirname(gitdir).split(/[\\/]/).at(-1) === 'worktrees'
+  } catch { return false }
+}
+
+// Whether inner, lying in outer, is held apart from it by a linked worktree in between.
+function apart(outer: string, inner: string, paths: Paths, isWorktree: (dir: string) => boolean): boolean {
+  for (let at = inner; paths.relative(outer, at) !== ''; at = paths.dirname(at)) {
+    if (isWorktree(at)) return true
+    if (paths.dirname(at) === at) return false
+  }
+  return false
+}
+
+// Whether any directory of one set lies in, or holds, one of the other, with no worktree of its
+// own between them.
+export function overlapping(left: readonly string[], right: readonly string[], paths: Paths = path, isWorktree: (dir: string) => boolean = (dir) => linkedWorktree(dir, paths)): boolean {
+  return left.some((a) => right.some((b) => (within(a, b, paths) && !apart(a, b, paths, isWorktree)) || (within(b, a, paths) && !apart(b, a, paths, isWorktree))))
 }
 
 // The real path of a directory that may not exist yet (a module about to be made): its nearest

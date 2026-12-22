@@ -49,13 +49,13 @@ export function LocalSkillsList({ repos, fallback }: { repos: readonly SkillRepo
           <li key={folder.dir} className="settings-skill-repo">
             <div className="settings-row-text">
               <div className="settings-entry-title"><strong className="mono" title={folder.dir}>{folder.dir}</strong><span className="settings-state-pill">{t('SkillsSettingsSection.localCount', { count: folder.skills.length })}</span></div>
-              <p className="settings-row-description">{t('SkillsSettingsSection.localLoadedBy', { value1: folder.agents.map(agentLabel).join('、') })}</p>
+              <p className="settings-row-description">{t('SkillsSettingsSection.localLoadedBy', { value1: folder.agents.map(agentLabel).join(t('labels.listSeparator')) })}</p>
             </div>
             <div className="settings-skill-chips">
               {folder.skills.map((skill) => <span key={skill.dir} className={`settings-skill-chip${twiceFor(folder, skill.name).length ? ' problem' : ''}`} title={skill.description || skill.dir}>{skill.name}</span>)}
             </div>
             {folder.skills.filter((skill) => twiceFor(folder, skill.name).length > 0).map((skill) => (
-              <p key={skill.dir} className="settings-note warning">{t('SkillsSettingsSection.localSameName', { value1: skill.name, value2: twiceFor(folder, skill.name).map(agentLabel).join('、') })}</p>
+              <p key={skill.dir} className="settings-note warning">{t('SkillsSettingsSection.localSameName', { value1: skill.name, value2: twiceFor(folder, skill.name).map(agentLabel).join(t('labels.listSeparator')) })}</p>
             ))}
           </li>
         ))}

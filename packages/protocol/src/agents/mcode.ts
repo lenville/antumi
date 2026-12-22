@@ -3,6 +3,7 @@ import type { AgentDescriptor } from './agent-descriptor'
 const install = 'npm install -g @minimax-ai/code'
 export const mcode: AgentDescriptor = {
   label: 'MiniMax Code',
+  shortLabel: 'MiniMax',
   cli: 'mcode',
   setup: 'account',
   modes: {

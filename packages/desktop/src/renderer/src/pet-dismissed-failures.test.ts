@@ -8,10 +8,12 @@ import {
   dismissConversationFailure,
   dismissPetFailures,
   followDismissedPetFailures,
+  lastTurnKey,
   MAIN_DISMISSED_FAILURES_KEY,
   resetDismissedPetFailures,
   useDismissedPetFailures,
   workFailureKey,
+  workFailureRecovered,
   type LockProvider,
   type StorageEventLike,
   type StorageLike
@@ -94,6 +96,26 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+describe('a work failure recovered', () => {
+  const failure: WorkFailureNotice = { id: 'wf-1', conversationId: 'a', kind: 'turn' }
+  const turn = (id: string, state: 'completed' | 'failed') => ({ lastTurn: { stageId: 's', id, state } })
+
+  it('by a turn completing after it arrived, not by the one it arrived after', () => {
+    const before = chat('a', turn('one', 'completed'))
+    const after = lastTurnKey(before)
+    expect(workFailureRecovered(failure, after, before)).toBe(false)
+    expect(workFailureRecovered(failure, after, chat('a', turn('two', 'failed')))).toBe(false)
+    expect(workFailureRecovered(failure, after, chat('a', turn('three', 'completed')))).toBe(true)
+    expect(workFailureRecovered(failure, null, chat('a', turn('three', 'completed')))).toBe(true)
+  })
+
+  it('not by another conversation, nor by the agent going away', () => {
+    expect(workFailureRecovered(failure, null, chat('b', turn('two', 'completed')))).toBe(false)
+    expect(workFailureRecovered(failure, 's:two', chat('a', { lastTurn: null }))).toBe(false)
+    expect(workFailureRecovered(null, null, chat('a', turn('two', 'completed')))).toBe(false)
+  })
 })
 
 describe('pet dismissed failures', () => {

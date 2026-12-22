@@ -6,7 +6,9 @@ import { useChatTypeface } from '../chat-typeface'
 import { readingStyle } from '../reading-style'
 import { changedAppearancePreferences, withAppearanceDefaults, type AppearanceSection } from '../appearance-preferences'
 import { codeFontStack } from '../code-font'
-import { PALETTE_LABEL } from '../palettes'
+import { PALETTES, PALETTE_LABEL } from '../palettes'
+import { resolvePalette } from '../plugin-palettes'
+import { usePluginLooks } from '../plugin-looks'
 import { BACKDROP_LABEL, backdropCssVariables, resolveActiveBackdrop } from '../backdrops'
 import { canManageWallpaper, clearWallpaper, pickWallpaper, setWallpaperFromDrop } from '../desktop-bridge'
 import { wallpaperUrl, type WallpaperErrorReason, type WallpaperResult } from '../../../shared/wallpaper'
@@ -15,7 +17,7 @@ import { Resettable, Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } fr
 import { ChatFontPicker } from './ChatFontPicker'
 import { CodeFontPicker } from './CodeFontPicker'
 import { CjkFontPicker } from './CjkFontPicker'
-import { PalettePicker } from './PalettePicker'
+import { PalettePicker, pluginPaletteName } from './PalettePicker'
 import { BackdropPicker } from './BackdropPicker'
 import { MarkdownThemePicker } from './MarkdownThemePicker'
 import { MarkdownThemePreview } from './MarkdownThemePreview'
@@ -119,9 +121,15 @@ function AppearancePreview({ section, comparing, onCompare, draft }: { section: 
   const typeface = useChatTypeface()
   const current = usePreferences()
   const preview = comparing ? withAppearanceDefaults(current, DEFAULT_PREFERENCES, section) : current
-  const markdownPacks = draft && !comparing ? [...preview.markdownThemePacks.filter((each) => each.id !== draft.id), draft] : preview.markdownThemePacks
+  const pluginThemes = usePluginLooks((state) => state.themes)
+  const pluginPalettes = usePluginLooks((state) => state.palettes)
+  const markdownPacks = draft && !comparing ? [...preview.markdownThemePacks.filter((each) => each.id !== draft.id), draft, ...pluginThemes] : [...preview.markdownThemePacks, ...pluginThemes]
   const markdownSelection = draft && !comparing ? `user:${draft.id}` : preview.markdownTheme
-  const { palette, theme, chatWidth, foldTurns, terminalFontSize, terminalLineHeight, colorPrompt } = preview
+  const wornPalette = resolvePalette(preview, pluginPalettes)
+  const builtIn = PALETTES.find((each) => each === wornPalette.attribute)
+  const wornPlugin = pluginPalettes.find((each) => each.selection === wornPalette.attribute)
+  const paletteName = wornPlugin ? pluginPaletteName(wornPlugin) : builtIn ? PALETTE_LABEL[builtIn].name : ''
+  const { theme, chatWidth, foldTurns, terminalFontSize, terminalLineHeight, colorPrompt } = preview
   const backdrop = resolveActiveBackdrop(preview, canManageWallpaper())
   const codeStyle = { fontFamily: codeFontStack(preview.codeFontFamily, preview.codeCjkFontFamily) }
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
@@ -137,9 +145,9 @@ function AppearancePreview({ section, comparing, onCompare, draft }: { section: 
     : typeface
   return (
     <aside className="appearance-preview" aria-label={t('SettingsPage.livePreview')}>
-      <div className="appearance-preview-heading"><h3>{t('SettingsPage.livePreview')}</h3><span>{section === 'markdown' ? resolveMarkdownTheme(markdownSelection, markdownPacks).name : backdrop.kind === 'none' ? PALETTE_LABEL[palette].name : `${PALETTE_LABEL[palette].name} · ${backdrop.kind === 'preset' ? BACKDROP_LABEL[backdrop.preset] : t('Backdrop.modeImage')}`}</span></div>
+      <div className="appearance-preview-heading"><h3>{t('SettingsPage.livePreview')}</h3><span>{section === 'markdown' ? resolveMarkdownTheme(markdownSelection, markdownPacks).name : backdrop.kind === 'none' ? paletteName : `${paletteName} · ${backdrop.kind === 'preset' ? BACKDROP_LABEL[backdrop.preset] : t('Backdrop.modeImage')}`}</span></div>
       <button type="button" className="button appearance-compare" disabled={!comparing && !(section === 'markdown' && draft) && changedAppearancePreferences(current, DEFAULT_PREFERENCES, section).length === 0} aria-pressed={comparing} onClick={onCompare}>{comparing ? t('SettingsPage.showCurrent') : t('SettingsPage.compareDefaults')}</button>
-      <div className="appearance-preview-window" data-palette={palette} data-backdrop={backdrop.kind === 'none' ? undefined : backdrop.kind === 'preset' ? backdrop.preset : 'custom'} data-backdrop-scope={backdrop.kind === 'none' ? undefined : backdrop.scope} data-section={section} data-comparing={comparing || undefined} style={{ colorScheme: scheme, ...{ '--md-color-scheme': scheme }, ...backdropCssVariables(preview, canManageWallpaper()) }}>
+      <div className="appearance-preview-window" data-palette={wornPalette.attribute} data-backdrop={backdrop.kind === 'none' ? undefined : backdrop.kind === 'preset' ? backdrop.preset : 'custom'} data-backdrop-scope={backdrop.kind === 'none' ? undefined : backdrop.scope} data-section={section} data-comparing={comparing || undefined} style={{ colorScheme: scheme, ...{ '--md-color-scheme': scheme }, ...backdropCssVariables(preview, canManageWallpaper()), ...wornPalette.style }}>
         <div className="appearance-preview-toolbar"><ChatIcon /><span>Antumi</span><span className="appearance-preview-sample">{t('SettingsPage.sample')}</span></div>
         {section === 'markdown' ? <MarkdownThemePreview theme={markdownSelection} packs={markdownPacks} reading={preview} /> : <>
         <div className="appearance-preview-chat chat-view" {...previewTypeface}>

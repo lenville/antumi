@@ -1,4 +1,4 @@
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { lazy, Suspense, useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { languages } from '@codemirror/language-data'
@@ -20,6 +20,7 @@ import { createFileSearchPanel, runFileSearchShortcut } from '../file-search-pan
 import { FileImage } from './FileImage'
 import { askConfirm } from '../confirm-dialog'
 import { usePreferences } from '../preferences'
+import { useMarkdownThemePacks } from '../markdown-theme-choices'
 import { resolveMarkdownTheme } from '../markdown-theme-packs'
 
 const FileMarkdown = lazy(() => import('./FileMarkdown').then((module) => ({ default: module.FileMarkdown })))
@@ -93,13 +94,15 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
 }) {
   const key = fileScopeKey(scope)
   const markdownTheme = usePreferences((state) => state.markdownTheme)
-  const markdownThemePacks = usePreferences((state) => state.markdownThemePacks)
+  const markdownThemePacks = useMarkdownThemePacks()
   const markdownBase = resolveMarkdownTheme(markdownTheme, markdownThemePacks).base
   const host = useRef<HTMLDivElement>(null)
   const rendered = useRef<HTMLDivElement>(null)
   const conversationId = useFileQuoteTarget(scope)
   const saveKey = useShortcutLabel('save-file')
   const editor = useRef<EditorView | null>(null)
+  // Moves on with every newer read or save, so a reload's read that lost the race is dropped.
+  const revision = useRef(0)
   const base = useRef<{ text: string; doc: Text | null; mtimeMs: number | null }>({ text: disk.text, doc: null, mtimeMs: disk.mtimeMs })
   const [menu, setMenu] = useState<{ at: MenuPoint; selected: string; text: string; quote: string | null } | null>(null)
   const [notice, setNotice] = useState<Notice>(null)
@@ -135,6 +138,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
     setSaving(false)
     if (!result || editor.current !== view) return
     if (result.kind === 'conflict') { setNotice('conflict'); return }
+    revision.current += 1
     setBase(text, result.mtimeMs)
     setNotice(null)
     if (!syncDirty(view)) dropFileDraft(key, path)
@@ -146,10 +150,12 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
   const reload = async () => {
     const view = editor.current
     if (!view) return
+    const asked = ++revision.current
     const read = await perform((rpc) => rpc.call('files.read', { ...fileScopeParams(scope), path }))
-    if (read?.kind !== 'text' || editor.current !== view) return
+    if (read?.kind !== 'text' || editor.current !== view || revision.current !== asked) return
     setBase(read.text, read.mtimeMs ?? null)
     replace(view, read.text)
+    setPreviewText(read.text)
     setNotice(null)
     syncDirty(view)
     dropFileDraft(key, path)
@@ -205,6 +211,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
       if (current) view.dispatch({ effects: language.reconfigure(support) })
     }).catch(() => {})
     return () => {
+      revision.current += 1
       releaseDraft()
       current = false
       cancelAnimationFrame(restore)
@@ -220,6 +227,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
 
   // A fresh read: taken as is under no edits, else only noted, so typing is never thrown away.
   useEffect(() => {
+    revision.current += 1
     const view = editor.current
     if (!view) return
     if (view.state.sliceDoc() === disk.text) {
@@ -233,7 +241,7 @@ export function FileSource({ scope, tab, disk, wrap, writable, preview, ref }: {
       setNotice((notice) => notice ?? 'disk')
     }
   }, [disk])
-  useEffect(() => { editor.current?.dispatch({ effects: wording.reconfigure(editorPhrases()) }) }, [getLocale()])
+  useEffect(() => { editor.current?.dispatch({ effects: wording.reconfigure(editorPhrases()) }) }, [getLanguage()])
   useEffect(() => { editor.current?.dispatch({ effects: wrapping.reconfigure(wrap ? EditorView.lineWrapping : []) }) }, [wrap])
   useEffect(() => { editor.current?.dispatch({ effects: editing.reconfigure(editable(writable, path)) }) }, [writable, path])
   useEffect(() => {

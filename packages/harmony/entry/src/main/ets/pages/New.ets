@@ -13,7 +13,7 @@ import { MAX_CHAT_FILES, MAX_FILE_BYTES, fileRoom } from '../model/uploaded-file
 import { newTaskMode, offersStartChoice, runModesOf } from '../model/task-start';
 import { say } from '../model/words';
 import { sessionFor } from '../common/SessionPage';
-import { StartOptionSheet, StartPick, effortLabel, loadModels, modelLabel, providerName, providerShown, startOptionTitle } from '../common/StartOptions';
+import { StartOptionSheet, StartPick, effortLabel, loadModels, modelLabel, providerName, providerShown, serviceTierLabel, startOptionTitle } from '../common/StartOptions';
 import { ChoiceList, SheetChoice, sheetOptions } from '../common/Sheet';
 import { LinkBanner } from '../common/TabPage';
 import { PALETTE_KEY, Radius, Space, Type, currentColors } from '../common/Theme';
@@ -205,6 +205,8 @@ struct NewPage {
   private pickAgent(agent: string): void {
     const pick = new StartPick();
     pick.agent = agent;
+    pick.nativeModes = (this.live()?.welcome?.features.indexOf('codebuddy-native-permission-modes') ?? -1) >= 0;
+    pick.nativeDshPresets = (this.live()?.welcome?.features.indexOf('dsh-native-permission-presets') ?? -1) >= 0;
     pick.defaultMode = this.kind === 'conversation' ? this.live().defaultPermissionMode : null;
     this.pick = pick;
     loadModels(this.live(), pick);
@@ -289,7 +291,8 @@ struct NewPage {
       agent: agent, projectPaths: this.picked, worktree: this.worktree && this.worktreeOffered(), text: expandSaved(this.text, this.saved) ?? this.text.trim(),
       images: images.map((image: NewImage): ChatImage => ({ id: image.id, width: image.width, height: image.height })),
       files: carried.files.map((file: PickedFile): FileToSend => ({ name: file.name, read: (): Uint8Array => readPickedFile(file.uri, MAX_FILE_BYTES) })),
-      permissionMode: this.pick.shownMode(), modelProvider: this.pick.provider, model: this.pick.pickedModel(), effort: this.pick.pickedEffort()
+      permissionMode: this.pick.shownMode(), modelProvider: this.pick.provider, model: this.pick.pickedModel(), effort: this.pick.pickedEffort(),
+      serviceTier: this.speedShown() ? this.pick.pickedServiceTier() : null
     });
     this.busy = false;
     if (id !== null && this.pathStack !== null) this.pathStack.replacePathByName('chat', id);
@@ -384,6 +387,11 @@ struct NewPage {
 
   private noProjects(): boolean {
     return this.projects !== null && this.projects.length === 0;
+  }
+
+  // Codex's speed tier, which only a new conversation takes.
+  private speedShown(): boolean {
+    return !this.task() && this.pick.serviceTierChoices(this.session !== null && this.session.serviceTiersSupported()) !== null;
   }
 
   private sheetTitle(): string {
@@ -639,6 +647,11 @@ struct NewPage {
       if (this.pick.efforts().length > 0) {
         Chip({ icon: $r('sys.symbol.lightbulb'), label: say('chip_effort'), value: effortLabel(this.pick), maxWidth: this.rowWidth, onTap: () => {
           this.sheet = 'effort';
+        } })
+      }
+      if (this.speedShown()) {
+        Chip({ icon: $r('sys.symbol.bolt'), label: say('chip_speed'), value: serviceTierLabel(this.pick), maxWidth: this.rowWidth, onTap: () => {
+          this.sheet = 'service_tier';
         } })
       }
     }

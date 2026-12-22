@@ -34,6 +34,19 @@ describe('an agent\'s face', () => {
     expect(new Set(PALETTE.map((each) => each.id)).size).toBe(PALETTE.length)
   })
 
+  it('has office workers after the clay mascots, each a round face whose backdrop follows the colour', () => {
+    const people = MASCOTS.slice(DERIVED_MASCOTS)
+    expect(people.map((each) => each.id)).toContain('engineer')
+    expect(people.length).toBe(24)
+    for (const person of people) {
+      const coral = agentAvatarSvg(profile.id, { mascot: person.id, color: 'coral' })
+      expect(coral).toContain('<clipPath id="pc"><circle')
+      expect(agentAvatarSvg(profile.id, { mascot: person.id, color: 'sky' })).not.toBe(coral)
+    }
+    // Rerolling can land on one.
+    expect(rerolledAvatar(profile.id, undefined, () => 0.99).mascot).toBe(MASCOTS.at(-1)?.id)
+  })
+
   it('shows the face the user rerolled, and the one its id gives for ids this client does not know', () => {
     const picked = { mascot: 'frog', color: 'mint' }
     expect(agentAvatar(profile.id, picked)).toEqual(picked)

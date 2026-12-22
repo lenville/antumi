@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
+import { databaseSchemaChecks } from './database-schema'
 import { Rejection } from './rejection'
 import { SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
 
 const TASK_AUTO_RUN_MIGRATION = 'ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;'
 
 // Append-only: each entry upgrades PRAGMA user_version by one.
+// Backfills whose results are required belong in migrationDataChecks.
 export const MIGRATIONS = [
   `CREATE TABLE tasks (
      id TEXT PRIMARY KEY,
@@ -667,6 +669,7 @@ export const MIGRATIONS = [
   `ALTER TABLE task_calls ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
    CREATE INDEX idx_task_calls_unsettled ON task_calls(settled);`,
   `ALTER TABLE discussion_posts ADD COLUMN model_settings TEXT;`,
+  // The fork's own three come before upstream's from v0.23.2 on: databases already hold them here.
   // The stages an automatic fix's agent never reads: the analysis it was started from, which the
   // user never approved. Superseded by sealed_through below.
   `ALTER TABLE conversations ADD COLUMN sealed_stages INTEGER NOT NULL DEFAULT 0;`,
@@ -686,15 +689,46 @@ export const MIGRATIONS = [
      WHERE s.conversation_id = conversations.id AND (SELECT COUNT(*) FROM conversation_stages t WHERE t.conversation_id = s.conversation_id
        AND (t.started_at < s.started_at OR (t.started_at = s.started_at AND t.rowid <= s.rowid))) <= conversations.sealed_stages), 0))
    WHERE sealed_stages > 0
-     AND NOT EXISTS (SELECT 1 FROM conversation_stages r WHERE r.conversation_id = conversations.id AND r.rowid = conversations.sealed_stages);`
+     AND NOT EXISTS (SELECT 1 FROM conversation_stages r WHERE r.conversation_id = conversations.id AND r.rowid = conversations.sealed_stages);`,
+  `ALTER TABLE scheduled_runs ADD COLUMN limit_retired INTEGER NOT NULL DEFAULT 0;
+   CREATE INDEX scheduled_runs_retryable_limit ON scheduled_runs(json_extract(target, '$.conversationId'), created_at)
+     WHERE limit_retired = 0 AND status <> 'started'
+       AND (json_extract(target, '$.kind') = 'resume' OR json_type(target, '$.resumes') = 'object');`,
+  // The plugin a command was taken from (PluginChatCommands); null, the user's own.
+  `ALTER TABLE chat_commands ADD COLUMN plugin_id TEXT;`,
+  // The pins of a disabled plugin's commands, which come back with the plugin (ChatCommandStore.suspendPlugin).
+  `CREATE TABLE plugin_command_pins (plugin_id TEXT NOT NULL, name TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY (plugin_id, name));`,
+  // The plugin that created a task or opened a conversation (Task.plugin, Conversation.plugin), and
+  // each message a plugin sent, by the ref its user item and its turn are named after (PluginOrigins).
+  `ALTER TABLE tasks ADD COLUMN plugin_id TEXT;
+   ALTER TABLE conversations ADD COLUMN plugin_id TEXT;
+   CREATE TABLE plugin_messages (conversation_id TEXT NOT NULL, ref TEXT NOT NULL, plugin_id TEXT NOT NULL, at INTEGER NOT NULL,
+     PRIMARY KEY (conversation_id, ref));`,
+  // The plugin command a plugin's slash command runs instead of expanding its prompt (SavedChatCommand.run).
+  `ALTER TABLE chat_commands ADD COLUMN run TEXT;`,
+  // What a routine does with its completed runs (Routine.handoff, JSON): hand the result on to a
+  // named agent or team as a task (feature routine-handoff).
+  `ALTER TABLE routines ADD COLUMN handoff TEXT;`,
+  // A routine run's handoff state: 0 not registered, 1 registered when it settled well and awaiting
+  // its task, 2 handed on. Registered at settle time so turning a handoff on later misses old runs;
+  // the mark to 2 shares the task's transaction so one is never made twice or lost mid-create.
+  `ALTER TABLE scheduled_runs ADD COLUMN handed_off INTEGER NOT NULL DEFAULT 0;`
 ]
 
+
+const schema = databaseSchemaChecks(MIGRATIONS)
+const migrationDataChecks: Readonly<Record<number, { sql: string; description: string }>> = {
+  11: {
+    sql: 'SELECT 1 FROM conversations WHERE managed_workspace = 0 AND project_paths IS NOT json_array(workspace_path) LIMIT 1',
+    description: 'selected conversation projects were not backfilled'
+  }
+}
 
 const SELECT = `SELECT id, title, slug, details, status, agent, squad_id AS squadId, profile_id AS profileId,
   derived_from AS derivedFrom, abandon_reason AS abandonReason, source, source_snapshot AS sourceSnapshot, channel_source AS channelSource, images,
   awaiting_input AS awaitingInput, auto_run AS autoRun, plan, launch, attempts,
   source_investigation_conversation_id AS sourceInvestigationConversationId,
-  source_investigation_only AS sourceInvestigationOnly,
+  source_investigation_only AS sourceInvestigationOnly, plugin_id AS plugin,
   (SELECT id FROM conversations WHERE task_id = tasks.id ORDER BY created_at DESC LIMIT 1) AS conversationId,
   created_at AS createdAt, updated_at AS updatedAt FROM tasks`
 
@@ -711,7 +745,8 @@ const TaskRow = Task.omit({
   sourceInvestigationOnly: true,
   plan: true,
   launch: true,
-  attempts: true
+  attempts: true,
+  plugin: true
 }).extend({
   source: z.string().nullable(),
   sourceSnapshot: z.string().nullable(),
@@ -722,7 +757,8 @@ const TaskRow = Task.omit({
   sourceInvestigationOnly: z.number(),
   plan: z.string().nullable(),
   launch: z.string().nullable(),
-  attempts: z.string().nullable()
+  attempts: z.string().nullable(),
+  plugin: z.string().nullable()
 })
 const TaskImages = z.array(TaskImage)
 const TaskAttempts = z.array(TaskAttempt)
@@ -836,28 +872,42 @@ export class TaskStore {
     private readonly now: () => number = Date.now
   ) {
     this.db = new DatabaseSync(file)
-    this.db.exec('PRAGMA journal_mode = WAL')
-    this.db.exec('PRAGMA foreign_keys = ON')
-    this.migrate()
+    try {
+      this.db.exec('PRAGMA journal_mode = WAL')
+      this.db.exec('PRAGMA foreign_keys = ON')
+      this.migrate()
+    } catch (error) {
+      this.db.close()
+      throw error
+    }
   }
 
   private migrate(): void {
-    let version = Number(this.db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
-    // Parallel development builds used version 50 for either auto-run or session imports.
-    if (version === 50 && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_imports'").get()) {
-      this.transaction(() => {
+    const current = Number(this.db.prepare('PRAGMA user_version').get()?.user_version ?? 0)
+    if (current >= MIGRATIONS.length) {
+      schema.verify(this.db, MIGRATIONS.length, current)
+      return
+    }
+    this.transaction(() => {
+      let version = current
+      // Parallel builds used version 50 for either auto-run or session imports.
+      if (version === 50 && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_imports'").get()) {
         if (!this.db.prepare("SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'auto_run'").get()) {
           this.db.exec(TASK_AUTO_RUN_MIGRATION)
         }
-        this.db.exec('PRAGMA user_version = 51')
-      })
-      version = 51
-    }
-    MIGRATIONS.slice(version).forEach((sql, offset) => {
-      this.transaction(() => {
+        version = 51
+      }
+      for (const sql of MIGRATIONS.slice(version)) {
         this.db.exec(sql)
-        this.db.exec(`PRAGMA user_version = ${version + offset + 1}`)
-      })
+        version++
+        schema.verifyMigration(this.db, version, current)
+        const dataCheck = migrationDataChecks[version]
+        if (dataCheck && this.db.prepare(dataCheck.sql).get()) {
+          throw new Error(`Antumi database migration ${version} (user_version=${current}): ${dataCheck.description}`)
+        }
+      }
+      schema.verify(this.db, version, current)
+      this.db.exec(`PRAGMA user_version = ${version}`)
     })
   }
 
@@ -900,8 +950,9 @@ export class TaskStore {
         .all(ids)
         .map((row) => DependencyRow.parse(row))
     )
-    return rows.map((row) => ({
+    return rows.map(({ plugin, ...row }) => ({
       ...row,
+      ...(plugin ? { plugin } : {}),
       source: parseColumn(TaskSource, row.source, `source of task ${row.id}`),
       sourceSnapshot: parseColumn(SourceSnapshot, row.sourceSnapshot, `source snapshot of task ${row.id}`),
       channelSource: parseColumn(TaskChannelSource, row.channelSource, `channel source of task ${row.id}`),
@@ -974,12 +1025,13 @@ export class TaskStore {
     return this.many(`${SELECT} WHERE json_extract(channel_source, '$.channelId') = ? AND json_extract(channel_source, '$.tenant') = ? AND json_extract(channel_source, '$.place') = ? AND json_extract(channel_source, '$.messageId') = ?`, source.channelId, source.tenant, source.place, source.messageId)[0] ?? null
   }
 
-  create(title: string, initial: Pick<TaskPatch, 'details' | 'repos' | 'channelSource' | 'images' | 'agent' | 'squadId' | 'profileId' | 'source' | 'sourceSnapshot' | 'launch' | 'dependsOn'> = {}, link?: TaskCreationLink): Task {
+  // plugin: the plugin creating it (Task.plugin), kept for good.
+  create(title: string, initial: Pick<TaskPatch, 'details' | 'repos' | 'channelSource' | 'images' | 'agent' | 'squadId' | 'profileId' | 'source' | 'sourceSnapshot' | 'launch' | 'dependsOn'> & { plugin?: string } = {}, link?: TaskCreationLink): Task {
     const id = link?.id ?? randomUUID()
     const at = this.now()
     this.transaction(() => {
-      this.db.prepare(`INSERT INTO tasks (id, title, details, channel_source, status, created_at, updated_at, agent, squad_id, profile_id, images, source, source_snapshot, launch)
-        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, title, initial.details ?? '', initial.channelSource ? JSON.stringify(initial.channelSource) : null, at, at, initial.agent ?? null, initial.squadId ?? null, initial.profileId ?? null, JSON.stringify(initial.images ?? []), initial.source ? JSON.stringify(initial.source) : null, initial.sourceSnapshot ? JSON.stringify(initial.sourceSnapshot) : null, JSON.stringify(initial.launch ?? {}))
+      this.db.prepare(`INSERT INTO tasks (id, title, details, channel_source, status, created_at, updated_at, agent, squad_id, profile_id, images, source, source_snapshot, launch, plugin_id)
+        VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, title, initial.details ?? '', initial.channelSource ? JSON.stringify(initial.channelSource) : null, at, at, initial.agent ?? null, initial.squadId ?? null, initial.profileId ?? null, JSON.stringify(initial.images ?? []), initial.source ? JSON.stringify(initial.source) : null, initial.sourceSnapshot ? JSON.stringify(initial.sourceSnapshot) : null, JSON.stringify(initial.launch ?? {}), initial.plugin ?? null)
       for (const [position, repo] of (initial.repos ?? []).entries()) {
         this.db.prepare('INSERT INTO task_repos (task_id, position, path, worktree_path, branch, start_ref, is_reference) VALUES (?, ?, ?, ?, ?, ?, ?)')
           .run(id, position, repo.path, repo.worktreePath, repo.branch, repo.startRef, repo.reference ? 1 : 0)

@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
-import {
+import { leadsSquad, workspaceReadOnlyFor,
   AGENT_KINDS,
   agentInstructionDelivery,
   codingRulesBudget,
@@ -117,7 +117,7 @@ export class CodingRuleService {
   }
 
   workModeOf(conversation: Conversation, stage?: Pick<ConversationStage, 'planOnly'>): 'develop' | 'readOnly' {
-    if (stage?.planOnly || conversation.planOnly || conversation.workspaceReadOnly || conversation.profile?.capability === 'readOnly') {
+    if (stage?.planOnly || conversation.planOnly || workspaceReadOnlyFor(conversation) || (conversation.profile?.capability === 'readOnly' && !leadsSquad(conversation))) {
       return 'readOnly'
     }
     return 'develop'

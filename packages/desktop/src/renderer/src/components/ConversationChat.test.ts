@@ -10,7 +10,7 @@ import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { ConversationChat } from './ConversationChat'
 import { dismissConversationFailure, resetDismissedPetFailures } from '../pet-dismissed-failures'
-import { readOnlySurface } from './chat-surface'
+import { conversationSurface, readOnlySurface } from './chat-surface'
 import { ManagedComposer } from './ManagedComposer'
 
 vi.hoisted(() => {
@@ -41,6 +41,17 @@ beforeEach(() => {
   useInitialMessages.setState({}, true)
   useChatDeliveries.setState({}, true)
   resetDismissedPetFailures()
+})
+
+it('offers copy without a turn time or fork on a background reply', () => {
+  const reply: ChatItem = { kind: 'assistant', id: 'background:assistant:1', stageId: 'first', at: 2, revision: 1, text: '后台结果', streaming: false }
+  useChat.setState({ [conversation.id]: { items: [reply], before: null } }, true)
+  const surface = conversationSurface(conversation, null, () => {})
+  const html = renderToStaticMarkup(createElement(ConversationChat, { conversation, surface }))
+  expect(html).toContain('后台结果')
+  expect(html).toContain('class="copy-button"')
+  expect(html).not.toContain('fork-button')
+  expect(html).not.toContain('chat-message-time')
 })
 
 describe('a conversation locked down for a chat platform', () => {
@@ -248,6 +259,26 @@ describe('turn performance metrics (TTFB & TPS)', () => {
     expect(html).not.toContain('data-details')
   })
 
+  it('leaves "完成" out of a reply’s action bar and keeps every metric in the request list, wording only a turn that went wrong', () => {
+    const turn = (state: 'completed' | 'failed'): ChatItem => ({
+      kind: 'turn', id: 'turn:t', stageId: 'first', revision: 0, at: 3, state, error: state === 'failed' ? '出错了' : null, durationMs: 92_000,
+      usage: { input: 751_000, output: 6600 },
+      requests: [
+        { startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 84 },
+        { startedAt: 3500, firstTextAt: 3920, streamEndedAt: 4920, outputTokens: 50 }
+      ]
+    })
+    const done: ChatItem[] = [message('u:t', '你好'), { kind: 'assistant', id: 'a:t', stageId: 'first', revision: 0, at: 2, text: '你好！', streaming: false }, turn('completed')]
+    useChat.setState({ [conversation.id]: { items: done, before: null } }, true)
+    const html = render()
+    expect(html).not.toContain('完成')
+    expect(html).toContain('1 分 32 秒')
+    expect(html).toContain('data-collapsible="true"')
+
+    useChat.setState({ [conversation.id]: { items: [...done.slice(0, 2), turn('failed')], before: null } }, true)
+    expect(render()).toContain('失败')
+  })
+
   it('renders multi-request trigger in turn changes rollup and omits metrics in compact helper variant', () => {
     const items: ChatItem[] = [
       message('u:2', '修改文件'),
@@ -300,6 +331,82 @@ describe('turn performance metrics (TTFB & TPS)', () => {
     expect(partialHtml).toContain('首字耗时 1.3 秒')
     expect(partialHtml).toContain('正文输出速度 暂无测速数据')
     expect(partialHtml).not.toContain('0.0 tokens/s')
+  })
+
+  it('says nothing about a turn’s average speed where no request recorded a writing time, however long it was open', () => {
+    const items: ChatItem[] = [
+      message('u:slow', '写个长回复'),
+      {
+        kind: 'turn', id: 'turn:slow', stageId: 'first', revision: 0, at: 3, state: 'completed', error: null,
+        durationMs: 759_000,
+        usage: { input: 10_400_000, output: 46_000 },
+        requests: Array.from({ length: 77 }, (_unused, index) => ({
+          startedAt: index * 10_000, firstTextAt: null, streamEndedAt: null, outputTokens: null,
+          tpsUnavailable: 'mixed-with-tools' as const
+        }))
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items, before: null } }, true)
+    const html = render()
+    // Not 46 000 over the 759s the turn was open: waiting on a first token, running a tool and waiting on an
+    // approval are all of that, and none of it is a request that recorded when it wrote.
+    expect(html).not.toContain('平均输出速度')
+    expect(html).toContain('正文输出速度 暂无测速数据')
+    expect(html).toContain('0/77 次可测速')
+
+    const compactHtml = renderToStaticMarkup(createElement(ConversationChat, { conversation, variant: 'compact' }))
+    expect(compactHtml).not.toContain('平均输出速度')
+  })
+
+  it('averages a turn over the time its requests spent writing, thinking included, not over the time it was open', () => {
+    const items: ChatItem[] = [
+      message('u:writing', '写个长回复'),
+      { kind: 'assistant', id: 'a:writing', stageId: 'first', revision: 0, at: 2, text: '回复', streaming: false },
+      {
+        kind: 'turn', id: 'turn:writing', stageId: 'first', revision: 0, at: 3, state: 'completed', error: null,
+        durationMs: 759_000,
+        usage: { input: 900_000, output: 92 },
+        requests: [{ startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 21, reportedOutputTokens: 92, generationMs: 1350 }]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items, before: null } }, true)
+    const html = render()
+    // 92 tokens over the 1350ms the request spent writing, thought at 1300 and last word at 2650: the
+    // 757s before that and after it were waiting on a first token, running a tool or waiting on an approval.
+    expect(html).toContain('平均输出速度 68.1 tokens/s')
+    // The text on its own was written faster than the thought before it, so the average is not that.
+    expect(html).toContain('正文输出速度 21.0 tokens/s')
+
+    const compactHtml = renderToStaticMarkup(createElement(ConversationChat, { conversation, variant: 'compact' }))
+    expect(compactHtml).not.toContain('平均输出速度')
+  })
+
+  it('has no average speed from a usage total alone, without a request that recorded a writing time', () => {
+    const unseparable: ChatItem[] = [
+      message('u:total', '总量用量'),
+      { kind: 'assistant', id: 'a:total', stageId: 'first', revision: 0, at: 2, text: '回复', streaming: false },
+      {
+        kind: 'turn', id: 'turn:total', stageId: 'first', revision: 0, at: 3, state: 'completed', error: null, durationMs: 2000,
+        usage: { total: 120 },
+        requests: [{ startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 84 }]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items: unseparable, before: null } }, true)
+    // A total over the time a turn was open counts waiting on a first token, running a tool and waiting on an
+    // approval as writing, so an average divides what a request said it wrote by the time it spent writing.
+    expect(render()).not.toContain('平均输出速度')
+
+    const undated: ChatItem[] = [
+      message('u:undated', '无时长'),
+      { kind: 'assistant', id: 'a:undated', stageId: 'first', revision: 0, at: 2, text: '回复', streaming: false },
+      {
+        kind: 'turn', id: 'turn:undated', stageId: 'first', revision: 0, at: 3, state: 'completed', error: null, durationMs: null,
+        usage: { input: 100, output: 50 },
+        requests: [{ startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 84 }]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items: undated, before: null } }, true)
+    expect(render()).not.toContain('平均输出速度')
   })
 
   it('omits TTFB on TPS-only agents (Codex) and hides the entire row on agents without usage metrics (Cursor)', () => {

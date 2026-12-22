@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect } from 'react'
 import { RpcError, memoryCapacity, memoryUse, type AgentCall, type AgentMemory, type ChatItem, type Conversation, type MemoryScope, type RpcConnection } from '@antumi/protocol'
 import { changeAgentMemories, useAgentMemorySupported, useCore, watchAgentMemories, type AgentMemoryList } from './core-store'
-import { getLocale, t } from './i18n'
+import { getLanguage, t } from './i18n'
 import { reasonText } from './labels'
 import { memoryNoteProfile, memoryWrite, type MemoryStanding } from './memory-tool-presentation'
 
@@ -111,7 +111,7 @@ export function memoryNearlyFull(group: Pick<MemoryGroup, 'used' | 'capacity'>):
 }
 
 export function memoryCount(count: number): string {
-  return count.toLocaleString(getLocale())
+  return count.toLocaleString(getLanguage())
 }
 
 // What a delegation left in its agent's memory, in use and still waiting: null when nothing.

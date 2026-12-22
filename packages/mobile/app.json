@@ -3,12 +3,12 @@
     "name": "Antumi",
     "slug": "antumi",
     "scheme": "antumi",
-    "version": "0.2.0",
+    "version": "0.2.4",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "app.antumi.mobile",
-      "versionCode": 18,
+      "versionCode": 22,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.USE_BIOMETRIC"
@@ -22,7 +22,7 @@
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#2DBEC2"
+        "backgroundColor": "#FFFFFF"
       },
       "softwareKeyboardLayoutMode": "resize"
     },
@@ -80,7 +80,7 @@
           "image": "./assets/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#2DBEC2"
+          "backgroundColor": "#FFFFFF"
         }
       ]
     ],

@@ -32,6 +32,15 @@ function firstTokens(item: Record<string, unknown>, fields: readonly string[]): 
   return null
 }
 
+// The reasoning levels a model takes, as models.dev lists them beside its other capabilities.
+// One with a space inside could not survive the settings table, which splits on spaces.
+function effortsOf(item: Record<string, unknown>): string[] {
+  const effort = record(record(item.capabilities)?.reasoning)?.effort
+  if (!Array.isArray(effort)) return []
+  const found = effort.flatMap((entry) => typeof entry === 'string' && /^\S{1,40}$/.test(entry.trim()) ? [entry.trim()] : [])
+  return [...new Set(found)].slice(0, 10)
+}
+
 // One model as an endpoint lists it; null where it has no usable id.
 export function listedModel(value: unknown, wire: ProviderWire): ProviderModel | null {
   const item = record(value)
@@ -40,12 +49,15 @@ export function listedModel(value: unknown, wire: ProviderWire): ProviderModel |
   if (!item || !id || id.length > 200) return null
   const named = (wire === 'gemini' ? [item.display_name, item.displayName] : [item.display_name, item.displayName, item.name]).find((name) => typeof name === 'string' && name.trim() && name.trim() !== id)
   const label = typeof named === 'string' ? named.trim().slice(0, 200) : null
+  // models.dev, and the lists shaped like it (OpenCode's own among them), keep both halves of a
+  // model's budget together under `limit`.
+  const limits = record(item.limit)
   // Anthropic's max_tokens is what a reply may take; elsewhere it is used for either.
-  const output = firstTokens(item, OUTPUT_FIELDS) ?? tokens(record(item.top_provider)?.max_completion_tokens) ?? (wire === 'anthropic' ? tokens(item.max_tokens) : null)
+  const output = firstTokens(item, OUTPUT_FIELDS) ?? tokens(record(item.top_provider)?.max_completion_tokens) ?? tokens(limits?.output) ?? (wire === 'anthropic' ? tokens(item.max_tokens) : null)
   // OpenRouter and others name what a model reads; a list that does not leaves it unknown.
   const inputs = [record(item.architecture)?.input_modalities, item.input_modalities, record(item.modalities)?.input].find(Array.isArray)
-  const images = Array.isArray(inputs) && inputs.includes('image')
-  return { id, label, contextWindow: firstTokens(item, CONTEXT_FIELDS) ?? tokens(record(item.top_provider)?.context_length), maxOutput: output, efforts: [], ...(images ? { images: true } : {}) }
+  const images = Array.isArray(inputs) && inputs.some((entry) => entry === 'image' || (typeof entry === 'string' && entry.startsWith('image/')))
+  return { id, label, contextWindow: firstTokens(item, CONTEXT_FIELDS) ?? tokens(record(item.top_provider)?.context_length) ?? tokens(limits?.context), maxOutput: output, efforts: effortsOf(item), ...(images ? { images: true } : {}) }
 }
 
 function listings(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini'>, apiKey: string, own: Readonly<Record<string, string>>): Listing[] {
@@ -134,7 +146,7 @@ function merged(lists: ProviderModel[][]): ProviderModel[] {
   for (const model of lists.flat()) {
     const known = byId.get(model.id)
     byId.set(model.id, known
-      ? { ...known, label: known.label ?? model.label, contextWindow: known.contextWindow ?? model.contextWindow, maxOutput: known.maxOutput ?? model.maxOutput, ...(known.images || model.images ? { images: true } : {}) }
+      ? { ...known, label: known.label ?? model.label, contextWindow: known.contextWindow ?? model.contextWindow, maxOutput: known.maxOutput ?? model.maxOutput, efforts: known.efforts.length ? known.efforts : model.efforts, ...(known.images || model.images ? { images: true } : {}) }
       : model)
   }
   return [...byId.values()]

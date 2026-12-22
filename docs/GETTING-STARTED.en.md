@@ -12,6 +12,17 @@ Open [**Settings → External agents**](antumi:settings/agents) to check install
 - Listed under **Available to install**: click **Install in terminal**, or run the install command yourself, then click **Scan again**.
 - To use a model provider: configure a compatible provider as described below. If it is already configured in the agent itself, follow the setup check's confirmation prompt.
 
+### Without Git
+
+Without Git you can still chat with agents and let them edit files; a task on a single project edits the folder in place. These need Git (the install command is in [Settings → Updates](antumi:settings/about)), and the project must be a Git repository:
+
+- a new worktree, a team workspace, and a separate workspace for a delegation;
+- a task on several projects;
+- the Git panel (changes, commits) and creating a PR;
+- the skills library: installing and importing skills.
+
+Without Git, Antumi keeps no copy of a file from before it was changed: to be able to go back, install Git or ask the agent to back up first. When two conversations edit the same folder at once, the later write wins.
+
 ### Projects and agents live in WSL (Windows)
 
 If you work inside WSL and your agents are installed only in the distro, run Antumi's backend there too: open **Settings → Workspace → Runtime location** (there only in the installed app on Windows), choose that distro under Switch location, and Antumi restarts. From then on, choosing a project shows the distro's folders, and Antumi uses the git and agents inside it.
@@ -48,10 +59,10 @@ Antigravity authorizes your Google account in the browser, with progress in the 
 
 **Optional,** to import tasks from GitHub, Jira, Linear or ZenTao.
 
-![Settings → Plugins → Recommended plugins](assets/guide/plugins.en.png)
+![Settings → Plugins → Plugin market](assets/guide/plugins.en.png)
 
 1. In [**Settings → Plugins**](antumi:settings/plugins), click **Install plugin**.
-2. Open **Settings → Integrations → the source's name**, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
+2. Open **Settings → Task sources** and expand the source, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
 3. In **Inbox** in the sidebar, click **Sync now**, then **Import task** on an issue.
 
 | Source | What you need |
@@ -61,7 +72,7 @@ Antigravity authorizes your Google account in the browser, with progress in the 
 | Linear | Personal API key |
 | ZenTao | RESTful API v1 URL (such as `https://zentao.company.com/zentao/api.php/v1`), token and product ID |
 
-For a platform outside the recommendations, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [plugin development guide](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md).
+For a platform not in the plugin market, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [plugin development guide](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md).
 
 ## On your phone
 
@@ -170,6 +181,12 @@ Look up these features when the relevant situation comes up.
 
 Out of quota, or want another agent to carry on? Click the agent's name at the bottom left of the input box, pick another, add a note and click **Hand off**. The new agent gets the chat history and keeps working in the same folder.
 
+### Change a team member's model
+
+In the task's **Team** panel, click **Change model** under the lead or another member. If they are working or waiting for your answer, wait for the assignment to end. You can also click **Stop team**, which interrupts active and queued work for the whole team.
+
+The lead uses the new model for the next message or member result. Other members use it on their next assignment or when you click **Retry**. For a paused team, click **Resume team**. The change applies only to this run. The branch, working folder, roles, permissions and team defaults stay the same.
+
 ### Add a project to a conversation
 
 If you started chatting without a project, wait until the current turn ends, then choose **Add project…** above the message input and confirm the folder. The chat keeps its history and the next turn runs in the project folder. Existing files stay in the original folder, whose path appears in the confirmation.
@@ -224,6 +241,10 @@ Select part of a reply and right-click:
 | Setting | Where |
 |---|---|
 | Language to translate into, auto-translate, model used for translation | [**Settings → Conversations**](antumi:settings/conversation) |
+
+You can open the helper without a selection too: right-click in the chat → **Open helper**, or press ⌘I (Ctrl+I on Windows and Linux; change it in [**Settings → Shortcuts**](antumi:settings/keyboard-shortcuts)), and press it again to put it away. The **Helper** tab in the inspector opens it as well.
+
+Before your first message to the helper, you can tick **Include main conversation** under its input: the helper reads the main conversation's recent messages before answering. The main conversation is not affected, but this uses more quota. Leave it unticked and the helper sees only what you send it, as before.
 
 ### Also worth knowing
 

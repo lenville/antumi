@@ -1,5 +1,4 @@
-import { promises as dns } from 'node:dns'
-import { request } from 'node:https'
+import { publicPost } from './public-post'
 import { isIP } from 'node:net'
 import { publicAddressesSupported, publicNetworkAddress } from './public-network-address'
 import { OFFLINE_BATCH_MAX, offlineRound, offlineTicket, type OfflineReceipt } from './bridge-protocol'
@@ -10,7 +9,6 @@ const AUTHORIZATION_MS = 12 * 60 * 60_000
 const MAX_BATCHES = 1024
 const MAX_RECEIPTS = 1024
 const MAX_REQUESTS = 32
-const PUSH_TIMEOUT_MS = 10_000
 
 export type OfflineLetter = { ticket: string; endpoint: string; authorization: string; body: string; expiresAt: number }
 
@@ -53,38 +51,12 @@ export function readOfflineArm(raw: unknown, now: number): { round: number; lett
 export async function postOfflinePush(letter: OfflineLetter, stopped: () => boolean): Promise<boolean | null> {
   const url = offlinePushUrl(letter.endpoint)
   if (!url) return false
-  const hostname = url.hostname.replace(/^\[|\]$/g, '')
-  const start = Date.now()
-  const family = isIP(hostname)
-  const addresses = family ? [{ address: hostname, family }] : await new Promise<{ address: string; family: number }[]>((resolve) => {
-    const timeout = setTimeout(() => resolve([]), PUSH_TIMEOUT_MS)
-    timeout.unref()
-    void dns.lookup(hostname, { all: true }).then(resolve, () => resolve([])).finally(() => clearTimeout(timeout))
+  const result = await publicPost(url, Buffer.from(letter.body, 'base64'), {
+    stopped: () => stopped() || letter.expiresAt <= Date.now(),
+    headers: { Authorization: letter.authorization, 'Content-Encoding': 'aes128gcm',
+      'Content-Type': 'application/octet-stream', TTL: OFFLINE_PUSH_TTL }
   })
-  const address = addresses.find((entry) => publicNetworkAddress(entry.address))
-  const timeLeft = PUSH_TIMEOUT_MS - (Date.now() - start)
-  if (stopped() || !address || timeLeft <= 0 || letter.expiresAt <= Date.now()) return false
-  const body = Buffer.from(letter.body, 'base64')
-  return new Promise((resolve) => {
-    // Use the checked address while TLS authenticates the endpoint's hostname.
-    const outgoing = request(url, {
-      method: 'POST', agent: false, family: address.family,
-      lookup: (_host, _options, done) => done(null, address.address, address.family),
-      headers: { Authorization: letter.authorization, 'Content-Encoding': 'aes128gcm',
-        'Content-Type': 'application/octet-stream', 'Content-Length': body.length, TTL: OFFLINE_PUSH_TTL }
-    }, (response) => {
-      clearTimeout(timer)
-      response.destroy()
-      resolve((response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) < 300)
-    })
-    const timer = setTimeout(() => outgoing.destroy(), timeLeft)
-    timer.unref()
-    outgoing.on('error', () => {
-      clearTimeout(timer)
-      resolve(null)
-    })
-    outgoing.end(body)
-  })
+  return result && result.status >= 200 && result.status < 300
 }
 
 type Batch = {

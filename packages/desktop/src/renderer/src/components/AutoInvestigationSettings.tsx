@@ -1,23 +1,23 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState } from 'react'
-import { AgentKind, AutoInvestigationConfig, ChatPermissionMode, DEFAULT_INVESTIGATION_PROMPT, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, agentSupportsReadOnly, checkHubProfile, type AgentProfile, type AutoInvestigationInfo, type AutoInvestigationRun } from '@antumi/protocol'
-import { t, getLocale } from '../i18n'
+import { AgentKind, AutoInvestigationConfig, ChatPermissionMode, DEFAULT_INVESTIGATION_PROMPT, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, agentSupportsReadOnly, checkHubProfile, checkHubSquad, hubLeader, type Squad, type AgentProfile, type AutoInvestigationInfo, type AutoInvestigationRun } from '@antumi/protocol'
+import { getLanguage, getLocale, t } from '../i18n'
 import { perform, selectConversation, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { agentLabel } from '../labels'
-import { resolveModel, useProviderCatalog } from '../agent-models'
-import { AgentModelPicker } from './AgentModelPicker'
+import { resolveSquadRoster } from '../squads'
+import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalog } from '../agent-models'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { effortLabel, modeLabel, modeOptions, modeTone, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { setPreference, usePreferences } from '../preferences'
-import { ProviderPicker } from './ProviderPicker'
 import { SettingsRow, Toggle } from './SettingsControls'
 import { AnalysisStop, SourceFixStatus } from './SourceFixStatus'
 import { AnalysisQuestion } from './SourceQuestion'
 import { sourceRunStopText } from '../source-run-stop'
-import { AgentIcon, BoltIcon, ChevronRightIcon, CloseIcon } from './icons'
+import { AgentIcon, BoltIcon, ChevronRightIcon, CloseIcon, SquadIcon } from './icons'
 import { AgentAvatar } from './AgentAvatar'
 import { bareHubRunMode, hubChoices, hubRunMode, withCoordinator, type CoordinatorChoice } from '../source-hub'
 
@@ -25,7 +25,7 @@ const REASONS = {
   'daily-limit': 'AutoInvestigation.dailyLimitReached', 'agent-capacity': 'AutoInvestigation.capacity',
   'agent-unavailable': 'AutoInvestigation.agentUnavailable', 'model-provider-unavailable': 'AutoInvestigation.providerUnavailable',
   'agent-read-only-unsupported': 'AutoInvestigation.agentReadOnlyUnsupported',
-  'quota-exhausted': 'AutoInvestigation.quota', 'delivery-uncertain': 'AutoInvestigation.uncertain',
+  'quota-exhausted': 'AutoInvestigation.quota', 'rate-limited': 'AutoInvestigation.rateLimited', 'delivery-uncertain': 'AutoInvestigation.uncertain',
   'storage-failed': 'AutoInvestigation.storageFailed', 'user-input': 'AutoInvestigation.userInput',
   'already-handled': 'AutoInvestigation.alreadyHandled', 'conversation-deleted': 'AutoInvestigation.deleted',
   'agent-exited': 'AutoInvestigation.exited', 'user-stopped': 'AutoInvestigation.stopped'
@@ -38,7 +38,7 @@ export function autoInvestigationReason(reason: string | null, message: string |
 }
 // A run waiting on a reply on its issue says so, not that it needs the user.
 export const autoInvestigationStatus = (status: AutoInvestigationRun['status'], reason: string | null = null) =>
-  status === 'waiting-user' && reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.awaitingReply') : t(`AutoInvestigation.${status}`)
+  status === 'waiting-user' && reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.awaitingReply') : t(`AutoInvestigation.status.${status}`)
 
 export function AutoInvestigationSummary({ info }: { info: AutoInvestigationInfo }) {
   const { config, summary } = info
@@ -47,7 +47,7 @@ export function AutoInvestigationSummary({ info }: { info: AutoInvestigationInfo
   return <div className="auto-investigation-summary" role="status">
     <span>{t('AutoInvestigation.today', { count: summary.today, limit: config.dailyLimit, queued: summary.queued })}</span>
     {!summary.baselineReady && <span>{t('AutoInvestigation.baseline')}</span>}
-    {reason && <span>{reason}{summary.reason === 'daily-limit' ? ` · ${new Date(summary.resetsAt).toLocaleString(getLocale())}` : ''}</span>}
+    {reason && <span>{reason}{summary.reason === 'daily-limit' ? ` · ${new Date(summary.resetsAt).toLocaleString(getLanguage())}` : ''}</span>}
     {summary.possiblyTruncated && <span>{t('AutoInvestigation.truncated')}</span>}
   </div>
 }
@@ -103,7 +103,7 @@ export function AutoInvestigationHistory({ provider, instance, onClose }: { prov
       {error && <p role="alert">{error}<SupportActions error={error} /> <button type="button" className="link-button" onClick={() => void load()}>{t('AutoInvestigation.retry')}</button></p>}
       {items.length === 0 && !busy && !error && <p className="muted">{t('AutoInvestigation.empty')}</p>}
       {items.map((item) => <article key={item.id} className="auto-investigation-record">
-        <div><a href={item.url} target="_blank" rel="noreferrer">{item.key}</a><span className="muted">{autoInvestigationStatus(item.status, item.reason)}</span><time className="muted">{new Date(item.createdAt).toLocaleString(getLocale())}</time></div>
+        <div><a href={item.url} target="_blank" rel="noreferrer">{item.key}</a><span className="muted">{autoInvestigationStatus(item.status, item.reason)}</span><time className="muted">{new Date(item.createdAt).toLocaleString(getLanguage())}</time></div>
         <strong>{item.title}</strong>
         {item.fix && <SourceFixStatus info={item.fix} runId={item.id} onContinued={replace} />}
         {item.reason === SOURCE_RUN_STOPPED && item.status === 'waiting-user' ? <AnalysisStop run={item} onContinued={replace} />
@@ -124,20 +124,19 @@ export function AutoInvestigationHistory({ provider, instance, onClose }: { prov
 type CoordinatorConfig = CoordinatorChoice
 
 const PROFILE = 'profile:'
+const SQUAD = 'squad:'
 // No mode picked: a hub run as a saved agent goes by the agent's, a bare one only reads.
 const AGENT_MODE = ''
 
-// The saved agents the hub can run as, by name; none where core does not know of it.
-function useHubProfiles(): AgentProfile[] | null {
-  const supported = useCore((state) => state.rpc?.features.includes('source-profiles') ?? false)
-  const profiles = useCore((state) => state.agentProfiles)
-  return supported ? Object.values(profiles) : null
+function teamLabel(squad: Squad): string {
+  return t('AutoInvestigation.team', { team: squad.name, leader: hubLeader(squad).name })
 }
 
-function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermissions, configuredPermissions, onChange, onClose, onApply }: {
+function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restrictPermissions, configuredPermissions, onChange, onClose, onApply }: {
   choice: CoordinatorConfig
   installed: readonly AgentKind[]
   profiles: readonly AgentProfile[] | null
+  squads: readonly Squad[] | null
   catalog: ReturnType<typeof useProviderCatalog>
   restrictPermissions: boolean
   configuredPermissions: boolean
@@ -148,6 +147,7 @@ function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermi
   const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const providerChanged = useRef(false)
+  const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const backend = useAgentBackend(choice.agent)
   useOccludesBrowser()
   useEffect(() => {
@@ -157,8 +157,11 @@ function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermi
   }, [])
   const { agent } = choice
   const profile = choice.profileId ? profiles?.find((each) => each.id === choice.profileId) ?? null : null
+  const squad = squads?.find((each) => each.id === choice.squadId)
+  const unavailable = Boolean(choice.squadId && (!squad || checkHubSquad(squad)))
+  const bare = !choice.squadId && !profile
   const descriptor = agent ? agentDescriptor(agent) : null
-  const available = agent ? startModes(agent, resolveModel(catalog, choice).model, backend) : []
+  const available = agent ? startModes(agent, resolveModel(catalog, resolveEffectiveModelChoice(choice, agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog))).model, backend) : []
   const modes = restrictPermissions ? available.filter((mode) => mode === descriptor?.readOnlyMode || mode === descriptor?.discussionMode) : available
   const configuredMode = descriptor ? bareHubRunMode(choice.permissionMode, descriptor.discussionMode, configuredPermissions) : choice.permissionMode
   const mode = restrictPermissions && !modes.some((mode) => mode === configuredMode) ? descriptor?.readOnlyMode : configuredMode
@@ -166,7 +169,7 @@ function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermi
   return <dialog ref={dialog} className="modal source-coordinator-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close() }}>
     <form className="modal-body" onSubmit={(event) => {
       event.preventDefault()
-      if (!agent) return
+      if (!agent || unavailable) return
       if (providerChanged.current) setPreference('defaultProviders', { ...usePreferences.getState().defaultProviders, [agent]: choice.modelProvider ?? null })
       dialog.current?.close()
       onApply()
@@ -175,37 +178,47 @@ function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermi
       <div className="source-coordinator-fields">
         <div className="modal-field">
           <span className="modal-label">{t('SourceFix.coordinator')}</span>
-          <ChatPicker size="field" placement="below" label={t('SourceFix.coordinator')} placeholder={t('AutoInvestigation.chooseAgent')} value={choice.profileId ? `${PROFILE}${choice.profileId}` : agent ?? ''} options={[
+          <ChatPicker size="field" placement="below" label={t('SourceFix.coordinator')} placeholder={t(unavailable ? 'AutoInvestigation.teamUnavailable' : 'AutoInvestigation.chooseAgent')}
+            value={choice.squadId ? `${SQUAD}${choice.squadId}` : choice.profileId ? `${PROFILE}${choice.profileId}` : agent ?? ''} options={[
+            ...(squads ?? []).map((each) => ({
+              value: `${SQUAD}${each.id}`, label: teamLabel(each), icon: <SquadIcon />, disabled: !!checkHubSquad(each),
+              description: checkHubSquad(each) ? t('AutoInvestigation.teamUnavailable') : [t('Squads.developmentSquads'), agentLabel(hubLeader(each).agent)].join(' · ')
+            })),
             ...hubChoices(profiles ?? [], choice.profileId).map((each) => ({
               value: `${PROFILE}${each.id}`, label: each.name, icon: <AgentAvatar id={each.id} />,
               description: t('RoutineEditor.savedAgentOn', { agent: agentLabel(each.agent) }) + (checkHubProfile(each) === null ? '' : t('AutoInvestigation.profileUnavailable'))
             })),
-            ...[...new Set([...installed, ...(agent && !choice.profileId ? [agent] : [])])].map((item) => ({ value: item, label: agentLabel(item), icon: <AgentIcon agent={item} /> }))
+            ...[...new Set([...installed, ...(agent && bare ? [agent] : [])])].map((item) => ({ value: item, label: agentLabel(item), icon: <AgentIcon agent={item} /> }))
           ]} onChange={(value) => {
+            if (value.startsWith(SQUAD)) {
+              const picked = squads?.find((each) => `${SQUAD}${each.id}` === value)
+              if (!picked) return
+              providerChanged.current = false
+              onChange({ agent: hubLeader(picked).agent, squadId: picked.id, profileId: null })
+              return
+            }
             if (value.startsWith(PROFILE)) {
               const picked = profiles?.find((each) => `${PROFILE}${each.id}` === value)
               if (!picked || picked.id === choice.profileId) return
               providerChanged.current = false
-              onChange({ agent: picked.agent, profileId: picked.id })
+              onChange({ agent: picked.agent, profileId: picked.id, ...(squads ? { squadId: null } : {}) })
               return
             }
             const next = AgentKind.safeParse(value)
-            if (!next.success || (next.data === agent && !choice.profileId)) return
+            if (!next.success || (next.data === agent && bare)) return
             providerChanged.current = false
-            onChange({ agent: next.data, modelProvider: usePreferences.getState().defaultProviders[next.data] ?? undefined, ...(profiles ? { profileId: null } : {}) })
+            onChange({ agent: next.data, modelProvider: usePreferences.getState().defaultProviders[next.data] ?? undefined, ...(profiles ? { profileId: null } : {}), ...(squads ? { squadId: null } : {}) })
           }} />
         </div>
-        {!profile && agent && descriptor && descriptor.capabilities.modelProviders.length > 0 && <div className="modal-field">
-          <span className="modal-label">{t('ProviderPicker.provider')}</span>
-          <ProviderPicker size="field" placement="below" agent={agent} value={choice.modelProvider ?? null} remember={false} onChange={(value) => {
-            if (value === (choice.modelProvider ?? null)) return
-            providerChanged.current = true
-            onChange({ ...choice, modelProvider: value ?? undefined, model: undefined, effort: undefined })
-          }} />
-        </div>}
-        {!profile && agent && <div className="modal-field">
-          <span className="modal-label">{t('AgentModelPicker.model')}</span>
-          <AgentModelPicker size="field" catalog={catalog} choice={choice} onChange={(model) => onChange({ ...choice, model: model.model, effort: model.effort })} />
+        {bare && agent && <div className="modal-field">
+          <span className="modal-label">{t(descriptor && descriptor.capabilities.modelProviders.length > 0 ? 'ProfileEditor.route' : 'AgentModelPicker.model')}</span>
+          <AgentRoutePicker size="field" agent={agent} catalog={catalog} choice={choice} defaultSelection={agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog)} modelProvider={choice.modelProvider ?? null} remember={false}
+            onProvider={(value) => {
+              if (value === (choice.modelProvider ?? null)) return
+              providerChanged.current = true
+              onChange({ ...choice, modelProvider: value ?? undefined, model: undefined, effort: undefined })
+            }}
+            onChange={(model) => onChange({ ...choice, model: model.model, effort: model.effort })} />
         </div>}
         {profile && agent && profile.capability === 'develop' && <div className="modal-field">
           <span className="modal-label">{t('ChatHandoff.permissionMode')}</span>
@@ -215,7 +228,7 @@ function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermi
               onChange({ ...choice, permissionMode: next.success ? next.data : undefined })
             }} />
         </div>}
-        {!profile && agent && (mode || configuredPermissions) && <div className="modal-field">
+        {bare && agent && (mode || configuredPermissions) && <div className="modal-field">
           <span className="modal-label">{t('ChatHandoff.permissionMode')}</span>
           <ChatPicker size="field" placement="below" label={t('ChatHandoff.permissionMode')} placeholder={t('ChatHandoff.permissionMode')} value={mode ?? AGENT_MODE}
             options={[
@@ -228,9 +241,10 @@ function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermi
             }} />
         </div>}
       </div>
-      {profile ? <p className="settings-field-hint">{t(profile.capability === 'develop' ? 'AutoInvestigation.profileModeHint' : 'AutoInvestigation.profileReadsHint')}</p>
+      {choice.squadId ? <p className="settings-field-hint">{t(unavailable ? 'AutoInvestigation.teamUnavailable' : 'AutoInvestigation.teamHint')}</p>
+        : profile ? <p className="settings-field-hint">{t(profile.capability === 'develop' ? 'AutoInvestigation.profileModeHint' : 'AutoInvestigation.profileReadsHint')}</p>
         : agent && <p className="settings-field-hint">{t(configuredPermissions ? 'AutoInvestigation.configuredModeHint' : restrictPermissions ? 'AutoInvestigation.readOnlyHint' : 'AutoInvestigation.modeHint')}</p>}
-      <footer className="modal-footer"><button type="button" className="button ghost" onClick={close}>{t('ChatCommandSettings.cancel')}</button><button type="submit" className="button primary" disabled={!agent}>{t('SourceAutomation.applyCoordinator')}</button></footer>
+      <footer className="modal-footer"><button type="button" className="button ghost" onClick={close}>{t('ChatCommandSettings.cancel')}</button><button type="submit" className="button primary" disabled={!agent || unavailable}>{t('SourceAutomation.applyCoordinator')}</button></footer>
     </form>
   </dialog>
 }
@@ -242,14 +256,19 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   const configuredPermissions = rpc?.features.includes('source-investigation-configured-permissions') ?? false
   const restrictPermissions = taskFirst && !configuredPermissions
   const installed = useInstalledAgents().filter((agent) => !restrictPermissions || agentSupportsReadOnly(agent))
-  const profiles = useHubProfiles()
+  const agents = useCore((state) => state.agentProfiles)
+  const profiles = rpc?.features.includes('source-profiles') ? Object.values(agents) : null
+  const teams = useCore((state) => provider === 'github' && state.rpc?.features.includes('source-squads') ? state.squads : null)
   const saved = info?.config ?? AutoInvestigationConfig.parse({})
   const [draft, setDraft] = useState(saved)
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState(false)
   const [editing, setEditing] = useState<CoordinatorConfig | null>(null)
   const selected = editing ?? draft
-  const catalog = useProviderCatalog(selected.agent, selected.modelProvider, draft.enabled && rpc?.features.includes('source-auto-investigation'))
+  const squads = teams && Object.values(teams).filter((each) => each.archivedAt === null || each.id === draft.squadId)
+    .map((each) => ({ ...each, members: resolveSquadRoster(each, agents) })).sort((a, b) => a.name.localeCompare(b.name))
+  const squad = squads?.find((each) => each.id === draft.squadId)
+  const catalog = useProviderCatalog(selected.squadId ? null : selected.agent, selected.modelProvider, draft.enabled && rpc?.features.includes('source-auto-investigation'))
   const providerName = useCore((state) => state.modelProviders.find((entry) => entry.id === draft.modelProvider)?.name)
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
   const savedKey = JSON.stringify(saved)
@@ -273,13 +292,15 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   const model = resolveModel(selected.agent === draft.agent && selected.modelProvider === draft.modelProvider ? catalog : null, draft)
   const hub = draft.profileId ? profiles?.find((each) => each.id === draft.profileId) ?? null : undefined
   const hubMode = hub ? hubRunMode(hub, draft.permissionMode) : null
-  const coordinatorSummary = hub !== undefined && draft.agent ? [
+  const coordinatorSummary = draft.squadId
+    ? squad && !checkHubSquad(squad) ? teamLabel(squad) : t('AutoInvestigation.teamUnavailable')
+    : hub !== undefined && draft.agent ? [
     hub?.name ?? t('AutoInvestigation.profileGone'),
     agentLabel(draft.agent),
     hub && (hubMode ? modeLabel(draft.agent, hubMode) : t('AutoInvestigation.readsAnalysis'))
   ].filter(Boolean).join(' · ') : draft.agent && coordinator ? [
     agentLabel(draft.agent),
-    coordinator.capabilities.modelProviders.length > 0 && (draft.modelProvider ? providerName ?? t('ProviderPicker.unavailable') : t('ProviderPicker.ownAccount', { value1: agentLabel(draft.agent) })),
+    coordinator.capabilities.modelProviders.length > 0 && (draft.modelProvider ? providerName ?? t('ProviderPicker.unavailable') : t('ProviderPicker.ownAccount')),
     model.model?.label ?? draft.model,
     model.effort && effortLabel(model.effort),
     mode ? modeLabel(draft.agent, mode) : configuredPermissions && t('AutoInvestigation.readsAnalysis')
@@ -308,7 +329,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
         <SettingsRow label={t('SourceFix.coordinator')} description={t(autoFix.enabled && !taskFirst ? 'SourceFix.coordinatorHint' : 'SourceAutomation.agentHint')} control={() => (
           <div className="source-coordinator-summary">
             <span>{coordinatorSummary}</span>
-            <button type="button" className="button" aria-haspopup="dialog" aria-label={t('SourceAutomation.configureCoordinator')} disabled={busy} onClick={() => setEditing({ agent: draft.agent, modelProvider: draft.modelProvider, model: draft.model, effort: draft.effort, permissionMode: draft.permissionMode, profileId: draft.profileId })}>{t('SourceAutomation.configure')}</button>
+            <button type="button" className="button" aria-haspopup="dialog" aria-label={t('SourceAutomation.configureCoordinator')} disabled={busy} onClick={() => setEditing({ agent: draft.agent, modelProvider: draft.modelProvider, model: draft.model, effort: draft.effort, permissionMode: draft.permissionMode, profileId: draft.profileId, squadId: draft.squadId })}>{t('SourceAutomation.configure')}</button>
           </div>
         )} />
         {tasksSupported && <SettingsRow label={t(taskFirst ? 'SourceFix.autoStart' : 'SourceFix.enable')} description={t(taskFirst ? 'SourceFix.autoStartHint' : 'SourceFix.enableHint')} control={(labelId) => <Toggle labelId={labelId} checked={autoFix.enabled} disabled={busy} onChange={(enabled) => setDraft((known) => ({ ...known, autoFix: { enabled } }))} />} />}
@@ -327,7 +348,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
     {info && <AutoInvestigationSummary info={info} />}
     <div className="settings-form-footer source-automation-footer">{dirty && <span className="settings-field-hint" role="status">{t('SourceAutomation.unsaved')}</span>}<button type="button" className="button primary" disabled={busy || !dirty || !Number.isInteger(draft.dailyLimit) || draft.dailyLimit < 1 || draft.dailyLimit > 100 || (draft.enabled && (!draft.agent || (restrictPermissions && !agentSupportsReadOnly(draft.agent)) || (!taskFirst && !autoFix.enabled && !draft.projectPaths.length)))} onClick={() => void save()}>{busy ? t('AutoInvestigation.saving') : t('AutoInvestigation.save')}</button></div>
     {history && <AutoInvestigationHistory provider={provider} instance={instance} onClose={() => setHistory(false)} />}
-    {editing && <CoordinatorDialog restrictPermissions={restrictPermissions} configuredPermissions={configuredPermissions} choice={editing} installed={installed} profiles={profiles} catalog={catalog} onChange={setEditing} onClose={() => setEditing(null)} onApply={() => {
+    {editing && <CoordinatorDialog restrictPermissions={restrictPermissions} configuredPermissions={configuredPermissions} choice={editing} installed={installed} profiles={profiles} squads={squads} catalog={catalog} onChange={setEditing} onClose={() => setEditing(null)} onApply={() => {
       setDraft((known) => withCoordinator(known, editing))
       setEditing(null)
     }} />}

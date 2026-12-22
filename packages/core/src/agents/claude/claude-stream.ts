@@ -1,9 +1,9 @@
 import { ClaudeTokenUsage, claudeMetering, withoutCost } from '../../model-metering'
 import type { ChatModelRequest, FileRewind, ModelMetering } from '@antumi/protocol'
-import { createRequestDraft, finalizeRequestDraft, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
+import { createRequestDraft, finalizeRequestDraft, recordOutput, recordToolOutput, recordVisibleText, visibleOutputTokens, type RequestDraft } from '../../turn-requests'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { addedPatch, browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, editPatch, offersServiceTier, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { offeredCommand } from '../../agent-commands'
 import { claudeBashRules, claudeChoices, claudeGrants } from '../../approval-choices'
 import { describeBrowserTool, showBrowserInput } from '../../browser-tools'
@@ -25,6 +25,14 @@ import { mergeUsageReports, type UsageReport } from '../../usage-source'
 
 const INIT_ID = 'antumi-init'
 const SETTINGS_ID = 'antumi-settings'
+// Turns fast mode to the tier the stage was started with, once initialize tells where it stands.
+const FAST_MODE_ID = 'antumi-fast-mode'
+// Fast mode reports only that it waits for an opt-in until a client opts in: only then does
+// initialize tell whether the account may use it. The start opts in (OPT_IN_ID) and asks again
+// (CHECK_PREFIX), as a switch to Fast does; FAST_MODE_ID then sets what the user chose.
+const FAST_OPT_IN_ID = 'antumi-fast-opt-in'
+const FAST_CHECK_PREFIX = 'antumi-fast-check-'
+const FAST_OPT_IN = 'sdk_opt_in_required'
 const INTERRUPT_PREFIX = 'antumi-interrupt-'
 const SUGGESTIONS_PREFIX = 'antumi-suggestions-'
 const OPTION_PREFIX = 'antumi-option-'
@@ -92,6 +100,8 @@ const SystemFrame = z.looseObject({
   // compact_boundary: how much of the context the summary left filled.
   compact_metadata: z.looseObject({ post_tokens: z.number().optional() }).optional().catch(undefined),
   skills: z.array(z.string()).optional().catch(undefined),
+  fast_mode_state: z.string().optional(),
+  fast_mode_disabled_reason: z.string().optional(),
   // init: the MCP servers and how starting each went; dynamic ones came in --mcp-config, from Antumi.
   mcp_servers: z.array(z.looseObject({ name: z.string(), status: z.string().optional(), source: z.string().optional() }).catch({ name: '' })).optional().catch(undefined)
 })
@@ -122,19 +132,28 @@ const ModelRow = z.looseObject({
   displayName: z.string().nullish(),
   description: z.string().nullish(),
   supportedEffortLevels: z.array(z.string()).catch([]).optional(),
-  supportsAutoMode: z.boolean().optional()
+  supportsAutoMode: z.boolean().optional(),
+  supportsFastMode: z.boolean().optional()
 })
 type ModelRow = z.infer<typeof ModelRow>
 const CommandRow = z.looseObject({ name: z.string().min(1), description: z.string().nullish(), argumentHint: z.string().nullish() })
 const InitResponse = z.looseObject({
   current_permission_mode: z.string().optional(),
   models: z.array(z.unknown()).catch([]).optional(),
-  commands: z.array(z.unknown()).catch([]).optional()
+  commands: z.array(z.unknown()).catch([]).optional(),
+  // 'on' | 'cooldown' | 'off', and why it is off: FAST_OPT_IN until a client opts in.
+  fast_mode_state: z.string().optional(),
+  fast_mode_disabled_reason: z.string().optional()
 })
+// How fast mode stands, as initialize, a turn's system/init and its result report it.
+const FastReport = z.looseObject({ fast_mode_state: z.string().optional(), fast_mode_disabled_reason: z.string().optional() })
 // The CLI's word that its commands changed, as skills and plugins load.
 const CommandsChanged = z.looseObject({ subtype: z.literal('commands_changed'), commands: z.array(z.unknown()).catch([]) })
 const SettingsResponse = z.looseObject({ effective: z.looseObject({ effortLevel: z.string().nullish() }).optional() })
 const Usage = ClaudeTokenUsage
+// Fast mode as a speed tier beside the implicit Standard ('default'), on a model that has it;
+// worded in English as Codex words its own tiers.
+const FAST_TIER = { id: 'fast', name: 'Fast', description: 'Faster output at a higher usage cost' }
 
 const StreamFrame = z.looseObject({
   parent_tool_use_id: Subagent,
@@ -404,6 +423,7 @@ export class ClaudeStream implements ChatDriver {
   private readonly antumi: AntumiRequests
   private initSent = false
   private initialized = false
+  private modelsListed = false
   private initError: string | null = null
   private exited = false
   private sessionId: string | null
@@ -473,6 +493,17 @@ export class ClaudeStream implements ChatDriver {
   private contextWindow: number | null = null
   private permissionMode: string | null = null
   private effort: string | null = null
+  // Fast mode as last reported or switched; null before initialize answers.
+  private serviceTier: 'default' | 'fast' | null = null
+  // Why the account cannot use fast mode, as last reported; null where nothing said it cannot.
+  // Any reason but the missing opt-in hides the tier, one the CLI adds later included.
+  private fastBlocked: string | null = null
+  // The start's opt-in to learn that, owed, sent or answered.
+  private fastCheck: 'owed' | 'sent' | 'done' | null = null
+  private fastChecks = 0
+  // What the start then sets fast mode to, where that differs from how it stands; null for nothing.
+  private fastModeOwed: boolean | null = null
+  private fastModeSent = false
   // Option switches sent and not yet answered, by request id.
   private readonly optionRequests = new Map<string, { subtype: string; value: string }>()
   private optionsSent = 0
@@ -545,11 +576,28 @@ export class ClaudeStream implements ChatDriver {
     if (this.initialized && !this.settingsSent) {
       frames.push({ type: 'control_request', request_id: SETTINGS_ID, request: { subtype: 'get_settings' } })
     }
+    if (this.fastCheck === 'owed') frames.push(...this.fastModeCheck(FAST_OPT_IN_ID))
+    if (this.fastModeOwed !== null && !this.fastModeSent) {
+      frames.push({ type: 'control_request', request_id: FAST_MODE_ID, request: { subtype: 'apply_flag_settings', settings: { fastMode: this.fastModeOwed } } })
+    }
     return frames
   }
 
+  // A message waits for the start to leave fast mode as chosen: opted in to check, a turn would run fast.
   ready(): boolean {
-    return this.initialized && !this.exited
+    return this.initialized && !this.exited && (this.fastCheck === null || this.fastCheck === 'done') && (this.fastModeOwed === null || this.fastModeSent)
+  }
+
+  // Opting in, then asking initialize how fast mode stands for the account.
+  private fastModeCheck(optInId: string): unknown[] {
+    return [
+      { type: 'control_request', request_id: optInId, request: { subtype: 'apply_flag_settings', settings: { fastMode: true } } },
+      { type: 'control_request', request_id: `${FAST_CHECK_PREFIX}${this.fastChecks + 1}`, request: { subtype: 'initialize' } }
+    ]
+  }
+
+  catalogComplete(): boolean {
+    return this.initialized && this.modelsListed
   }
 
   failure(): string | null {
@@ -677,21 +725,31 @@ export class ClaudeStream implements ChatDriver {
   setOption(option: ChatOption, value: string): unknown[] {
     if (!this.ready()) throw new Rejection('chat-starting', 'the agent is still starting')
     const state = this.state.current
-    const request = (body: Record<string, unknown>) => [{ type: 'control_request', request_id: `${OPTION_PREFIX}${this.optionsSent + 1}`, request: body }]
+    const request = (body: Record<string, unknown>, nth = 1) => ({ type: 'control_request', request_id: `${OPTION_PREFIX}${this.optionsSent + nth}`, request: body })
     if (option === 'permissionMode') {
       // A mode switch mid-turn is fine: it governs the calls still to come.
       const mode = CLAUDE_MODE_NAMES[value]
       if (!mode || !state.permissionModes.includes(value)) throw new Rejection('chat-option-invalid', `this stage offers no permission mode ${value}`)
-      return request({ subtype: 'set_permission_mode', mode })
+      return [request({ subtype: 'set_permission_mode', mode })]
     }
     if (this.turn) throw new Rejection('chat-busy', 'the model and effort change between turns')
     if (option === 'model') {
-      if (!state.models.some((model) => model.id === value)) throw new Rejection('chat-option-invalid', `Claude Code lists no model ${value}`)
-      return request({ subtype: 'set_model', model: value })
+      const next = state.models.find((model) => model.id === value)
+      if (!next) throw new Rejection('chat-option-invalid', `Claude Code lists no model ${value}`)
+      // Fast mode outlasts a model switch in the CLI; one to a model without it turns it off, as
+      // the picker then shows, so switching back runs at Standard too.
+      const fastOff = this.serviceTier === 'fast' && !offersServiceTier(next, 'fast')
+      return [request({ subtype: 'set_model', model: value }), ...(fastOff ? [request({ subtype: 'apply_flag_settings', settings: { fastMode: false } }, 2)] : [])]
     }
     const model = state.models.find((each) => each.id === state.model)
+    if (option === 'serviceTier') {
+      if (!offersServiceTier(model, value)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${value}`)
+      // Turning it on is also when the account says whether it may: a tier it may not use goes.
+      if (value === 'fast') return this.fastModeCheck(request({}).request_id)
+      return [request({ subtype: 'apply_flag_settings', settings: { fastMode: false } })]
+    }
     if (!model?.efforts.includes(value)) throw new Rejection('chat-option-invalid', `the model takes no effort ${value}`)
-    return request({ subtype: 'apply_flag_settings', settings: { effortLevel: value } })
+    return [request({ subtype: 'apply_flag_settings', settings: { effortLevel: value } })]
   }
 
   logged(frame: unknown): unknown | null {
@@ -709,7 +767,8 @@ export class ClaudeStream implements ChatDriver {
         const { subtype, session_id, model, permissionMode, mcp_servers } = system.data
         if (subtype === 'init') {
           const unreachable = unreachableMcp(mcp_servers)
-          return { type: 'system', subtype, session_id, model, permissionMode, ...(system.data.skills ? { skills: system.data.skills } : {}), ...(unreachable.length ? { mcp_servers: unreachable } : {}) }
+          const { fast_mode_state, fast_mode_disabled_reason } = system.data
+          return { type: 'system', subtype, session_id, model, permissionMode, fast_mode_state, fast_mode_disabled_reason, ...(system.data.skills ? { skills: system.data.skills } : {}), ...(unreachable.length ? { mcp_servers: unreachable } : {}) }
         }
         if (subtype === 'task_started' || subtype === 'task_notification') {
           const task = TaskFrame.safeParse(frame)
@@ -769,7 +828,7 @@ export class ClaudeStream implements ChatDriver {
   }
 
   private ownRequest(requestId: string): boolean {
-    return requestId === INIT_ID || requestId === SETTINGS_ID || [INTERRUPT_PREFIX, OPTION_PREFIX, SUGGESTIONS_PREFIX, STOP_PREFIX, REWIND_PREFIX].some((prefix) => requestId.startsWith(prefix))
+    return requestId === INIT_ID || requestId === SETTINGS_ID || requestId === FAST_MODE_ID || requestId === FAST_OPT_IN_ID || [FAST_CHECK_PREFIX, INTERRUPT_PREFIX, OPTION_PREFIX, SUGGESTIONS_PREFIX, STOP_PREFIX, REWIND_PREFIX].some((prefix) => requestId.startsWith(prefix))
   }
 
   suggestion(): string | null {
@@ -789,16 +848,21 @@ export class ClaudeStream implements ChatDriver {
     if (response.request_id === INIT_ID) {
       const init = InitResponse.safeParse(response.response)
       if (!init.success) return {}
-      const models = modelRows(init.data.models).map(({ value, resolvedModel, displayName, description, supportedEffortLevels, supportsAutoMode }) =>
-        ({ value, resolvedModel, displayName, description, supportedEffortLevels, supportsAutoMode }))
-      return { response: { current_permission_mode: init.data.current_permission_mode, models, commands: commandRows(init.data.commands) } }
+      const models = modelRows(init.data.models).map(({ value, resolvedModel, displayName, description, supportedEffortLevels, supportsAutoMode, supportsFastMode }) =>
+        ({ value, resolvedModel, displayName, description, supportedEffortLevels, supportsAutoMode, supportsFastMode }))
+      const { fast_mode_state, fast_mode_disabled_reason } = init.data
+      return { response: { current_permission_mode: init.data.current_permission_mode, models, commands: commandRows(init.data.commands), fast_mode_state, fast_mode_disabled_reason } }
+    }
+    if (response.request_id.startsWith(FAST_CHECK_PREFIX)) {
+      const report = FastReport.safeParse(response.response)
+      return report.success ? { response: { fast_mode_state: report.data.fast_mode_state, fast_mode_disabled_reason: report.data.fast_mode_disabled_reason } } : {}
     }
     if (response.request_id === SETTINGS_ID) {
       const settings = SettingsResponse.safeParse(response.response)
       return settings.success ? { response: { effective: { effortLevel: settings.data.effective?.effortLevel ?? null } } } : {}
     }
     // An option switch answers with the mode it set, or nothing.
-    return response.request_id.startsWith(OPTION_PREFIX) && response.response !== undefined ? { response: response.response } : {}
+    return (response.request_id.startsWith(OPTION_PREFIX) || response.request_id === FAST_MODE_ID || response.request_id === FAST_OPT_IN_ID) && response.response !== undefined ? { response: response.response } : {}
   }
 
   // The options the stage offers follow from the catalog, the model and the mode reported.
@@ -812,14 +876,16 @@ export class ClaudeStream implements ChatDriver {
       isDefault: defaultRow?.defaultValue != null
         ? row.value === defaultRow.defaultValue
         : row.resolvedModel != null && row.resolvedModel === defaultRow?.resolvedModel,
-      ...(row.supportsAutoMode ? { autoMode: true } : {})
+      ...(row.supportsAutoMode ? { autoMode: true } : {}),
+      ...(this.fastFor(row) ? { serviceTiers: [FAST_TIER] } : {})
     }))
     const current = this.currentModel()
     // A listed model run with a 1M context shows beside it, so the picker names what runs.
     if (current && !models.some((model) => model.id === current.value)) {
       const listed = models.findIndex((model) => `${model.id}[1m]` === current.value)
       models.splice(listed + 1, 0, { id: current.value, label: current.displayName ?? current.value, description: current.description ?? null,
-        efforts: current.supportedEffortLevels ?? [], isDefault: false, ...(current.supportsAutoMode ? { autoMode: true } : {}), unlisted: true })
+        efforts: current.supportedEffortLevels ?? [], isDefault: false, ...(current.supportsAutoMode ? { autoMode: true } : {}),
+        ...(this.fastFor(current) ? { serviceTiers: [FAST_TIER] } : {}), unlisted: true })
     }
     this.state.set({
       queued: this.queue.first,
@@ -830,9 +896,33 @@ export class ClaudeStream implements ChatDriver {
       model: current?.value ?? this.reportedModel,
       billingModel: current?.resolvedModel ?? this.reportedModel,
       effort: this.effort,
+      serviceTier: this.fastFor(current) ? this.serviceTier ?? 'default' : null,
       permissionMode: this.permissionMode,
       permissionModes: this.offeredModes()
     })
+  }
+
+  private fastFor(row: ModelRow | undefined): boolean {
+    return Boolean(row?.supportsFastMode) && this.fastBlocked === null
+  }
+
+  // Off without the opt-in says nothing of the account; any other report is its word on it.
+  private fastReported(report: z.infer<typeof FastReport>): void {
+    const { fast_mode_state: state, fast_mode_disabled_reason: reason } = report
+    if (state === undefined) return
+    this.serviceTier = state === 'on' || state === 'cooldown' ? 'fast' : 'default'
+    if (reason !== FAST_OPT_IN) this.fastBlocked = reason ?? null
+  }
+
+  // Once the start knows how fast mode stands: the tier it was started with where the model and
+  // account allow it, else Standard, set where that differs. Only a check that opted in, or a tier
+  // the start was given, changes anything.
+  private settleFastMode(checked: boolean): void {
+    const tier = this.options.preferred?.serviceTier
+    if (!checked && tier !== 'fast' && tier !== 'default') return
+    const fast = tier === 'fast' && this.fastFor(this.currentModel())
+    // After opting in to check, Standard is set outright: the opt-in alone runs fast once allowed.
+    this.fastModeOwed = (checked && !fast) || fast !== (this.serviceTier === 'fast') ? fast : null
   }
 
   // The permission modes this stage offers, by Antumi's names: auto where the model has it, bypass
@@ -955,6 +1045,7 @@ export class ClaudeStream implements ChatDriver {
       this.commands = commandRows(this.commands, this.skillNames)
     }
     if (subtype === 'init' && session_id) this.sessionId = session_id
+    if (subtype === 'init') this.fastReported(system.data)
     if (subtype === 'init') unreachableMcp(mcp_servers).forEach((server) => this.items.mcpUnreachable(server.name, at))
     if (subtype === 'init' && model) {
       // A provider can report the same API id for both context windows.
@@ -1035,20 +1126,35 @@ export class ClaudeStream implements ChatDriver {
     if (event.type === 'content_block_start') {
       if (event.content_block?.type === 'text') {
         const text = event.content_block.text ?? ''
-        if (draft) recordVisibleText(draft, text, at)
+        if (draft) {
+          recordVisibleText(draft, text, at)
+          recordOutput(draft, at)
+        }
         this.items.put({ id, kind: 'assistant', text, streaming: true }, at)
         this.streaming.set(message, [...(this.streaming.get(message) ?? []), id])
       } else if (event.content_block?.type === 'thinking' || event.content_block?.type === 'redacted_thinking') {
-        if (draft) draft.hadThinking = true
+        if (draft) {
+          draft.hadThinking = true
+          recordOutput(draft, at)
+        }
       } else if (event.content_block?.type === 'tool_use' || event.content_block?.type === 'server_tool_use') {
-        if (draft) draft.hadToolCall = true
+        if (draft) {
+          draft.hadToolCall = true
+          recordToolOutput(draft, at)
+        }
       }
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
       const text = event.delta.text ?? ''
-      if (draft) recordVisibleText(draft, text, at)
+      if (draft) {
+        recordVisibleText(draft, text, at)
+        recordOutput(draft, at)
+      }
       this.items.append(id, text)
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'thinking_delta') {
-      if (draft) draft.hadThinking = true
+      if (draft) {
+        draft.hadThinking = true
+        recordOutput(draft, at)
+      }
       if (event.delta.thinking) {
         if (!this.items.get(id)) this.items.put({ id, kind: 'reasoning', text: '', streaming: true }, at)
         this.items.append(id, event.delta.thinking)
@@ -1056,7 +1162,10 @@ export class ClaudeStream implements ChatDriver {
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'signature_delta') {
       if (draft) draft.hadThinking = true
     } else if (event.type === 'content_block_delta' && event.delta?.type === 'input_json_delta') {
-      if (draft) draft.hadToolCall = true
+      if (draft) {
+        draft.hadToolCall = true
+        recordToolOutput(draft, at)
+      }
     }
   }
 
@@ -1279,6 +1388,8 @@ export class ClaudeStream implements ChatDriver {
   private result(frame: unknown, at: number): void {
     const parsed = ResultFrame.safeParse(frame)
     if (!parsed.success) return
+    const fast = FastReport.safeParse(frame)
+    if (fast.success) this.fastReported(fast.data)
     const result = parsed.data
     const window = this.windowOf(result.modelUsage)
     if (window) {
@@ -1454,6 +1565,8 @@ export class ClaudeStream implements ChatDriver {
         this.items.notice('warning', `没能切换：${error ?? '未知原因'}`, at)
       } else if (switched.subtype === 'set_model') {
         this.reportedModel = switched.value
+      } else if (switched.subtype === 'fastMode') {
+        this.serviceTier = switched.value === 'fast' ? 'fast' : 'default'
       } else if (switched.subtype === 'apply_flag_settings') {
         this.effort = switched.value
       } else {
@@ -1472,6 +1585,19 @@ export class ClaudeStream implements ChatDriver {
         : { canRewind: false, files: [], insertions: 0, deletions: 0, error: error ?? rewound?.error ?? '未知原因' })
       return
     }
+    if (requestId.startsWith(FAST_CHECK_PREFIX)) {
+      const report = FastReport.safeParse(response)
+      if (subtype === 'success' && report.success) {
+        const blocked = this.fastBlocked
+        this.fastReported(report.data)
+        if (this.fastBlocked !== null && blocked === null && this.fastCheck !== 'sent') this.items.notice('warning', `快速模式用不了（${this.fastBlocked}），仍按 Standard 运行`, at)
+      }
+      if (this.fastCheck === 'sent') {
+        this.fastCheck = 'done'
+        this.settleFastMode(true)
+      }
+      return
+    }
     if (requestId === SETTINGS_ID) {
       const settings = SettingsResponse.safeParse(response)
       // The settings leave out an --effort the stage was started with, which wins over them.
@@ -1486,10 +1612,15 @@ export class ClaudeStream implements ChatDriver {
     this.initialized = true
     const init = InitResponse.safeParse(response)
     if (!init.success) return
+    this.modelsListed = Boolean(this.options.providerModels) || Array.isArray(init.data.models)
     this.catalog = this.options.providerModels ? providerRows(this.options.providerModels) : modelRows(init.data.models)
     this.commands = commandRows(init.data.commands, this.skillNames)
     const mode = init.data.current_permission_mode
     if (mode) this.permissionMode = PERMISSION_MODES[mode] ?? mode
+    this.fastReported(init.data)
+    // A provider's models never run fast; the CLI's own may, if the account allows.
+    if (init.data.fast_mode_disabled_reason === FAST_OPT_IN && !this.options.providerModels && this.catalog.some((row) => row.supportsFastMode)) this.fastCheck = 'owed'
+    else this.settleFastMode(false)
   }
 
   private sent(frame: unknown, at: number, ref: string | undefined, images: readonly ChatImage[]): void {
@@ -1522,10 +1653,16 @@ export class ClaudeStream implements ChatDriver {
       const request = ControlRequest.safeParse(frame)
       if (request.data?.request_id === INIT_ID) this.initSent = true
       if (request.data?.request_id === SETTINGS_ID) this.settingsSent = true
-      if (request.data?.request_id.startsWith(OPTION_PREFIX)) {
-        this.optionsSent++
-        const body = z.looseObject({ subtype: z.string(), mode: z.string().optional(), model: z.string().optional(), settings: z.looseObject({ effortLevel: z.string().optional() }).optional() }).safeParse(request.data.request)
-        if (body.success) {
+      if (request.data?.request_id === FAST_MODE_ID) this.fastModeSent = true
+      if (request.data?.request_id === FAST_OPT_IN_ID) this.fastCheck = 'sent'
+      if (request.data?.request_id.startsWith(FAST_CHECK_PREFIX)) this.fastChecks++
+      if (request.data?.request_id.startsWith(OPTION_PREFIX) || request.data?.request_id === FAST_MODE_ID || request.data?.request_id === FAST_OPT_IN_ID) {
+        if (request.data.request_id.startsWith(OPTION_PREFIX)) this.optionsSent++
+        const body = z.looseObject({ subtype: z.string(), mode: z.string().optional(), model: z.string().optional(), settings: z.looseObject({ effortLevel: z.string().optional(), fastMode: z.boolean().optional() }).optional() }).safeParse(request.data.request)
+        const fastMode = body.data?.settings?.fastMode
+        if (body.success && fastMode !== undefined) {
+          this.optionRequests.set(request.data.request_id, { subtype: 'fastMode', value: fastMode ? 'fast' : 'default' })
+        } else if (body.success) {
           const value = body.data.mode ?? body.data.model ?? body.data.settings?.effortLevel ?? ''
           this.optionRequests.set(request.data.request_id, { subtype: body.data.subtype, value })
         }

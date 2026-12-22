@@ -144,6 +144,8 @@ export const Task = z.object({
   // The mode, model and effort a start by hand uses when it names none; a scheduled run takes the
   // model and effort, and the unattended mode. Older cores leave it out.
   launch: TaskLaunchOptions.default({}),
+  // The plugin that created it (a plugin's id); absent when the user or Antumi did, and from older cores.
+  plugin: z.string().max(120).optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })

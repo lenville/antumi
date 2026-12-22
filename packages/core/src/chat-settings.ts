@@ -1,14 +1,15 @@
-import { AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, isAgentKind, validateAgentProxySettings } from '@antumi/protocol'
+import { ANTUMI_TOOL_DEFAULTS, AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, antumiToolsOn, isAgentKind, validateAgentProxySettings } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import path from 'node:path'
 import { z } from 'zod'
-import { ChatPermissionMode, ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
+import { AgentDefaultModel, type AgentKind, ChatPermissionMode, ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
 // message is rarely a good one; scheduled runs allowed everything, with nobody told of it
 // (unattendedWidened, see load); an agent that can drives the user's own browser; agents may read the user's
-// history in Antumi; no knowledge base until the user picks one; nothing archived on its own, while
+// history in Antumi, and have every group of Antumi's tools but managing Antumi itself
+// (ANTUMI_TOOL_DEFAULTS); no knowledge base until the user picks one; nothing archived on its own, while
 // worktrees that provably hold nothing go a week after their conversation was put away; the
 // resets services announce for everyone shown with the usage; every agent on until the desktop says
 // otherwise; worktrees under Antumi's home; every agent at the default limit, so none listed (see
@@ -16,29 +17,35 @@ import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 const DEFAULTS = {
   agentProxy: DEFAULT_AGENT_PROXY_SETTINGS,
   promptSuggestions: true,
+  promptSuggestionsByAgent: { claude: true, codex: true },
   titleNaming: 'first',
   titleModels: {},
   unattendedMode: 'bypass',
   unattendedWidened: false,
   defaultPermissionMode: null,
   agentBackends: {},
+  agentDefaultModels: {},
   maxConcurrentAgents: 20,
   agentConcurrency: {},
   wireLog: false,
+  claudeAutoCompactWindow: null,
   userBrowser: true,
   readHistory: true,
   isolatedHistory: false,
   isolatedHistoryByAgent: {},
   userTodos: true,
+  antumiTools: { ...ANTUMI_TOOL_DEFAULTS },
   knowledgeBase: null,
   autoArchiveDays: null,
   worktreeCleanDays: DEFAULT_WORKTREE_CLEAN_DAYS,
   worktreeRoot: null,
   resetAnnouncements: true,
   disabledAgents: [],
+  allowAgentFast: false,
   pullRequestAutoAccept: false,
   projectColors: {},
-  codingRulesEnabled: false
+  codingRulesEnabled: false,
+  pluginDeveloperMode: false
 } satisfies Required<ChatSettings>
 // What a new install starts with. Written at once, so it is what that install keeps; one from
 // before keeps what it had, even with no file yet.
@@ -48,29 +55,46 @@ const Earlier = z.object({ unattendedMode: z.unknown().optional(), unattendedWid
 const Saved = z.object({
   agentProxy: AgentProxySettings.refine((settings) => validateAgentProxySettings(settings).ok).catch(DEFAULTS.agentProxy),
   promptSuggestions: z.boolean().catch(DEFAULTS.promptSuggestions),
+  promptSuggestionsByAgent: ChatSettings.shape.promptSuggestionsByAgent.catch(undefined),
   titleNaming: TitleNaming.catch(DEFAULTS.titleNaming),
   titleModels: ChatSettings.shape.titleModels.unwrap().catch(DEFAULTS.titleModels),
   unattendedMode: UnattendedMode.catch(DEFAULTS.unattendedMode),
   unattendedWidened: z.boolean().catch(DEFAULTS.unattendedWidened),
-  defaultPermissionMode: ChatPermissionMode.nullable().catch(DEFAULTS.defaultPermissionMode),
+  defaultPermissionMode: ChatSettings.shape.defaultPermissionMode.unwrap().catch(DEFAULTS.defaultPermissionMode),
   agentBackends: ChatSettings.shape.agentBackends.unwrap().catch(DEFAULTS.agentBackends),
+  // Parse each known agent entry independently so one corrupted entry on disk never wipes other
+  // valid known entries, while unknown agent keys are preserved separately for disk round-trips.
+  agentDefaultModels: z.record(z.string(), z.unknown()).transform((models) => {
+    const out: Partial<Record<AgentKind, AgentDefaultModel>> = {}
+    for (const [kind, value] of Object.entries(models)) {
+      if (!isAgentKind(kind)) continue
+      const entry = AgentDefaultModel.safeParse(value)
+      if (entry.success) out[kind] = entry.data
+    }
+    return out
+  }).catch(DEFAULTS.agentDefaultModels),
   maxConcurrentAgents: ChatSettings.shape.maxConcurrentAgents.unwrap().catch(DEFAULTS.maxConcurrentAgents),
   agentConcurrency: ChatSettings.shape.agentConcurrency.unwrap().catch(DEFAULTS.agentConcurrency),
   wireLog: z.boolean().catch(DEFAULTS.wireLog),
+  claudeAutoCompactWindow: ChatSettings.shape.claudeAutoCompactWindow.unwrap().catch(DEFAULTS.claudeAutoCompactWindow),
   userBrowser: z.boolean().catch(DEFAULTS.userBrowser),
   readHistory: z.boolean().catch(DEFAULTS.readHistory),
   isolatedHistory: z.boolean().catch(DEFAULTS.isolatedHistory),
   isolatedHistoryByAgent: ChatSettings.shape.isolatedHistoryByAgent.catch(undefined),
   userTodos: z.boolean().catch(DEFAULTS.userTodos),
+  // Each group falls back on its own.
+  antumiTools: z.record(z.string(), z.unknown()).transform(antumiToolsOn).catch(DEFAULTS.antumiTools),
   knowledgeBase: KnowledgeBase.nullable().catch(DEFAULTS.knowledgeBase),
   autoArchiveDays: ChatSettings.shape.autoArchiveDays.unwrap().catch(DEFAULTS.autoArchiveDays),
   worktreeCleanDays: ChatSettings.shape.worktreeCleanDays.unwrap().catch(DEFAULTS.worktreeCleanDays),
   worktreeRoot: z.string().refine((root) => path.isAbsolute(root)).nullable().catch(DEFAULTS.worktreeRoot),
   resetAnnouncements: z.boolean().catch(DEFAULTS.resetAnnouncements),
   disabledAgents: ChatSettings.shape.disabledAgents.unwrap().catch(DEFAULTS.disabledAgents),
+  allowAgentFast: z.boolean().catch(DEFAULTS.allowAgentFast),
   pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
   projectColors: ProjectColors.transform(normalizeProjectColors).catch(DEFAULTS.projectColors),
-  codingRulesEnabled: z.boolean().catch(DEFAULTS.codingRulesEnabled)
+  codingRulesEnabled: z.boolean().catch(DEFAULTS.codingRulesEnabled),
+  pluginDeveloperMode: z.boolean().catch(DEFAULTS.pluginDeveloperMode)
 }).catch(DEFAULTS)
 
 // Only the limits the user set apart from the default are kept and sent: a kind listed that an older
@@ -84,6 +108,9 @@ function changedLimits(limits: NonNullable<ChatSettings['agentConcurrency']>): N
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
 export class ChatSettingsStore {
   private settings: Required<ChatSettings> = DEFAULTS
+  // Raw agentDefaultModels entries for agent kinds unknown to this build, preserved on disk across
+  // subsequent saves so older builds never erase newer-version settings.
+  private preservedDefaultModels: Record<string, unknown> = {}
   private writing: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -104,12 +131,18 @@ export class ChatSettingsStore {
     }
     const earlier = Earlier.parse(saved ?? {})
     const parsed = Saved.parse(saved ?? {})
+    this.preservedDefaultModels = extractUnknownDefaultModels(saved)
     const isolatedHistoryByAgent = parsed.isolatedHistoryByAgent ?? (parsed.isolatedHistory ? { codex: true } : {})
+    // From before it was per agent, the one switch was every agent's that predicts.
+    const promptSuggestionsByAgent = parsed.promptSuggestionsByAgent ?? { claude: parsed.promptSuggestions, codex: parsed.promptSuggestions }
     this.settings = {
       ...parsed,
+      agentDefaultModels: compactDefaultModels(parsed.agentDefaultModels),
       agentConcurrency: changedLimits(parsed.agentConcurrency),
       isolatedHistory: isolatedHistoryByAgent.codex ?? false,
-      isolatedHistoryByAgent
+      isolatedHistoryByAgent,
+      promptSuggestions: promptSuggestionsByAgent.claude ?? DEFAULTS.promptSuggestions,
+      promptSuggestionsByAgent
     }
     // A run nobody watches is allowed everything, whatever the file says. A home that kept such
     // runs careful, by choice or by the default from before a new install allowed everything (one
@@ -153,9 +186,16 @@ export class ChatSettingsStore {
       ...(patch.isolatedHistory !== undefined ? { codex: patch.isolatedHistory } : {}),
       ...patch.isolatedHistoryByAgent
     }
+    // A client from before asks for Claude Code's alone, the one agent it knew of.
+    const promptSuggestionsByAgent = {
+      ...this.settings.promptSuggestionsByAgent,
+      ...(patch.promptSuggestions !== undefined ? { claude: patch.promptSuggestions } : {}),
+      ...patch.promptSuggestionsByAgent
+    }
     const next: Required<ChatSettings> = {
       agentProxy: patch.agentProxy === undefined ? this.settings.agentProxy : AgentProxySettings.parse(patch.agentProxy),
-      promptSuggestions: patch.promptSuggestions ?? this.settings.promptSuggestions,
+      promptSuggestions: promptSuggestionsByAgent.claude ?? DEFAULTS.promptSuggestions,
+      promptSuggestionsByAgent,
       titleNaming: patch.titleNaming ?? this.settings.titleNaming,
       titleModels: patch.titleModels ?? this.settings.titleModels,
       // A client from before may still ask for the careful mode; it is answered with this one.
@@ -163,27 +203,74 @@ export class ChatSettingsStore {
       unattendedWidened: patch.unattendedWidened === false ? false : this.settings.unattendedWidened,
       defaultPermissionMode: patch.defaultPermissionMode === undefined ? this.settings.defaultPermissionMode : patch.defaultPermissionMode,
       agentBackends: { ...this.settings.agentBackends, ...patch.agentBackends },
+      agentDefaultModels: mergeDefaultModels(this.settings.agentDefaultModels, patch.agentDefaultModels),
       maxConcurrentAgents: patch.maxConcurrentAgents ?? this.settings.maxConcurrentAgents,
       agentConcurrency: changedLimits({ ...this.settings.agentConcurrency, ...patch.agentConcurrency }),
       wireLog: patch.wireLog ?? this.settings.wireLog,
+      claudeAutoCompactWindow: patch.claudeAutoCompactWindow === undefined ? this.settings.claudeAutoCompactWindow : patch.claudeAutoCompactWindow,
       userBrowser: patch.userBrowser ?? this.settings.userBrowser,
       readHistory: patch.readHistory ?? this.settings.readHistory,
       isolatedHistory: isolatedHistoryByAgent.codex ?? false,
       isolatedHistoryByAgent,
       userTodos: patch.userTodos ?? this.settings.userTodos,
+      antumiTools: antumiToolsOn({ ...this.settings.antumiTools, ...patch.antumiTools }),
       knowledgeBase,
       autoArchiveDays: patch.autoArchiveDays === undefined ? this.settings.autoArchiveDays : patch.autoArchiveDays,
       worktreeCleanDays: patch.worktreeCleanDays === undefined ? this.settings.worktreeCleanDays : patch.worktreeCleanDays,
       worktreeRoot,
       resetAnnouncements: patch.resetAnnouncements ?? this.settings.resetAnnouncements,
       disabledAgents: patch.disabledAgents ?? this.settings.disabledAgents,
+      allowAgentFast: patch.allowAgentFast ?? this.settings.allowAgentFast,
       pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,
       projectColors: patch.projectColors === undefined ? this.settings.projectColors : normalizeProjectColors(patch.projectColors),
-      codingRulesEnabled: patch.codingRulesEnabled ?? this.settings.codingRulesEnabled
+      codingRulesEnabled: patch.codingRulesEnabled ?? this.settings.codingRulesEnabled,
+      pluginDeveloperMode: patch.pluginDeveloperMode ?? this.settings.pluginDeveloperMode
     }
-    await writePrivateJson(this.file, { version: 1, ...next })
+    const diskDefaultModels = Object.keys(this.preservedDefaultModels).length > 0
+      ? { ...this.preservedDefaultModels, ...next.agentDefaultModels }
+      : next.agentDefaultModels
+    await writePrivateJson(this.file, { version: 1, ...next, agentDefaultModels: diskDefaultModels })
     this.settings = next
     this.changed(next)
     return next
   }
+}
+
+const RESERVED_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function extractUnknownDefaultModels(saved: unknown): Record<string, unknown> {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return {}
+  const raw = (saved as Record<string, unknown>).agentDefaultModels
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const preserved: Record<string, unknown> = {}
+  for (const [kind, value] of Object.entries(raw)) {
+    if (RESERVED_KEYS.has(kind) || isAgentKind(kind) || value === null || value === undefined) continue
+    preserved[kind] = structuredClone(value)
+  }
+  return preserved
+}
+
+function compactDefaultModels(
+  models: Partial<Record<AgentKind, AgentDefaultModel | null>> | undefined
+): Partial<Record<AgentKind, AgentDefaultModel>> {
+  const out: Partial<Record<AgentKind, AgentDefaultModel>> = {}
+  if (!models) return out
+  for (const [kind, choice] of Object.entries(models)) {
+    if (isAgentKind(kind) && choice) out[kind] = choice
+  }
+  return out
+}
+
+function mergeDefaultModels(
+  current: Partial<Record<AgentKind, AgentDefaultModel | null>> | undefined,
+  patch: Partial<Record<AgentKind, AgentDefaultModel | null>> | undefined
+): Partial<Record<AgentKind, AgentDefaultModel>> {
+  const next = compactDefaultModels(current)
+  if (!patch) return next
+  for (const [kind, choice] of Object.entries(patch)) {
+    if (!isAgentKind(kind) || choice === undefined) continue
+    if (choice === null) delete next[kind]
+    else next[kind] = AgentDefaultModel.parse(choice)
+  }
+  return next
 }

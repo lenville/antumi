@@ -1,6 +1,6 @@
 import { join } from 'node:path'
-import type { UiLocale } from '@antumi/protocol'
 import type { CloseBehavior, CloseConfirmResponse } from '../shared/close-behavior'
+import { nativeText } from './native-text'
 
 export function trayIconPath(options: {
   packaged: boolean; resourcesPath: string; mainDir: string; platform: NodeJS.Platform; exists: (path: string) => boolean
@@ -10,11 +10,11 @@ export function trayIconPath(options: {
   return names.map((name) => join(folder, name)).find(options.exists) ?? null
 }
 
-export function trayMenuTemplate(locale: UiLocale, actions: { onShow: () => void; onQuit: () => void }) {
+export function trayMenuTemplate(language: string, actions: { onShow: () => void; onQuit: () => void }) {
   return [
-    { label: locale === 'en' ? 'Show Antumi' : '显示 Antumi', click: actions.onShow },
+    { label: nativeText(language, 'Native.show'), click: actions.onShow },
     { type: 'separator' as const },
-    { label: locale === 'en' ? 'Quit Antumi' : '退出 Antumi', click: actions.onQuit }
+    { label: nativeText(language, 'Native.quitAntumi'), click: actions.onQuit }
   ]
 }
 

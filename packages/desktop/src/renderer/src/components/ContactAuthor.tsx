@@ -24,7 +24,7 @@ export function SupportActions({ error = '' }: { error?: string }) {
 
 // Mounted once per window, outside transient errors and other dialogs.
 export function ContactAuthorDialog() {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const request = useContactAuthor((state) => state.request)
   useEffect(() => {
     let active = true

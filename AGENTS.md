@@ -10,6 +10,7 @@ Task-first multi-agent manager. See docs/ARCHITECTURE.md for the architecture di
 - Native modules (node-pty) load only in the daemon, which runs on plain Node. Never import a native module into Electron.
 - core must stay free of Electron imports so it can run headless on a server.
 - **Phones** reach core only through its gateway (`core/src/gateway-main.ts`), a child process core starts when phone access is on: it owns the port phones reach and the Noise link, and is a client of core like the MCP server. What a phone may do is decided in core (`MOBILE_METHODS` in protocol, checked in `rpc-server.ts` before any handler); a new RPC stays off phones until it is added there. See docs/MOBILE.md.
+- **Plugin backends** are short-lived Node processes core starts per call, never resident. They reach Antumi's data only through the host (`core/src/plugin-host.ts`), which serves only methods in the protocol's table and checks each against the plugin's access list; a new host method stays unreachable until it is in that table with a scope. See docs/PLUGINS.md.
 - **Chat platforms** (Slack, Feishu or Lark, DingTalk) reach core only through the channel gateway (`core/src/channel-gateway-main.ts`), a second child core starts while an agent has a channel. It holds the platforms' connections and nothing of core's, no token and no RPC: it hands events in over IPC and posts what it is told. Every rule is in core (`channel-service.ts`). The agent answering runs locked down, with only the project tools core serves it, except on a connection the user chose to open (`ChannelFields.open`): open conversations exist only there, and run as the agent's own conversations do. See docs/CHANNELS.md.
 
 ## Protocol
@@ -25,7 +26,7 @@ Task-first multi-agent manager. See docs/ARCHITECTURE.md for the architecture di
 - core binds to 127.0.0.1 only and requires the token from `core.json`: any web page can open a localhost WebSocket.
 - Agent commands are argv arrays with `--` before the prompt. Never go through a shell.
 - Only a refused connection proves a daemon socket is stale. A timeout or EPERM proves nothing.
-- Worktrees may hold the only copy of an agent's work. A worktree goes only when the user cleans it, or when it provably holds nothing: a planning checkout once its task runs, or one whose conversation was archived or whose task or conversation was deleted, once idle as long as the user allows, with no ignored file setup or a build would not make again. Either way it is removed without force, its branch kept, and never one with changes or a commit no ref contains.
+- Worktrees may hold the only copy of an agent's work. A worktree goes only when the user cleans it, or when it provably holds nothing: a planning checkout once its task runs, or one whose conversation was archived or whose task or conversation was deleted, once idle as long as the user allows, with no ignored file setup or a build would not make again. Either way it is removed without force, its branch kept (unless the user asks for a finished task's branch to go once proven merged), and never one with changes or a commit no ref contains.
 
 ## Principles
 
@@ -45,6 +46,7 @@ The full text is in [CONTRIBUTING.md](CONTRIBUTING.md), Design principles.
 - Name files after the concept they hold, never `utils` or `helpers`.
 - Cross-platform: keep platform checks explicit (named pipes on Windows, `spawn-helper` on macOS).
 - Visual decisions (colour, type, spacing, radius, the chat's row rhythm) follow `DESIGN.md`; read tokens from `styles.css`'s `:root`, never hard-code a colour.
+- Interface text goes in `packages/desktop/src/shared/locales/` (English the source, ICU MessageFormat), never inline zh/en pairs; see `docs/I18N.md`.
 
 ## Verify
 

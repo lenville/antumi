@@ -241,7 +241,7 @@ export function ChatToolRun({ tools, summary }: { tools: readonly ToolItem[]; su
     <div className="chat-tool-run" data-open={open || undefined} data-live={Boolean(running) || finished || undefined} data-finished={finished || undefined}>
       <button type="button" className="chat-tool-row" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChatToolIcon name={running?.name ?? only?.name ?? ''} display={(running ?? only)?.display} status={outcome.status} />
-        <span className="chat-tool-summary" title={headline.described ? running?.title : undefined}>{headline.text}{waiting && <>{headline.text && '，'}<span className="chat-memory-waiting">{waiting}</span></>}</span>
+        <span className="chat-tool-summary" title={headline.described ? running?.title : undefined}>{headline.text}{waiting && <>{headline.text && t('labels.clauseSeparator')}<span className="chat-memory-waiting">{waiting}</span></>}</span>
         <span className="chat-tool-chevron" aria-hidden="true"><ChevronRightIcon /></span>
         {running && !headline.described && <span className="chat-tool-title mono" title={runningTitle}>{shorten(runningTitle)}</span>}
         {running && <ToolStatus status="running" since={running.at} />}

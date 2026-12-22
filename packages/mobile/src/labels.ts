@@ -1,5 +1,5 @@
 import { agentDescriptor, agentModeText, type AgentKind, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
-import { locale, strings } from './i18n'
+import { locale, strings, t } from './i18n'
 
 export function agentName(agent: AgentKind): string {
   return agentDescriptor(agent, locale === 'zh' ? 'zh-CN' : 'en').label
@@ -14,7 +14,7 @@ export function modeDescription(agent: AgentKind, mode: string): string | null {
 }
 
 export function globalPermissionModeName(mode: ChatPermissionMode): string {
-  return strings.permissionModeNames[mode]
+  return Object.entries(strings.permissionModeNames).find(([id]) => id === mode)?.[1] ?? mode
 }
 
 // A path the agent named, shown from the conversation's project rather than from the root;
@@ -33,6 +33,11 @@ export function relativePath(text: string, roots: readonly string[]): string {
 export function effortName(effort: string): string {
   const names: Record<string, string> = strings.efforts
   return names[effort] ?? effort
+}
+
+// What a level that works differently from a deeper think says under its name; the rest say nothing.
+export function effortDetail(effort: string): string | undefined {
+  return effort === 'persistent' ? t('persistentHint') : undefined
 }
 
 export function isCommandRequest(tool: string | null | undefined): boolean {

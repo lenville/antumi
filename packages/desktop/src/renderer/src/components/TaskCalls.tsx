@@ -53,7 +53,7 @@ export function TaskCallCard({ call, detail = false }: { call: TaskCall; detail?
     <footer className="chat-delegation-footer"><div className="chat-delegation-actions">{actions}</div></footer>
   </article>
   return <article ref={record} className="delegation-record" data-focused={focused || undefined} data-task-call-id={call.id}>
-    <div className="delegation-record-head"><TaskCallAvatar call={call} /><strong>{call.name}</strong><span className="delegation-status" data-state={call.state}>{t(STATE[call.state])}</span></div>
+    <div className="delegation-record-head"><TaskCallAvatar call={call} /><strong title={call.name}>{call.name}</strong><span className="delegation-status" data-state={call.state}>{t(STATE[call.state])}</span></div>
     <details className="delegation-instruction"><summary title={call.brief}>{call.title}</summary><p>{call.brief}</p></details>
     {call.result && <details className="delegation-result" open={focused || undefined}><summary>{t('AgentProfiles.result')}</summary><p>{call.result}</p></details>}
     <AgentCallQuestions call={call} name={call.name} all />

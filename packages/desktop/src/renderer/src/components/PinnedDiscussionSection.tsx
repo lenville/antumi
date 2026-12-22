@@ -1,7 +1,7 @@
 import { useState, type MouseEvent } from 'react'
 import type { Discussion } from '@antumi/protocol'
 import { openDiscussionDraft, selectDiscussion } from '../core-store'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { shortTimeAgo } from '../conversation-state'
 import { discussionItem } from '../conversation-list-items'
 import { discussionProgress, renameDiscussion } from '../discussions'
@@ -87,7 +87,7 @@ function PinnedDiscussionRow({ discussion, now, active, renaming, onRenamed, men
       <span className="conversation-row-title"><span className="task-row-title">{discussion.title}</span></span>
       <span className="conversation-trailing">
         <span className="conversation-trailing-top">
-          <span className="conversation-age" title={new Date(discussion.updatedAt).toLocaleString(getLocale())}>{shortTimeAgo(discussion.updatedAt, now)}</span>
+          <span className="conversation-age" title={new Date(discussion.updatedAt).toLocaleString(getLanguage())}>{shortTimeAgo(discussion.updatedAt, now)}</span>
         </span>
       </span>
       {meta}

@@ -3,7 +3,7 @@ import { ModelProviderId } from './model-provider-id'
 import { AttachmentId, MAX_CHAT_IMAGES } from './attachments'
 import { cronOccurrence, MAX_CRON_LENGTH, parseCron } from './cron'
 import { ScheduledRun } from './schedule'
-import { AGENT_KINDS, MAX_TASK_REPOS } from './task'
+import { AGENT_KINDS, AgentKind, MAX_TASK_REPOS } from './task'
 
 // A routine sends its instructions unattended on a schedule, in a fresh or reused conversation.
 
@@ -73,6 +73,32 @@ export type RoutineProfileTarget = z.infer<typeof ProfileTarget>
 export const RoutineTarget = z.discriminatedUnion('kind', [NewTarget, ProfileTarget])
 export type RoutineTarget = z.infer<typeof RoutineTarget>
 
+// What becomes of a run once its turn ends well (feature routine-handoff): its result goes on as a
+// task, in the routine's projects, given to a named agent or team to carry on with — a review's
+// findings handed to a developer that fixes them. autoStart: the task opens at once, unattended;
+// false keeps it pending for the user to start. A team's task cannot run unattended
+// (squad-schedule-unsupported), so a team handoff has no autoStart and always keeps the task.
+export const RoutineHandoff = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('agent'),
+    agent: AgentKind,
+    instruction: z.string().trim().max(10000).optional(),
+    autoStart: z.boolean().optional()
+  }),
+  z.object({
+    kind: z.literal('profile'),
+    profileId: z.string().uuid(),
+    instruction: z.string().trim().max(10000).optional(),
+    autoStart: z.boolean().optional()
+  }),
+  z.object({
+    kind: z.literal('squad'),
+    squadId: z.string().uuid(),
+    instruction: z.string().trim().max(10000).optional()
+  })
+])
+export type RoutineHandoff = z.infer<typeof RoutineHandoff>
+
 export const RoutineConversationMode = z.enum(['new', 'reuse'])
 export type RoutineConversationMode = z.infer<typeof RoutineConversationMode>
 
@@ -98,6 +124,9 @@ export const Routine = z.object({
   // The patrol the user turned on for the agent it runs (feature agent-patrol): how the switch on the
   // agent's page finds its routine again, whatever it has been renamed or changed to since.
   patrol: z.boolean().optional(),
+  // What a completed run is handed on to (feature routine-handoff): a task carrying its result to a
+  // named agent or team. null or absent: the run stands on its own.
+  handoff: RoutineHandoff.nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })
@@ -124,7 +153,7 @@ export const RoutineList = z.array(z.unknown()).transform((routines) =>
 )
 
 // What the user may set; core keeps the rest.
-export const RoutineFields = Routine.pick({ title: true, schedule: true, target: true, enabled: true, conversationMode: true, patrol: true }).partial({ enabled: true })
+export const RoutineFields = Routine.pick({ title: true, schedule: true, target: true, enabled: true, conversationMode: true, patrol: true, handoff: true }).partial({ enabled: true })
 export type RoutineFields = z.infer<typeof RoutineFields>
 
 // Times are local to the machine core runs on, built only through the Date(y, m, d, h, mi)

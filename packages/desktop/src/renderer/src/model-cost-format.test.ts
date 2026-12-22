@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createElement } from 'react'
 import type { SmallModelCost, SmallModelStats } from '@antumi/protocol'
-import { coverage, dollars, headlineDollars, smallModelExplanation, tickDollars } from './model-cost-format'
+import { coverage, dollars, headlineDollars, smallModelExplanation, smallModelRows, tickDollars } from './model-cost-format'
 import { SmallModelStats as Breakdown } from './components/SmallModelStats'
 import { dayTokens, activity } from './dashboard-model'
 
@@ -46,6 +46,17 @@ describe('small-model display', () => {
     expect(html).toContain('未提供')
     expect(html).toContain('Cursor 小助手')
     expect(coverage(totals)).toContain('共 2 次')
+  })
+
+  it('shows each plugin by name and takes its use out of the translation row', () => {
+    const stats: SmallModelStats = { current: totals, previous: totals, kinds: [{ ...totals, kind: 'translation' }, { ...totals, kind: 'helper' }], plugins: [{ ...totals, count: 1, tokens: 400, measured: 1, priced: 1, estimated: 0, costUsd: 0.002, savedUsd: null, plugin: 'a.one' }] }
+    const rows = smallModelRows(stats, (id) => id === 'a.one' ? '评审提醒' : id)
+    expect(rows.map((row) => row.label)).toEqual(['翻译', '小助手', '评审提醒'])
+    expect(rows[0]?.totals).toMatchObject({ count: 1, tokens: 600, measured: 0, priced: 0, estimated: 1, costUsd: null, savedUsd: 0.01 })
+    expect(rows.map((row) => row.plugin)).toEqual([undefined, undefined, true])
+    expect(rows[1]?.totals).toMatchObject(totals)
+    expect(smallModelRows({ ...stats, plugins: undefined }, (id) => id)[0]?.totals).toMatchObject(totals)
+    expect(renderToStaticMarkup(createElement(Breakdown, { stats }))).toContain('a.one')
   })
 
   it('includes one-off work in daily totals and activity without inventing chat turns', () => {

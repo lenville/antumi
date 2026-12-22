@@ -11,6 +11,7 @@ import { useExternalSessions } from '../external-sessions'
 import { sessionProjectPath } from '../resumable-sessions'
 import { Toggle } from './SettingsControls'
 import { ChatPicker } from './ChatPicker'
+import { labelValue } from '../text-punctuation'
 
 const keyOf = (session: ExternalSession) => `${session.agent}:${session.sessionId}`
 const selectable = (session: ExternalSession) => session.problem === null && session.status !== 'imported'
@@ -109,7 +110,7 @@ export function SessionImportSettings() {
   return (
     <>
       <p className="settings-note">{t('SessionImportSettings.note')}</p>
-      {warnings.map((warning, index) => <p key={`${warning.agent}:${index}`} className="settings-note" role="status">{agentLabel(warning.agent)}：{warning.message}</p>)}
+      {warnings.map((warning, index) => <p key={`${warning.agent}:${index}`} className="settings-note" role="status">{labelValue(agentLabel(warning.agent), warning.message)}</p>)}
       <div className="session-import-toolbar">
         {agents.length > 1 && <ChatPicker label={t('SessionImportSettings.agentFilter')} value={agent}
           placeholder={t('SessionImportSettings.allAgents')} size="large" placement="below"

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { RpcError, type PetConflictStrategy, type PetImportResult, type PetLocalScanCandidate } from '@antumi/protocol'
 import { canPickPet, pickPet } from '../desktop-bridge'
-import { getLocale, t } from '../i18n'
+import { contentText, t } from '../i18n'
 import { importLocalPet, isLatestPetSelectionIntent, nextPetSelectionIntent, scanLocalPets } from '../pet-library'
 import { setPreference } from '../preferences'
 import { formatBadgeLabel } from './PetDetailModal'
@@ -59,7 +59,7 @@ export function PetLocalImportPanel({ ecosystemSupported, onImported }: {
       const result = await importLocalPet(sourcePath, conflict, source)
       if (isLatestPetSelectionIntent(token)) setPreference('petStyle', result.pet.id)
       onImported?.(result)
-      const localizedName = getLocale() === 'en' ? result.pet.name.en : result.pet.name.zh
+      const localizedName = contentText(result.pet.name)
       setNotice(
         result.renamedFrom
           ? t('Pet.importSuccessRenamed', { id: result.pet.id })

@@ -8,16 +8,19 @@ import { spawn } from 'node:child_process'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, type OpenDialogOptions, type WebContents } from 'electron'
 import { z } from 'zod'
-import { AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, resolveUiLocale, UiLocale } from '@antumi/protocol'
+import { AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, type CoreEndpoint } from '@antumi/protocol'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
+import { decodePreviewRequestPath } from '../shared/preview-path'
 import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSystemTray } from '../shared/close-behavior'
 import { readCloseBehavior, writeCloseBehavior } from './close-behavior-store'
 import { launchesAtLogin, supportsLoginItem, type LoginItemState } from '../shared/login-item'
 import { trayIconPath, trayMenuTemplate, WindowCloseController } from './system-tray'
 import { applicationMenu } from './application-menu'
+import { hasNativeText, loadNativeText, nativeText, type NativeArgs, type NativeKey, type NativeLabel } from './native-text'
+import { offeredLanguage } from '../shared/ui-languages'
 import type { BackendFileRead } from './linux-backend/backend-elsewhere'
 import { ShortcutAction, ShortcutSettings } from '../shared/keyboard-shortcuts'
-import { ensureBackend, stopBackendForInstall } from './backend'
+import { ensureBackend, installBlockers, readDaemonBuild, replaceStaleDaemon, stopBackendForInstall } from './backend'
 import { AppBackend } from './app-backend'
 import { BackendLocation, SaveBackendServer, sameLocation } from '../shared/backend-location'
 import { NoticeTarget, openTargetArgument, pendingTargetArgument, takeWatchedBackend, writeWatchedBackend, type WatchedBackendRef } from './watched-backends'
@@ -35,6 +38,7 @@ import { installedApps, openWith, type InstalledApp } from './open-with'
 import { AppUpdater, InstallBlocked } from './app-update'
 import { bundleOf, leftovers, relaunchBundle, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
+import { replaceMacBundle } from './mac-update-backend'
 import { VisualizationPages } from './visualization-pages'
 import { AgentPreviewPages } from './agent-preview-pages'
 import { PluginPageBundles } from './plugin-page-bundles'
@@ -52,7 +56,16 @@ const slot = new WindowSlot()
 let browserHost: BrowserHost | null = null
 let mainWindow: BrowserWindow | null = null
 let mainRendererReady = false
-let uiLocale: UiLocale = 'en'
+// The interface language the renderer chose: any language with a catalog file.
+let uiLanguage = 'en'
+function broadcastCoreReady(endpoint: CoreEndpoint): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send('antumi:core-ready', endpoint)
+    }
+  }
+}
+
 // Daemon and core, on this machine, in a WSL distro or on an SSH host: asked here for where core is
 // and how a path of its reads on this machine.
 const backend = new AppBackend({
@@ -69,11 +82,12 @@ const backend = new AppBackend({
       mainWindow.webContents.send('antumi:ssh-startup', progress)
     }
   },
+  onCoreReady: broadcastCoreReady,
   // From source: pack-linux-backend's output, to try a backend in WSL or on a server.
   ...(process.env.ANTUMI_LINUX_BACKEND ? { linuxBackendFolder: process.env.ANTUMI_LINUX_BACKEND } : {}),
   ...(process.env.ANTUMI_SSH_CONFIG ? { sshConfig: process.env.ANTUMI_SSH_CONFIG } : {})
 })
-const uiText = (en: string, zh: string): string => uiLocale === 'en' ? en : zh
+const uiText = <K extends NativeKey>(key: K, ...values: NativeArgs<K>): string => nativeText(uiLanguage, key, ...values)
 const PRELOAD = join(__dirname, '../preload/index.js')
 
 let tray: Tray | null = null
@@ -126,9 +140,9 @@ const closeController = new WindowCloseController({
     const options = {
       type: 'question' as const,
       title: 'Antumi',
-      message: uiText('What should happen when you close the window?', '关闭窗口时要执行什么操作？'),
-      buttons: [uiText('Minimize to tray', '最小化到系统托盘'), uiText('Quit', '退出'), uiText('Cancel', '取消')],
-      checkboxLabel: uiText('Remember my choice', '记住我的选择'),
+      message: uiText('Native.closeWhat'),
+      buttons: [uiText('Native.minimizeToTray'), uiText('Native.quit'), uiText('Native.cancel')],
+      checkboxLabel: uiText('Native.rememberChoice'),
       defaultId: 0,
       cancelId: 2
     }
@@ -147,7 +161,7 @@ function windowIcon() {
 }
 function refreshTrayMenu(): void {
   if (!isTrayActive()) return
-  tray?.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate(uiLocale, { onShow: () => revealMainWindow(), onQuit: () => app.quit() })))
+  tray?.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate(uiLanguage, { onShow: () => revealMainWindow(), onQuit: () => app.quit() })))
 }
 function createSystemTray(): void {
   if (!traySupported) return
@@ -263,9 +277,8 @@ function previewResponse(real: string, body: Buffer, source = `${PREVIEW_SCHEME}
 }
 
 async function servePreview(request: Request): Promise<Response> {
-  const url = new URL(request.url)
-  const named = decodeURIComponent(url.pathname)
-  if (url.host !== 'file') return new Response('not found', { status: 404 })
+  const named = decodePreviewRequestPath(request.url, false)
+  if (!named) return new Response('not found', { status: 404 })
   // A file of a backend this machine has no path to is read through its way there.
   const remote = backend.files()?.read(named, PREVIEW_MAX_BYTES)
   if (remote) {
@@ -273,7 +286,8 @@ async function servePreview(request: Request): Promise<Response> {
     return found.kind === 'file' ? previewResponse(found.real, found.bytes) : new Response('not found', { status: 404 })
   }
   // A Windows path comes as /C:/x (see urlPath in the renderer).
-  const spelled = process.platform === 'win32' && /^\/[a-zA-Z]:\//.test(named) ? named.slice(1) : named
+  const spelled = decodePreviewRequestPath(request.url, process.platform === 'win32')
+  if (!spelled) return new Response('not found', { status: 404 })
   // A file of a backend in WSL is read where this machine reaches it.
   const path = backend.fromBackendPath(spelled)
   if (!path || !isAbsolute(path)) return new Response('not found', { status: 404 })
@@ -485,11 +499,11 @@ const desktopPet = new DesktopPetWindow({
   }
 })
 
-const PANEL_TITLE: Record<PanelKind, { en: string; zh: string }> = {
-  browser: { en: 'Browser', zh: '浏览器' },
-  files: { en: 'Files', zh: '文件' },
-  git: { en: 'Git', zh: 'Git' },
-  terminal: { en: 'Terminal', zh: '终端' }
+const PANEL_TITLE: Record<PanelKind, NativeLabel> = {
+  browser: 'Native.panelBrowser',
+  files: 'Native.panelFiles',
+  git: 'Native.panelGit',
+  terminal: 'Native.panelTerminal'
 }
 
 function createPanelWindow(kind: PanelKind, slot: number): BrowserWindow {
@@ -499,7 +513,7 @@ function createPanelWindow(kind: PanelKind, slot: number): BrowserWindow {
     height: 760,
     minWidth: 720,
     minHeight: 480,
-    title: uiText(PANEL_TITLE[kind].en, PANEL_TITLE[kind].zh),
+    title: uiText(PANEL_TITLE[kind]),
     show: false,
     autoHideMenuBar: true,
     webPreferences: {
@@ -558,6 +572,10 @@ ipcMain.on('antumi:browser-bounds', (event, bounds: unknown) => {
 ipcMain.handle('antumi:browser-occluded', (event, occluded: unknown) => {
   const owner = BrowserWindow.fromWebContents(event.sender)
   if (owner) slot.setOccluded(owner, occluded === true)
+})
+ipcMain.handle('antumi:browser-snapshot', async (event) => {
+  const owner = BrowserWindow.fromWebContents(event.sender)
+  return owner ? slot.snapshot(owner) : null
 })
 
 const PanelShortcut = z.object({ action: ShortcutAction, addressFocused: z.boolean() })
@@ -663,9 +681,9 @@ ipcMain.handle('antumi:wallpaper-get', (event) => validWallpaperSender(event) ? 
 ipcMain.handle('antumi:wallpaper-pick', async (event) => {
   if (!validWallpaperSender(event)) return { ok: false, reason: 'invalid-file' }
   const options: OpenDialogOptions = {
-    title: uiText('Choose background image', '选择背景图片'),
+    title: uiText('Native.chooseBackgroundImage'),
     properties: ['openFile'],
-    filters: [{ name: uiText('Images', '图片'), extensions: [...WALLPAPER_DIALOG_EXTENSIONS] }]
+    filters: [{ name: uiText('Native.images'), extensions: [...WALLPAPER_DIALOG_EXTENSIONS] }]
   }
   const window = BrowserWindow.fromWebContents(event.sender)
   const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
@@ -710,7 +728,7 @@ ipcMain.handle('antumi:voice-uninstall', (event) => {
 ipcMain.handle('antumi:voice-pick-model-dir', async (event) => {
   if (!validVoiceSender(event)) return { ok: false, reason: 'canceled' }
   const options: OpenDialogOptions = {
-    title: uiText('Choose SenseVoiceSmall model folder', '选择 SenseVoiceSmall 模型目录'),
+    title: uiText('Native.chooseVoiceModelFolder'),
     properties: ['openDirectory']
   }
   const window = BrowserWindow.fromWebContents(event.sender)
@@ -794,13 +812,13 @@ ipcMain.handle('antumi:backend-server-saved', async (_event, request: unknown) =
 // A file or folder dropped on the window, put where the backend runs for core to read there: its
 // path there, or what went wrong as { error }. Refused where core reads this machine's files itself.
 ipcMain.handle('antumi:put-dropped', async (_event, local: unknown) => {
-  if (typeof local !== 'string' || !isAbsolute(local)) return { error: uiText('Invalid file path', '文件路径无效') }
+  if (typeof local !== 'string' || !isAbsolute(local)) return { error: uiText('Native.invalidFilePath') }
   const files = backend.files()
-  if (!files) return { error: uiText('Antumi reads the files of this computer itself', 'Antumi 能直接读到这台电脑上的文件') }
+  if (!files) return { error: uiText('Native.readsFilesItself') }
   const done = await files.put(local, 'drops')
   if (done.kind === 'ok') return { path: done.path }
-  if (done.kind === 'too-large') return { error: uiText('Over 100 MB, too large to put on the server', '超过 100 MB，不能放到服务器上') }
-  return { error: uiText(`Could not put it on the server: ${done.detail}`, `没能放到服务器上：${done.detail}`) }
+  if (done.kind === 'too-large') return { error: uiText('Native.tooLargeToPut') }
+  return { error: uiText('Native.couldNotPut', { detail: done.detail }) }
 })
 
 // A file dropped on the window, named as core reads it. Synchronous, as the drop's handler is.
@@ -816,8 +834,8 @@ function picked(window: BrowserWindow | null, path: string | undefined): string 
   const named = backend.toBackendPath(path)
   if (named) return named
   const message = backend.files()
-    ? uiText('Antumi runs on another machine, which cannot reach the files of this computer', 'Antumi 运行在另一台机器上，访问不到这台电脑上的文件')
-    : uiText('This place cannot be reached from the WSL distro Antumi runs in', '运行 Antumi 的 WSL 发行版访问不到这个位置')
+    ? uiText('Native.otherMachineCannotReach')
+    : uiText('Native.wslCannotReach')
   const options = { type: 'warning' as const, message, detail: path }
   if (window && !window.isDestroyed()) dialog.showMessageBoxSync(window, options)
   else dialog.showMessageBoxSync(options)
@@ -831,13 +849,13 @@ ipcMain.handle('antumi:set-theme', (_event, theme: unknown) => {
   }
 })
 
-ipcMain.handle('antumi:set-language', (event, locale: unknown) => {
+ipcMain.handle('antumi:set-language', async (event, language: unknown) => {
   if (event.sender !== mainWindow?.webContents && !requestPopup.owns(event.sender)) return
-  const parsed = UiLocale.safeParse(locale)
-  if (!parsed.success || parsed.data === uiLocale) return
-  uiLocale = parsed.data
+  if (typeof language !== 'string' || !hasNativeText(language) || language === uiLanguage) return
+  await loadNativeText(language)
+  uiLanguage = language
   refreshTrayMenu()
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(uiLocale, process.platform)))
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(uiLanguage, process.platform)))
 })
 
 // Chrome's words for a page that asks before it is left, over the window the user is in. Modal and
@@ -846,39 +864,43 @@ function confirmLeavePage(): boolean {
   const window = BrowserWindow.getFocusedWindow() ?? mainWindow
   const options = {
     type: 'question' as const,
-    buttons: [uiText('Leave', '离开'), uiText('Stay', '留下')],
+    buttons: [uiText('Native.leave'), uiText('Native.stay')],
     defaultId: 1,
     cancelId: 1,
-    message: uiText('Leave site?', '离开此网站？'),
-    detail: uiText('Changes you made may not be saved.', '系统可能不会保存您所做的更改。')
+    message: uiText('Native.leaveSite'),
+    detail: uiText('Native.changesMayNotBeSaved')
   }
   return (window && !window.isDestroyed() ? dialog.showMessageBoxSync(window, options) : dialog.showMessageBoxSync(options)) === 0
 }
 
 // Chrome's question for a page in a tab the user opened that asks for a device, the location or
 // another app. Asked over the window the tab is in; no answer kept, so the next request asks again.
-const TAB_PERMISSION_NAMES: Record<string, [string, string]> = {
-  media: ['use your camera or microphone', '使用摄像头或麦克风'],
-  geolocation: ['know your location', '获取你的位置'],
-  notifications: ['show notifications', '显示通知'],
-  openExternal: ['open another app', '打开其他应用'],
-  'clipboard-read': ['read your clipboard', '读取剪贴板'],
-  'display-capture': ['share your screen', '共享屏幕'],
-  fileSystem: ['edit files on this computer', '修改此电脑上的文件'],
-  pointerLock: ['hide and lock your pointer', '隐藏并锁定鼠标指针'],
-  'storage-access': ['use its cookies on this page', '在此页面使用它的 Cookie'],
-  'top-level-storage-access': ['use its cookies on this page', '在此页面使用它的 Cookie']
+const TAB_PERMISSION_QUESTIONS = {
+  media: 'Native.permissionMedia',
+  geolocation: 'Native.permissionLocation',
+  notifications: 'Native.permissionNotifications',
+  openExternal: 'Native.permissionOpenApp',
+  'clipboard-read': 'Native.permissionClipboard',
+  'display-capture': 'Native.permissionScreen',
+  fileSystem: 'Native.permissionFiles',
+  pointerLock: 'Native.permissionPointer',
+  'storage-access': 'Native.permissionCookies',
+  'top-level-storage-access': 'Native.permissionCookies'
+} as const
+function tabPermissionQuestion(permission: string, site: string): string {
+  return Object.hasOwn(TAB_PERMISSION_QUESTIONS, permission)
+    ? uiText(TAB_PERMISSION_QUESTIONS[permission as keyof typeof TAB_PERMISSION_QUESTIONS], { site })
+    : uiText('Native.permissionOther', { site, permission })
 }
 async function askTabPermission(contents: WebContents, request: TabPermissionRequest): Promise<boolean> {
   const window = BrowserWindow.fromWebContents(contents) ?? BrowserWindow.getFocusedWindow() ?? mainWindow
-  const [en, zh] = TAB_PERMISSION_NAMES[request.permission] ?? [request.permission, request.permission]
-  const site = request.origin || uiText('This page', '此网页')
+  const site = request.origin || uiText('Native.thisPage')
   const options = {
     type: 'question' as const,
-    buttons: [uiText('Allow', '允许'), uiText('Block', '阻止')],
+    buttons: [uiText('Native.allow'), uiText('Native.block')],
     defaultId: 1,
     cancelId: 1,
-    message: uiText(`${site} wants to ${en}`, `${site} 想要${zh}`),
+    message: tabPermissionQuestion(request.permission, site),
     ...(request.externalURL ? { detail: request.externalURL } : {})
   }
   const answer = window && !window.isDestroyed() ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
@@ -888,8 +910,8 @@ async function askTabPermission(contents: WebContents, request: TabPermissionReq
 ipcMain.handle('antumi:pick-plugin', async (event, kind: unknown) => {
   if (kind !== 'directory' && kind !== 'zip') return null
   const options: OpenDialogOptions = kind === 'directory'
-    ? { title: uiText('Choose plugin directory', '选择插件目录'), properties: ['openDirectory'] }
-    : { title: uiText('Choose plugin ZIP', '选择插件 ZIP'), properties: ['openFile'], filters: [{ name: uiText('Plugin ZIP', '插件 ZIP'), extensions: ['zip'] }] }
+    ? { title: uiText('Native.choosePluginDirectory'), properties: ['openDirectory'] }
+    : { title: uiText('Native.choosePluginZip'), properties: ['openFile'], filters: [{ name: uiText('Native.pluginZip'), extensions: ['zip'] }] }
   const window = BrowserWindow.fromWebContents(event.sender)
   const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
   return result.canceled ? null : picked(window, result.filePaths[0])
@@ -898,8 +920,8 @@ ipcMain.handle('antumi:pick-plugin', async (event, kind: unknown) => {
 ipcMain.handle('antumi:pick-pet', async (event, kind: unknown) => {
   if (kind !== 'directory' && kind !== 'zip') return null
   const options: OpenDialogOptions = kind === 'directory'
-    ? { title: uiText('Choose pet folder', '选择宠物文件夹'), properties: ['openDirectory'] }
-    : { title: uiText('Choose pet ZIP', '选择宠物压缩包'), properties: ['openFile'], filters: [{ name: uiText('Pet ZIP', '宠物压缩包'), extensions: ['zip'] }] }
+    ? { title: uiText('Native.choosePetFolder'), properties: ['openDirectory'] }
+    : { title: uiText('Native.choosePetZip'), properties: ['openFile'], filters: [{ name: uiText('Native.petZip'), extensions: ['zip'] }] }
   const window = BrowserWindow.fromWebContents(event.sender)
   const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
   return result.canceled ? null : picked(window, result.filePaths[0])
@@ -907,7 +929,7 @@ ipcMain.handle('antumi:pick-pet', async (event, kind: unknown) => {
 
 ipcMain.handle('antumi:pick-folder', async (event, defaultPath: unknown, title: unknown) => {
   const options: OpenDialogOptions = {
-    title: typeof title === 'string' && title ? title : uiText('Choose code repository', '选择代码仓库'),
+    title: typeof title === 'string' && title ? title : uiText('Native.chooseRepository'),
     properties: ['openDirectory'],
     // The renderer names a place as core does.
     defaultPath: (typeof defaultPath === 'string' ? backend.fromBackendPath(defaultPath) : null) ?? backend.dialogStart()
@@ -934,9 +956,9 @@ ipcMain.handle('antumi:bookmark-sources', () => findBookmarkSources(bookmarkPlac
 ipcMain.handle('antumi:bookmark-read', (_event, id: unknown) => (typeof id === 'string' ? readBookmarkSource(id, bookmarkPlaces()) : []))
 ipcMain.handle('antumi:bookmark-pick-html', async (event) => {
   const options: OpenDialogOptions = {
-    title: uiText('Choose exported bookmarks', '选择导出的收藏文件'),
+    title: uiText('Native.chooseExportedBookmarks'),
     properties: ['openFile'],
-    filters: [{ name: uiText('Bookmarks page', '收藏网页文件'), extensions: ['html', 'htm'] }]
+    filters: [{ name: uiText('Native.bookmarksPage'), extensions: ['html', 'htm'] }]
   }
   const window = BrowserWindow.fromWebContents(event.sender)
   const result = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options)
@@ -973,9 +995,9 @@ ipcMain.handle('antumi:reveal-file', async (_event, candidates: unknown) => {
 const SERVER_COPY_MAX_BYTES = 100 * 1024 * 1024
 async function openServerFile(named: string, read: Promise<BackendFileRead>): Promise<string> {
   const found = await read
-  if (found.kind === 'not-a-file') return uiText('A folder on the server cannot be opened on this computer', '服务器上的文件夹不能在这台电脑上打开')
-  if (found.kind === 'too-large') return uiText('The file is over 100 MB, too large to open from the server', '文件超过 100 MB，不能从服务器上打开')
-  if (found.kind !== 'file') return uiText(`Cannot open file: ${named}`, `无法打开文件：${named}`)
+  if (found.kind === 'not-a-file') return uiText('Native.serverFolderCannotOpen')
+  if (found.kind === 'too-large') return uiText('Native.serverFileTooLarge')
+  if (found.kind !== 'file') return uiText('Native.cannotOpenFile', { file: named })
   const folder = join(app.getPath('temp'), 'antumi-server-files', createHash('sha256').update(found.real).digest('hex').slice(0, 16))
   await mkdir(folder, { recursive: true })
   const copy = join(folder, basename(found.real))
@@ -985,15 +1007,15 @@ async function openServerFile(named: string, read: Promise<BackendFileRead>): Pr
 
 ipcMain.handle('antumi:open-file', async (_event, named: unknown) => {
   const remote = typeof named === 'string' ? backend.files()?.read(named, SERVER_COPY_MAX_BYTES) : undefined
-  if (remote && typeof named === 'string') return openServerFile(named, remote).catch(() => uiText(`Cannot open file: ${named}`, `无法打开文件：${named}`))
+  if (remote && typeof named === 'string') return openServerFile(named, remote).catch(() => uiText('Native.cannotOpenFile', { file: named }))
   const file = typeof named === 'string' ? backend.fromBackendPath(named) : null
-  if (!file || !isAbsolute(file) || file.includes('\0')) return uiText('Invalid file path', '文件路径无效')
+  if (!file || !isAbsolute(file) || file.includes('\0')) return uiText('Native.invalidFilePath')
   try {
     const info = await stat(file)
-    if (!info.isFile() && !info.isDirectory()) return uiText('This file cannot be opened', '不支持打开此文件')
+    if (!info.isFile() && !info.isDirectory()) return uiText('Native.fileCannotBeOpened')
     return await shell.openPath(file)
   } catch {
-    return uiText(`Cannot open file: ${file}`, `无法打开文件：${file}`)
+    return uiText('Native.cannotOpenFile', { file })
   }
 })
 
@@ -1029,25 +1051,25 @@ ipcMain.handle('antumi:open-with', async (_event, named: unknown, id: unknown) =
   // Where this machine has no path to the file, only an editor that reaches it itself, by its URL.
   const files = backend.files()
   if (files) {
-    if (typeof named !== 'string' || !named.startsWith('/') || named.includes('\0')) return uiText('Invalid file path', '文件路径无效')
+    if (typeof named !== 'string' || !named.startsWith('/') || named.includes('\0')) return uiText('Native.invalidFilePath')
     const url = typeof id === 'string' ? files.editorUrl(id, named, (await files.isDirectory(named)) === false) : null
-    if (!url) return uiText('This app cannot open files on the server', '这个应用打不开服务器上的文件')
+    if (!url) return uiText('Native.appCannotOpenServerFiles')
     try {
       await shell.openExternal(url)
       return ''
     } catch {
-      return uiText(`Cannot open on the server: ${named}`, `无法打开服务器上的：${named}`)
+      return uiText('Native.cannotOpenOnServer', { file: named })
     }
   }
   const file = typeof named === 'string' ? backend.fromBackendPath(named) : null
-  if (!file || !isAbsolute(file) || file.includes('\0')) return uiText('Invalid file path', '文件路径无效')
+  if (!file || !isAbsolute(file) || file.includes('\0')) return uiText('Native.invalidFilePath')
   const chosen = (await foundApps()).find((entry) => entry.id === id)
-  if (!chosen) return uiText('App not found', '找不到这个应用')
+  if (!chosen) return uiText('Native.appNotFound')
   try {
     await openWith(chosen, file)
     return ''
   } catch {
-    return uiText(`Cannot open with ${chosen.name}: ${file}`, `无法用 ${chosen.name} 打开：${file}`)
+    return uiText('Native.cannotOpenWith', { app: chosen.name, file })
   }
 })
 
@@ -1232,10 +1254,17 @@ const updater = app.isPackaged || updateApi ? new AppUpdater({
     if (process.platform === 'linux') return installAppImage(installer)
     const bundle = bundleOf(app.getPath('exe'))
     if (!bundle) throw new Error('not-a-bundle')
+    // Named before staging, so the user is asked before the new version is copied out.
+    if (!confirmed) {
+      const blockers = await installBlockers()
+      if (blockers?.length) throw new InstallBlocked(blockers)
+    }
     const staged = await stageFromDmg(installer, bundle, version)
-    await swapInto(bundle, staged)
-    // The daemon and core outlive the app (backend.ts): agents keep running, and the new version
-    // takes core over when it starts.
+    await replaceMacBundle({
+      stop: () => stopBackendForInstall(confirmed),
+      restore: () => ensureBackend(broadcastCoreReady),
+      replaceBundle: () => swapInto(bundle, staged)
+    })
     try {
       await relaunchBundle(bundle)
     } catch (error) {
@@ -1257,7 +1286,7 @@ async function installOnWindows(installer: string, confirmed?: readonly string[]
   if (!backend.stopped) {
     if (backend.blockers) throw new InstallBlocked(backend.blockers)
     // Part of it may have gone before the rest would not: bring back what is missing.
-    void ensureBackend()
+    void ensureBackend(broadcastCoreReady)
     throw new Error(backend.process === 'core' ? 'core-unresponsive' : 'daemon-unresponsive')
   }
   const child = spawn(installer, ['/S', '--updated', '--force-run'], { detached: true, stdio: 'ignore', windowsHide: true })
@@ -1268,7 +1297,7 @@ async function installOnWindows(installer: string, confirmed?: readonly string[]
     })
   } catch (error) {
     // Nothing replaced the app: bring back what was stopped for it.
-    void ensureBackend()
+    void ensureBackend(broadcastCoreReady)
     throw error
   }
   child.unref()
@@ -1297,7 +1326,8 @@ ipcMain.handle('antumi:update-check', () => updater?.check())
 ipcMain.handle('antumi:update-install', (event, confirmed: unknown) => {
   if (event.sender !== mainWindow?.webContents) return
   const ids = z.array(z.string().min(1)).nonempty().optional().safeParse(confirmed)
-  if (ids.success) return updater?.install(ids.data)
+  // The state it leaves, so the window that asked can offer to stop what blocked it.
+  if (ids.success) return updater?.install(ids.data).then(() => updater.current())
 })
 ipcMain.handle('antumi:update-skip', (_event, version: unknown) => updater?.skip(typeof version === 'string' ? version : null))
 ipcMain.handle('antumi:update-automatic', (event, automatic: unknown) => {
@@ -1305,6 +1335,24 @@ ipcMain.handle('antumi:update-automatic', (event, automatic: unknown) => {
   return updater?.setAutomatic(automatic)
 })
 ipcMain.handle('antumi:update-prerelease', (_event, prerelease: unknown) => updater?.setPrerelease(prerelease === true))
+
+function publishDaemonBuild(): void {
+  void readDaemonBuild().then((state) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('antumi:daemon-build', state)
+    }
+  }).catch((error: unknown) => console.error('[antumi] leftover daemon state was not read', error))
+}
+
+ipcMain.handle('antumi:daemon-build', () => readDaemonBuild())
+ipcMain.handle('antumi:replace-stale-daemon', async (event, confirmed: unknown) => {
+  if (event.sender !== mainWindow?.webContents) return
+  const ids = z.array(z.string().min(1)).nonempty().optional().safeParse(confirmed)
+  if (!ids.success) return
+  const stop = await replaceStaleDaemon(ids.data)
+  publishDaemonBuild()
+  return stop
+})
 
 // How often a daemon an update left running, busy at launch, is asked again whether it can go,
 // and a daemon that is gone is started again.
@@ -1367,12 +1415,14 @@ void app.whenReady().then(async () => {
   })
   // Windows names a notification's sender by this id, the installer's shortcut carries the same.
   if (process.platform === 'win32') app.setAppUserModelId('dev.antumi.desktop')
-  uiLocale = resolveUiLocale('system', app.getPreferredSystemLanguages())
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(uiLocale, process.platform)))
+  uiLanguage = offeredLanguage(app.getPreferredSystemLanguages()[0])
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenu(uiLanguage, process.platform)))
   // Apply a previously verified download before opening a window or starting the backend.
   if (await updater?.start()) return
   closeBehavior = await readCloseBehavior(closeBehaviorFile)
   if (appQuitting) return
+  // Start launching daemon and core alongside tray/window creation once pending updates are cleared.
+  const backendStart = backend.start()
   createSystemTray()
   mainWindowInitialized = true
   createWindow()
@@ -1387,7 +1437,7 @@ void app.whenReady().then(async () => {
       mirror: files ? async (local: string) => { const put = await files.put(local, 'downloads'); return put.kind === 'ok' ? put.path : null } : null
     }
   }
-  void backend.start().then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote, askTabPermission).then(
+  void backendStart.then(browserServer).catch(() => null).then((remote) => startBrowserHost(slot, backend.browserHostFile(), confirmLeavePage, remote, (key) => uiText(key), askTabPermission).then(
     (host) => {
       browserHost = host
       backend.browserHostStarted(host.server)
@@ -1396,18 +1446,34 @@ void app.whenReady().then(async () => {
   ))
   // The place the app switched away from is still running; its requests and finished turns are
   // told of while this one is shown.
-  void backend.start().then(startWatchedBackend, () => {}).catch(() => {}).finally(watchedDecided)
+  void backendStart.then(startWatchedBackend, () => {}).catch(() => {}).finally(watchedDecided)
+  void backendStart.then(() => publishDaemonBuild(), () => {})
   // A failed check is only logged: the next tick tries again.
   setInterval(
     () => {
-      if (updater?.current().status !== 'installing') void backend.replaceOldDaemon().catch((error: unknown) => console.error('[antumi] the old daemon was not replaced', error))
+      if (updater?.current().status !== 'installing') {
+        void backend.replaceOldDaemon()
+          .then(() => publishDaemonBuild())
+          .catch((error: unknown) => console.error('[antumi] the old daemon was not replaced', error))
+      }
     },
     OLD_DAEMON_CHECK_MS
   ).unref()
   app.on('activate', () => {
-    if (!mainWindow) {
+    if (!mainWindowInitialized || appQuitting) return
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow()
+      return
     }
+    const win = bringMainWindowUp()
+    if (!win || win.isFocused()) return
+    // macOS can give a floating panel focus while switching Spaces. Wait for the
+    // transition, and leave focus alone if the user has switched to another app.
+    setTimeout(() => {
+      if (appQuitting || mainWindow !== win) return
+      const focused = BrowserWindow.getFocusedWindow()
+      if (focused && (requestPopup.owns(focused.webContents) || desktopPet.owns(focused.webContents))) win.focus()
+    }, 500).unref()
   })
 })
 

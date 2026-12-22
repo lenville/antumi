@@ -78,7 +78,8 @@ export function subagentBrief(input: string | null): { kind: string | null; prom
   try {
     const parsed: unknown = JSON.parse(input)
     if (parsed && typeof parsed === 'object') {
-      const kind = 'subagent_type' in parsed && typeof parsed.subagent_type === 'string' ? parsed.subagent_type : null
+      const kind = 'subagent_type' in parsed && typeof parsed.subagent_type === 'string' ? parsed.subagent_type
+        : 'agent' in parsed && typeof parsed.agent === 'string' ? parsed.agent : null
       const prompt = 'prompt' in parsed && typeof parsed.prompt === 'string' ? parsed.prompt : null
       return { kind, prompt }
     }

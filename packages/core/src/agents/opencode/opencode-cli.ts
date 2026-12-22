@@ -84,15 +84,23 @@ export async function opencodeCatalog(cwd: string, _account?: unknown, isolatedH
   // Use a private server so discovery does not start a shared service.
   const printed = await output(command, ['api', '--standalone', 'GET', '/api/model', '--param', `location[directory]=${cwd}`], cwd, 30_000, undefined, env).catch(() => '')
   const catalog = parseOpenCodeModels(printed)
-  if (catalog) return catalog
-  // The standalone snapshot can arrive before providers finish loading. ACP waits for them,
-  // and an in-memory database keeps a shared probe out of the user's history. The isolated
-  // probe uses its own database so it can still see credentials saved there.
-  return probeChatCatalog(
-    new AcpDriver(opencodeDialect, 'catalog', { cwd, extraDirs: [], resume: null }, true),
-    { command, args: ['acp'], env: { OPENCODE_DISABLE_AUTOUPDATE: '1', ...(isolatedHistory ? env : { OPENCODE_DB: ':memory:' }) } },
-    cwd, CATALOG_TIMEOUT_MS, 'opencode'
-  )
+  // The standalone snapshot can arrive before every provider finishes loading, so mark it live
+  // without claiming completeness.
+  if (catalog) return { ...catalog, source: 'probe', complete: false, observedAt: Date.now() }
+  // The standalone snapshot can arrive before providers finish loading. ACP waits for them and
+  // reads the user's own database, so saved account credentials enable their providers. Its
+  // empty session is deleted afterwards so the probe leaves no session in the user's history.
+  const driver = new AcpDriver(opencodeDialect, 'catalog', { cwd, extraDirs: [], resume: null }, true)
+  try {
+    return await probeChatCatalog(
+      driver,
+      { command, args: ['acp'], env: { OPENCODE_DISABLE_AUTOUPDATE: '1', ...env } },
+      cwd, CATALOG_TIMEOUT_MS, 'opencode'
+    )
+  } finally {
+    const session = driver.providerSessionId()
+    if (session) await opencodeApi('DELETE', `/api/session/${encodeURIComponent(session)}`, cwd, undefined, isolatedHistory ? env : undefined).catch(() => {})
+  }
 }
 
 const ApiError = z.looseObject({ message: z.string() })

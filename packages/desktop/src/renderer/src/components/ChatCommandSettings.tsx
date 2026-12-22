@@ -3,6 +3,7 @@ import { useEffect, useId, useState, type FormEvent } from 'react'
 import { CHAT_COMMAND_ARGUMENTS, ChatCommandFields, MAX_PINNED_CHAT_COMMANDS, type SavedChatCommand } from '@antumi/protocol'
 import { deleteChatCommand, perform, pinChatCommand, saveChatCommand, useCore } from '../core-store'
 import { isShortcut, useShortcutLabel } from '../keyboard-shortcuts'
+import { PluginOriginPill } from './PluginOriginPill'
 import { projectName } from './ProjectPicker'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { SettingsGroup } from './SettingsControls'
@@ -110,6 +111,7 @@ function CommandRow({ command, onEdit, pins }: { command: SavedChatCommand; onEd
             <span className="settings-state-pill" title={command.projectPath ?? undefined}>
               {command.projectPath ? projectName(command.projectPath) : t('ChatCommandSettings.allConversations')}
             </span>
+            {command.pluginId && <PluginOriginPill pluginId={command.pluginId} />}
           </div>
           {command.description && <p>{command.description}</p>}
           <p className="command-library-prompt" title={command.prompt}>{command.prompt}</p>
@@ -125,8 +127,8 @@ function CommandRow({ command, onEdit, pins }: { command: SavedChatCommand; onEd
           >
             <PinIcon />{pinned ? t('ChatCommandSettings.pinned') : t('ChatCommandSettings.pin')}
           </button>}
-          <button type="button" className="button" onClick={onEdit}>{t('chatTools.edit')}</button>
-          <button type="button" className="button ghost" onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>
+          {!command.pluginId && <button type="button" className="button" onClick={onEdit}>{t('chatTools.edit')}</button>}
+          {!command.pluginId && <button type="button" className="button ghost" onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>}
         </div>
       </div>
       {removing && <div className="account-remove-confirm">

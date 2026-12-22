@@ -58,6 +58,18 @@ describe('HostGate', () => {
     expect(gate.takeOutcome('t1')).toBe('done')
   })
 
+  it('does not keep a popup\'s blocked navigation as the tab\'s outcome', async () => {
+    const asked: string[] = []
+    const gate = new HostGate((id) => (id === 42 ? { id: 't1', conversationId: 'conv', popup: true } : null), (check) => asked.push(check.checkId))
+    const fake = fakeSession()
+    gate.install(fake.session)
+    const denied = fake.navigate('https://example.com/', 42)
+    await vi.waitFor(() => expect(asked).toHaveLength(1))
+    gate.resolve(asked[0] ?? '', false)
+    expect(await denied).toEqual({ cancel: true })
+    expect(gate.takeOutcome('t1')).toBe('done')
+  })
+
   it('holds a tab\'s navigation in the network stack until core answers, and cancels a denied one', async () => {
     const asked: string[] = []
     const gate = new HostGate((id) => (id === 7 ? { id: 't1', conversationId: 'conv' } : null), (check) => asked.push(check.checkId))

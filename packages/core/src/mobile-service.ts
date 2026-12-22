@@ -1,7 +1,7 @@
 import { execFile, fork, type ChildProcess } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { chmod, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
-import { homedir, hostname, networkInterfaces } from 'node:os'
+import { hostname, networkInterfaces } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -45,8 +45,7 @@ import { projectLocation } from './conversation-files'
 import { Rejection } from './rejection'
 import { encryptWebPush, generateVapidKey, vapidAuthorization, vapidKeyFromJwk, type VapidKey } from './web-push'
 import { harmonyNotifyId, type HarmonyNotice, type HarmonyPushSender } from './harmony-push'
-import { redact, withoutMachinePaths } from './channel-output'
-import { noticeExcerpt } from './notice-excerpt'
+import { harmonyBody, noticeTitle, pushText, type TurnReply } from './notice-text'
 import type { Connection } from './rpc-server'
 
 // The phone link's control side (docs/MOBILE.md): settings, the computer's key, pairing, paired
@@ -58,6 +57,9 @@ const CONFIRM_MS = 2 * 60_000
 const RESTART_DELAYS_MS = [1_000, 5_000, 30_000, 60_000]
 const PUSH_GAP_MS = 30_000
 const OFFLINE_REFRESH_MS = 6 * 60 * 60_000
+
+// ntfy's priority names: a high one pops up rather than waiting in the notification centre.
+export type PushPriority = 'high' | 'default'
 
 export type GatewayLink = { send(message: CoreToGateway): void; stop(): void }
 export type GatewayLauncher = (onMessage: (message: GatewayToCore) => void, onExit: () => void) => GatewayLink
@@ -105,14 +107,15 @@ export type MobileServiceOptions = {
   computerName?: string
   // Interfaces' private addresses, and Tailscale's name for this computer if it has one.
   addresses?: () => Promise<string[]>
-  // click: what tapping the push opens on the phone, when phone access has a key.
-  post?: (url: string, body: string, click: string | null) => Promise<void>
+  // click: what tapping the push opens on the phone, when phone access has a key. priority: how
+  // urgently the phone should show it.
+  post?: (url: string, body: string, click: string | null, priority: PushPriority) => Promise<void>
   // An encrypted push to a phone's own endpoint; the push service's HTTP status.
   webPush?: (endpoint: string, headers: Record<string, string>, body: Uint8Array) => Promise<number>
   // Pushes to HarmonyOS phones through Huawei, when the user gave core a service account for it.
   harmonyPush?: HarmonyPushSender | null
   // What the agent said last in a turn that ended, for the HarmonyOS notice; empty when nothing.
-  turnReply?: (conversationId: string, turn: { stageId: string; id: string }) => string
+  turnReply?: TurnReply
   relay?: Partial<RelayDeps>
 }
 
@@ -355,16 +358,23 @@ export class MobileService {
     return this.notify()
   }
 
-  revoke(deviceId: string): MobileStatus {
+  // `by` is the connection asking; a phone may remove only its own device.
+  revoke(deviceId: string, by?: Connection): MobileStatus {
+    if (by?.mobile && by.mobile.deviceId !== deviceId) throw new Rejection('mobile-self-only', 'A phone can only remove its own pairing')
     if (!this.store.remove(deviceId)) throw new Rejection('mobile-device-unknown', `no device ${deviceId}`)
     this.dropSubscription(deviceId)
     this.dropOfflinePreferences(deviceId)
-    this.link?.send({ type: 'revoke', deviceId })
-    this.sendDevices()
     for (const connection of this.options.connections()) {
-      if (connection.mobile?.deviceId === deviceId) connection.close?.()
+      if (connection.mobile?.deviceId === deviceId) connection.mobile.revoked = true
     }
-    return this.notify()
+    const status = this.notify()
+    // Let the answer to this call reach the gateway first; it closes the phone's link once the
+    // phone has its answer, so the phone can tell whether the computer removed the pairing.
+    setImmediate(() => {
+      this.link?.send({ type: 'revoke', deviceId })
+      this.sendDevices()
+    })
+    return status
   }
 
   // Whether a HarmonyOS phone may hand in its Push Kit token (the mobile-push-harmony feature).
@@ -510,53 +520,24 @@ export class MobileService {
     // Only that something happened: an ntfy topic may be read by its server, so no titles or text.
     // The tap target names the conversation by its random ID alone.
     const click = this.key ? encodeChatLink({ computer: base64Url.encode(this.key.publicKey), conversation: conversation.id }) : null
-    const body = alert === 'waiting' ? '有会话在等你确认或回答' : alert === 'crashed' ? '有会话的 Agent 意外退出了' : alert === 'finishedAsking' ? '有会话本轮结束，并留了一个问题' : '有会话本轮结束了'
+    const body = pushText(alert)
+    // What waits for the user, or a crash, is worth popping up; a finished turn can wait quietly.
+    const priority: PushPriority = alert === 'finished' ? 'default' : 'high'
     if (url) {
       const post = this.options.post ?? defaultPost
-      void post(url, body, click).catch((error: unknown) => console.error('[antumi-core] phone push failed:', error instanceof Error ? error.message : error))
+      void post(url, body, click, priority).catch((error: unknown) => console.error('[antumi-core] phone push failed:', error instanceof Error ? error.message : error))
     }
     // A phone's own endpoint gets the title as well: only that phone can read it.
     if (this.key && phones.length) {
-      const payload: MobilePushPayload = { v: 1, c: base64Url.encode(this.key.publicKey), id: conversation.id, alert, title: conversation.title.slice(0, 200) }
+      const payload: MobilePushPayload = { v: 1, c: base64Url.encode(this.key.publicKey), id: conversation.id, alert, title: noticeTitle(conversation) }
       const harmony: HarmonyNotice | null = this.options.harmonyPush && phones.some(([, subscription]) => 'harmony' in subscription)
-        ? { title: payload.title || 'Antumi', body: this.harmonyBody(conversation, alert), open: click, replaces: harmonyNotifyId(conversation.id), badge: waitingCount(this.seen.values()) }
+        ? { title: payload.title || 'Antumi', body: harmonyBody(conversation, alert, this.options.turnReply), open: click, replaces: harmonyNotifyId(conversation.id), badge: waitingCount(this.seen.values()) }
         : null
       for (const [deviceId, subscription] of phones) {
         if (!('harmony' in subscription)) void this.webPush(deviceId, subscription, payload)
         else if (harmony) void this.harmonyPush(deviceId, subscription.harmony, harmony)
       }
     }
-  }
-
-  // Huawei shows the notice itself, so it carries the words, in Chinese: what the agent said last,
-  // or the question it asks, as a chat app's notice would. An approval's command stays on the
-  // computer. Huawei's servers see the title and this text, as with any app's push through it.
-  private harmonyBody(conversation: Conversation, alert: ConversationAlert): string {
-    const request = conversation.chat?.request
-    const question = () => (request?.kind === 'question' ? this.quoted(conversation, request.title) : '')
-    switch (alert) {
-      case 'crashed':
-        return 'Agent 意外退出了'
-      case 'waiting': {
-        const asked = question()
-        return asked ? `等你回答：${asked}` : '在等你确认或回答'
-      }
-      case 'finishedAsking': {
-        const asked = question()
-        return asked ? `留了一个问题：${asked}` : '本轮结束，留了一个问题'
-      }
-      case 'finished': {
-        const turn = conversation.lastTurn
-        const reply = turn ? this.options.turnReply?.(conversation.id, turn) : ''
-        return (reply && this.quoted(conversation, reply)) || '本轮结束了'
-      }
-    }
-  }
-
-  // Without anything that looks like a secret, or where things are on this computer.
-  private quoted(conversation: Conversation, text: string): string {
-    const roots = conversation.projectPaths.map((root) => ({ root, name: path.basename(root) }))
-    return noticeExcerpt(redact(withoutMachinePaths(text, homedir(), roots)).text)
   }
 
   private async harmonyPush(deviceId: string, token: string, notice: HarmonyNotice): Promise<void> {
@@ -883,9 +864,9 @@ export class MobileService {
   }
 }
 
-async function defaultPost(url: string, body: string, click: string | null): Promise<void> {
-  // ntfy opens Click on a tap; services without it ignore the header.
-  const headers: Record<string, string> = { Title: 'Antumi', Tags: 'antumi', ...(click ? { Click: click } : {}) }
+async function defaultPost(url: string, body: string, click: string | null, priority: PushPriority): Promise<void> {
+  // ntfy opens Click on a tap and pops up a high priority; services without them ignore both.
+  const headers: Record<string, string> = { Title: 'Antumi', Tags: 'antumi', 'X-Priority': priority, ...(click ? { Click: click } : {}) }
   const response = await fetch(url, { method: 'POST', body, headers, signal: AbortSignal.timeout(10_000) })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
 }

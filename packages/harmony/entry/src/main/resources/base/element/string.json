@@ -373,6 +373,14 @@
       "value": "额度已用完"
     },
     {
+      "name": "workbuddy_rate_limited",
+      "value": "WorkBuddy 使用频率受限"
+    },
+    {
+      "name": "workbuddy_rate_limited_until",
+      "value": "WorkBuddy 使用频率受限 · %s 重置"
+    },
+    {
       "name": "usage_limit_resets",
       "value": "额度已用完 · %s 恢复"
     },
@@ -701,6 +709,10 @@
       "value": "默认"
     },
     {
+      "name": "mode_dsh_workspace_write",
+      "value": "工作区内修改"
+    },
+    {
       "name": "mode_dsh_acceptedits",
       "value": "自动"
     },
@@ -713,8 +725,20 @@
       "value": "只读"
     },
     {
+      "name": "mode_dsh_read_only",
+      "value": "仅可查看"
+    },
+    {
       "name": "mode_dsh_bypass",
       "value": "全部放行"
+    },
+    {
+      "name": "mode_dsh_danger_full_access",
+      "value": "完全权限"
+    },
+    {
+      "name": "mode_dsh_auto",
+      "value": "自动审查"
     },
     {
       "name": "mode_antigravity_ask",
@@ -809,8 +833,16 @@
       "value": "自动审查"
     },
     {
+      "name": "mode_codebuddy_dontask",
+      "value": "不询问"
+    },
+    {
+      "name": "mode_codebuddy_fullaccess",
+      "value": "完全访问"
+    },
+    {
       "name": "mode_codebuddy_bypass",
-      "value": "全部放行"
+      "value": "bypassPermissions"
     },
     {
       "name": "mode_mcode_ask",
@@ -841,8 +873,16 @@
       "value": "自动审查"
     },
     {
+      "name": "mode_workbuddy_dontask",
+      "value": "不询问"
+    },
+    {
+      "name": "mode_workbuddy_fullaccess",
+      "value": "完全访问"
+    },
+    {
       "name": "mode_workbuddy_bypass",
-      "value": "全部放行"
+      "value": "bypassPermissions"
     },
     {
       "name": "mode_qoder_ask",
@@ -883,6 +923,38 @@
     {
       "name": "mode_kiro_acceptedits",
       "value": "自动执行"
+    },
+    {
+      "name": "mode_doubao_ask",
+      "value": "始终询问"
+    },
+    {
+      "name": "mode_doubao_auto",
+      "value": "有风险时询问"
+    },
+    {
+      "name": "mode_doubao_bypass",
+      "value": "全部放行"
+    },
+    {
+      "name": "mode_raccoon_ask",
+      "value": "默认"
+    },
+    {
+      "name": "mode_raccoon_auto",
+      "value": "不限文件"
+    },
+    {
+      "name": "mode_raccoon_bypass",
+      "value": "完全访问"
+    },
+    {
+      "name": "mode_openclaw_ask",
+      "value": "Gateway 默认"
+    },
+    {
+      "name": "mode_penguin_ask",
+      "value": "默认"
     },
     {
       "name": "mode_codearts_ask",
@@ -1125,6 +1197,14 @@
       "value": "推理强度"
     },
     {
+      "name": "service_tier",
+      "value": "速度档"
+    },
+    {
+      "name": "follow_default",
+      "value": "跟随默认"
+    },
+    {
       "name": "agent_default",
       "value": "默认"
     },
@@ -1175,6 +1255,14 @@
     {
       "name": "effort_ultra",
       "value": "超高"
+    },
+    {
+      "name": "effort_persistent",
+      "value": "持续"
+    },
+    {
+      "name": "effort_persistent_hint",
+      "value": "持续工作，可能连续跑数小时，用量会很大"
     },
     {
       "name": "new_conversation",
@@ -2301,6 +2389,10 @@
       "value": "强度"
     },
     {
+      "name": "chip_speed",
+      "value": "速度"
+    },
+    {
       "name": "mode_desc_claude_ask",
       "value": "改文件、运行命令前都先问你"
     },
@@ -2405,6 +2497,14 @@
       "value": "在项目沙箱内编辑和运行命令；扩大权限前先问你"
     },
     {
+      "name": "mode_desc_dsh_workspace_write",
+      "value": "在项目沙箱内编辑和运行命令；扩大权限前先问你"
+    },
+    {
+      "name": "mode_desc_dsh_auto",
+      "value": "由 DeepSeek Harness 自动审查工具操作"
+    },
+    {
       "name": "mode_desc_dsh_acceptedits",
       "value": "在项目里编辑和运行命令；越界操作直接拒绝，不会停下来问"
     },
@@ -2417,7 +2517,15 @@
       "value": "只读和搜索文件，拒绝修改及有副作用的工具"
     },
     {
+      "name": "mode_desc_dsh_read_only",
+      "value": "只读和搜索文件，拒绝修改及有副作用的工具"
+    },
+    {
       "name": "mode_desc_dsh_bypass",
+      "value": "不限制文件访问，也不请求工具审批"
+    },
+    {
+      "name": "mode_desc_dsh_danger_full_access",
       "value": "不限制文件访问，也不请求工具审批"
     },
     {
@@ -2513,8 +2621,16 @@
       "value": "由 AI 审查每个操作并直接放行或拦下，不再问你"
     },
     {
+      "name": "mode_desc_codebuddy_dontask",
+      "value": "直接拒绝需要审批的操作，不弹出确认"
+    },
+    {
+      "name": "mode_desc_codebuddy_fullaccess",
+      "value": "跳过所有权限检查，包括危险命令的确认"
+    },
+    {
       "name": "mode_desc_codebuddy_bypass",
-      "value": "所有工具直接运行，不再询问"
+      "value": "危险命令仍可能需要确认"
     },
     {
       "name": "mode_desc_codearts_ask",
@@ -2601,8 +2717,16 @@
       "value": "由 AI 审查每个操作并直接放行或拦下，不再问你"
     },
     {
+      "name": "mode_desc_workbuddy_dontask",
+      "value": "直接拒绝需要审批的操作，不弹出确认"
+    },
+    {
+      "name": "mode_desc_workbuddy_fullaccess",
+      "value": "跳过所有权限检查，包括危险命令的确认"
+    },
+    {
       "name": "mode_desc_workbuddy_bypass",
-      "value": "所有工具直接运行，不再询问"
+      "value": "危险命令仍可能需要确认"
     },
     {
       "name": "mode_desc_mcode_ask",
@@ -2655,6 +2779,38 @@
     {
       "name": "mode_desc_kiro_acceptedits",
       "value": "自动批准文件修改与常规工具，受限操作仍遵循 Kiro 权限规则（Autopilot）"
+    },
+    {
+      "name": "mode_desc_doubao_ask",
+      "value": "运行工具前先询问"
+    },
+    {
+      "name": "mode_desc_doubao_auto",
+      "value": "命令和文件修改由豆包判断有风险时才询问，其他工具运行前询问"
+    },
+    {
+      "name": "mode_desc_doubao_bypass",
+      "value": "运行工具时跳过审批"
+    },
+    {
+      "name": "mode_desc_raccoon_ask",
+      "value": "在项目里工作，访问项目以外的文件或执行危险命令前先询问"
+    },
+    {
+      "name": "mode_desc_raccoon_auto",
+      "value": "可访问任何文件，执行危险命令前仍先询问"
+    },
+    {
+      "name": "mode_desc_raccoon_bypass",
+      "value": "跳过所有权限检查"
+    },
+    {
+      "name": "mode_desc_openclaw_ask",
+      "value": "沿用 OpenClaw 的工具权限。仅当 Gateway 请求批准命令时才询问"
+    },
+    {
+      "name": "mode_desc_penguin_ask",
+      "value": "按该 Agent 在 PenguinHarness「API」标签页的审批设置运行（always-ask 时每个工具调用都会询问）"
     },
     {
       "name": "what_to_do",

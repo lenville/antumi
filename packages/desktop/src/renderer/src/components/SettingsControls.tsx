@@ -1,5 +1,5 @@
 import { t } from '../i18n'
-import { useId, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { RotateLeftIcon } from './icons'
 
 export function SettingsRow({
@@ -41,22 +41,75 @@ export function Segmented<T extends string>({
   labelId,
   value,
   options,
-  onChange
+  onChange,
+  disabled = false,
+  slide = false
 }: {
   labelId: string
   value: T
   options: readonly { value: T; label: string }[]
   onChange: (value: T) => void
+  disabled?: boolean
+  // The selected mark glides to the new choice instead of jumping.
+  slide?: boolean
 }) {
+  const selected = options.findIndex((option) => option.value === value)
+  const group = useRef<HTMLDivElement>(null)
+  const [thumb, setThumb] = useState<{ left: number; top: number; width: number; height: number } | null>(null)
+  // The first place is taken without gliding there; the choices may wrap, so it is measured, and again on resize.
+  const [placed, setPlaced] = useState(false)
+  useLayoutEffect(() => {
+    const element = group.current
+    if (!slide || !element) return
+    const measure = () => {
+      const button = element.querySelectorAll<HTMLButtonElement>('button[role="radio"]')[selected]
+      setThumb(button ? { left: button.offsetLeft, top: button.offsetTop, width: button.offsetWidth, height: button.offsetHeight } : null)
+    }
+    measure()
+    const frame = requestAnimationFrame(() => setPlaced(true))
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [slide, selected, options.length])
+
+  function moveSelection(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (disabled) return
+    let next: number
+    switch (event.key) {
+      case 'ArrowLeft':
+      case 'ArrowUp':
+        next = (index + options.length - 1) % options.length
+        break
+      case 'ArrowRight':
+      case 'ArrowDown':
+        next = (index + 1) % options.length
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    const option = options[next]
+    const buttons = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('button[role="radio"]')
+    buttons?.[next]?.focus()
+    if (option && next !== selected) onChange(option.value)
+  }
+
   return (
-    <div className="segmented" role="radiogroup" aria-labelledby={labelId}>
-      {options.map((option) => (
+    <div ref={group} className="segmented" data-slide={slide || undefined} data-placed={placed || undefined} role="radiogroup" aria-labelledby={labelId} aria-disabled={disabled || undefined}>
+      {slide && thumb && <span className="segmented-thumb" aria-hidden="true" style={thumb} />}
+      {options.map((option, index) => (
         <button
           key={option.value}
           type="button"
           role="radio"
           aria-checked={option.value === value}
-          onClick={() => onChange(option.value)}
+          tabIndex={index === Math.max(0, selected) ? 0 : -1}
+          disabled={disabled}
+          onKeyDown={(event) => moveSelection(event, index)}
+          onClick={() => { if (!disabled) onChange(option.value) }}
         >
           {option.label}
         </button>

@@ -1,0 +1,69 @@
+{
+  "labels": {
+    "pending": "Pendente"
+  },
+  "chatTools": {
+    "readFiles": "Leu {count} {count, plural, one {arquivo} other {arquivos}}"
+  },
+  "RequestPopup": {
+    "newReplies": "{count, plural, one {# nova resposta} other {# novas respostas}}"
+  },
+  "Native": {
+    "file": "Arquivo",
+    "show": "Mostrar o Antumi",
+    "quitAntumi": "Sair do Antumi"
+  },
+  "Webhook": {
+    "tab": "Webhook",
+    "add": "Adicionar webhook",
+    "editTitle": "Editar webhook",
+    "edit": "Editar",
+    "delete": "Excluir",
+    "confirm": "Excluir o webhook “{name}” e suas credenciais?",
+    "save": "Salvar",
+    "cancel": "Cancelar",
+    "open": "Abrir Notificações → Webhook",
+    "test": "Enviar teste",
+    "queued": "Na fila…",
+    "resume": "Retomar",
+    "enabled": "Enviar notificações",
+    "off": "Desativado",
+    "never": "Nenhum envio",
+    "paused": "Pausado após 10 falhas consecutivas.",
+    "privacy": "Administradores da plataforma podem ver e guardar as mensagens. Selecione “Apenas evento” para ocultar os títulos das conversas.",
+    "dingLimit": "Desde 01/09/2023, apenas grupos internos da empresa podem criar bots personalizados no DingTalk. Os bots existentes continuam funcionando.",
+    "name": "Nome",
+    "platform": "Plataforma",
+    "platform.dingtalk": "DingTalk",
+    "platform.feishu": "Feishu",
+    "platform.lark": "Lark",
+    "platform.wecom": "WeCom",
+    "platform.slack": "Slack",
+    "url": "URL do webhook",
+    "secret": "Segredo de assinatura (opcional)",
+    "stored": "Salvo. Deixe em branco para manter.",
+    "clear": "Remover o segredo salvo",
+    "kinds": "Quando notificar",
+    "kind.waiting": "A conversa aguarda aprovação ou resposta",
+    "kind.finishedAsking": "O turno termina com uma pergunta pendente",
+    "kind.finished": "O turno termina",
+    "kind.workFailed": "O trabalho falha",
+    "kind.crashed": "Um Agent encerra inesperadamente",
+    "content": "Conteúdo da mensagem",
+    "content.minimal": "Apenas evento",
+    "content.title": "Incluir título",
+    "content.excerpt": "Incluir título e resumo",
+    "result.sent": "Enviado",
+    "result.network": "Falha na conexão ou tempo esgotado",
+    "result.limited": "Limite de envio atingido. Aguardando nova tentativa",
+    "result.signature": "Assinatura incorreta",
+    "result.keyword": "Palavra-chave obrigatória ausente",
+    "result.address": "Webhook inválido ou inativo",
+    "result.rejected": "A plataforma recusou a mensagem",
+    "limit": "Você pode adicionar até cinco webhooks.",
+    "storage": "Não foi possível salvar as configurações do webhook.",
+    "invalid": "Insira uma URL HTTPS de webhook válida para esta plataforma.",
+    "invalidSecret": "Esta plataforma não usa segredo de assinatura.",
+    "missing": "Este webhook não está mais disponível."
+  }
+}

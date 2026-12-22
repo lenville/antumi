@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { agentDescriptor, agentSupportsReadOnly, squadMemberMode, squadMemberOwnMode, squadReadOnlyIssues, startModes, type AgentKind, type ChatPermissionMode, type AgentProfile, type Squad, type SquadFields, type SquadMember, type SquadReadOnlyIssue, type SquadRun } from '@antumi/protocol'
 import { perform, selectSquad, useCore } from './core-store'
+import { isPluginPanel } from './utility-panel-order'
 import { setPreference, usePreferences } from './preferences'
 import { replaySummaryChanges } from './attention-summaries'
 import { t } from './i18n'
@@ -75,18 +76,18 @@ export function rememberSquadMode(squadId: string, mode: ChatPermissionMode): vo
 export function showSquadRun(taskId: string): void {
   const state = useCore.getState()
   if (state.section !== 'tasks' || state.selectedId !== taskId || state.view !== 'chat') return
-  const toolOpen = state.browserPanelOpen || state.terminalPanelOpen || state.portsPanelOpen || state.filesPanelOpen || state.gitPanelOpen
+  const toolOpen = state.browserPanelOpen || state.terminalPanelOpen || state.portsPanelOpen || state.filesPanelOpen || state.gitPanelOpen || state.utilityPanelOrder.some(isPluginPanel)
   useCore.setState({ taskInspectorTab: 'squad', ...(toolOpen ? {} : { inspectorOpen: true }) })
 }
 
 export function squadReadOnlyIssueText(issue: SquadReadOnlyIssue): string {
-  return t(issue.leader ? 'SquadLaunchDialog.leaderReadOnlyUnsupported' : 'SquadLaunchDialog.memberReadOnlyUnsupported', {
+  return t('SquadLaunchDialog.memberReadOnlyUnsupported', {
     name: issue.memberName, agent: agentLabel(issue.agent)
   })
 }
 
-export async function saveSquad(fields: SquadFields, id?: string, shouldOpen: () => boolean = () => true): Promise<Squad | null> {
-  const squad = await perform((rpc) => id ? rpc.call('squads.update', { id, ...fields }) : rpc.call('squads.create', fields))
+export async function saveSquad(fields: SquadFields, id?: string, shouldOpen: () => boolean = () => true, onError?: (message: string) => void): Promise<Squad | null> {
+  const squad = await perform((rpc) => id ? rpc.call('squads.update', { id, ...fields }) : rpc.call('squads.create', fields), onError)
   if (squad) {
     useCore.setState((state) => ({ squads: { ...state.squads, [squad.id]: squad } }))
     if (shouldOpen()) selectSquad(squad.id)
@@ -113,7 +114,7 @@ export function useSquadRuns(taskId: string): SquadRun[] {
   return Object.values(runs).filter((run) => run.taskId === taskId).sort((a, b) => b.createdAt - a.createdAt)
 }
 
-// What keeps a team's leader or read-only member off its agent kind: nothing on a core that holds them
+// What keeps a team's read-only member off its agent kind: nothing on a core that holds them
 // to their role by their instructions (feature read-only-by-instruction); else a kind with no read-only mode.
 export function squadSeatIssues(squad: Pick<Squad, 'members' | 'leaderId'>, byInstruction: boolean): SquadReadOnlyIssue[] {
   return byInstruction ? [] : squadReadOnlyIssues(squad)

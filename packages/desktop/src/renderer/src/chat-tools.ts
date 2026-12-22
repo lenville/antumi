@@ -3,6 +3,7 @@ import { BROWSER_HOST_TOOL, browserToolKind, isBrowserBookmarksTool, CODEX_IMAGE
 import { browserOperation } from './browser-activity'
 import { antumiToolPresentation, antumiToolTitle, type SavedAgents } from './antumi-tool-presentation'
 import { isMemoryTool, memoryToolLabel, memoryToolTitle } from './memory-tool-presentation'
+import { joinClauses } from './text-punctuation'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 
@@ -163,7 +164,7 @@ export function runSummary(tools: readonly Pick<ToolItem, 'name' | 'display'>[])
     const current = counts.get(kind)
     counts.set(kind, { count: (current?.count ?? 0) + 1, say })
   }
-  return [...counts.values()].map(({ count, say }) => say(count)).join('，')
+  return joinClauses([...counts.values()].map(({ count, say }) => say(count)))
 }
 
 // While a run goes it reads as the call under way, when that call says what it does in words;

@@ -1,4 +1,3 @@
-import type { UiLocale } from '@antumi/protocol'
 import { isSettledDanmakuKind, SETTLED_DANMAKU_KINDS, type DanmakuActivity, type DanmakuEvent, type SettledDanmakuKind } from './danmaku-events'
 import { t } from './i18n'
 
@@ -69,14 +68,14 @@ export function releaseDanmakuBacklog(
   return { awaiting, shown, folded }
 }
 
-export function danmakuBacklogSummary(counts: DanmakuBacklogCounts, locale: UiLocale): { text: string; variant: 'milestone' | 'alert' } {
+export function danmakuBacklogSummary(counts: DanmakuBacklogCounts, language: string): { text: string; variant: 'milestone' | 'alert' } {
   const parts = [
     counts.awaiting > 0 ? t('Danmaku.backlogAwaiting', { count: counts.awaiting }) : null,
     counts.failed > 0 ? t('Danmaku.backlogFailed', { count: counts.failed }) : null,
     counts.completed > 0 ? t('Danmaku.backlogCompleted', { count: counts.completed }) : null
   ].filter((part): part is string => part !== null)
   return {
-    text: t('Danmaku.backlogSummary', { items: new Intl.ListFormat(locale, { type: 'conjunction' }).format(parts) }),
+    text: t('Danmaku.backlogSummary', { items: new Intl.ListFormat(language, { type: 'conjunction' }).format(parts) }),
     variant: counts.awaiting > 0 || counts.failed > 0 ? 'alert' : 'milestone'
   }
 }

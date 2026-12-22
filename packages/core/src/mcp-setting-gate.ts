@@ -15,3 +15,10 @@ export async function turnedOff(rpc: Pick<RpcConnection, 'call'>, setting: Gated
   const settings = await rpc.call('system.chatSettings', {}).catch(() => null)
   return settings?.[setting] === false ? REFUSAL[setting] : null
 }
+
+// Speed tiers an agent picks for a delegation spend more of the user's quota, so the user opts in
+// (allowAgentFast) and the tools ask again on every call; a core that cannot say allows none.
+export async function allowsAgentFast(rpc: Pick<RpcConnection, 'call'>): Promise<boolean> {
+  const settings = await rpc.call('system.chatSettings', {}).catch(() => null)
+  return settings?.allowAgentFast === true
+}

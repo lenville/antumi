@@ -1,7 +1,10 @@
+import { AGENT_READS } from './agents'
+import { PET_PNG_READ } from './pet'
 import { CLIENT_READS } from './pull-request'
 import {
   PROTOCOL_VERSION,
   RpcFrame,
+  UnknownAgentCliChange,
   isRpcNotificationName,
   rpcNotificationSchemas,
   rpcSchemas,
@@ -16,7 +19,9 @@ export class RpcError extends Error {
   constructor(
     message: string,
     readonly code: number,
-    readonly reason: string | null
+    readonly reason: string | null,
+    // What the refusal says beyond its reason (error.data.payload), unread until a caller parses it.
+    readonly payload?: unknown
   ) {
     super(message)
     this.name = 'RpcError'
@@ -80,10 +85,11 @@ export function createRpcClient(send: (frame: string) => void): RpcClient {
           return
         }
         const { message, code, data } = msg.error
-        pending.get(msg.id)?.reject(new RpcError(message, code, data?.reason ?? null))
+        pending.get(msg.id)?.reject(new RpcError(message, code, data?.reason ?? null, data?.payload))
         pending.delete(msg.id)
       } else if (!('id' in msg) && isRpcNotificationName(msg.method)) {
         // Unknown notifications are dropped so an older client survives a newer core.
+        if (msg.method === 'system.agentCliChanged' && UnknownAgentCliChange.safeParse(msg.params).success) return
         listeners.get(msg.method)?.forEach((listener) => listener(msg.params))
       }
     },
@@ -103,12 +109,15 @@ export type RpcConnection = RpcClient & {
   home?: { path: string; windows: boolean }
   // Where worktrees go unless the user picked a folder (see system.hello).
   worktreesDefault?: string
+  // The largest frame the core accepts on one message (see system.hello); older cores leave it out.
+  maxFrameBytes?: number
 }
 
 const CONNECT_TIMEOUT_MS = 15_000
 
-// client: what the connection is to be held to from its first call on (see system.hello).
-export function connectRpc(url: string, client?: RpcParams<'system.hello'>['client']): Promise<RpcConnection> {
+// client: what the connection is to be held to from its first call on (see system.hello). reads:
+// what this client reads on top of CLIENT_READS, for one that shows what only it can (a notification).
+export function connectRpc(url: string, client?: RpcParams<'system.hello'>['client'], reads: readonly string[] = []): Promise<RpcConnection> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url)
     const rpc = createRpcClient((frame) => socket.send(frame))
@@ -141,13 +150,13 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
       if (ended) return
       opened = true
       try {
-        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS], ...(client ? { client } : {}) })
+        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS, PET_PNG_READ, ...AGENT_READS, ...reads], ...(client ? { client } : {}) })
         if (hello.protocolVersion !== PROTOCOL_VERSION) {
           throw new Error(
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`
           )
         }
-        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}) })
+        resolve({ ...rpc, call, close: () => socket.close(), closed, features: hello.features ?? [], ...(hello.home ? { home: hello.home } : {}), ...(hello.worktreesDefault ? { worktreesDefault: hello.worktreesDefault } : {}), ...(hello.maxFrameBytes ? { maxFrameBytes: hello.maxFrameBytes } : {}) })
       } catch (error) {
         if (!ended) socket.close()
         reject(error instanceof Error ? error : new Error(String(error)))

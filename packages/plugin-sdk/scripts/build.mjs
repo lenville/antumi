@@ -23,7 +23,8 @@ for (const file of await readdir(declarations, { recursive: true })) {
   if (!file.endsWith('.d.ts')) continue
   const name = path.join(declarations, file)
   const text = await readFile(name, 'utf8')
-  await writeFile(name, text.replace(/from (['"])(\.[^'"]+)\1/g, (match, quote, specifier) => {
-    return path.extname(specifier) ? match : `from ${quote}${specifier}.js${quote}`
+  // Both `from './x'` and the `import("./x")` tsc writes for an inferred type: NodeNext needs the extension.
+  await writeFile(name, text.replace(/(from |import\()(['"])(\.[^'"]+)\2/g, (match, lead, quote, specifier) => {
+    return path.extname(specifier) ? match : `${lead}${quote}${specifier}.js${quote}`
   }))
 }

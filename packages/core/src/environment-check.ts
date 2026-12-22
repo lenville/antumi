@@ -43,11 +43,30 @@ type Options = {
   pathEnv: string
   platform: NodeJS.Platform
   // Whether the tool has an account to run with; left out for one that has none to have.
-  signedIn: Partial<Record<EnvironmentTool, () => Promise<boolean | null>>>
+  signedIn: Partial<Record<EnvironmentTool, (defaultSignedIn?: boolean | null) => Promise<boolean | null>>>
   authentication?: Partial<Record<EnvironmentTool, () => Promise<Pick<EnvironmentCheck, 'signedIn' | 'authSource'>>>>
   applicationDirs?: string[]
   now?: () => number
   changed?: (environment: Environment) => void
+  // macOS only: whether the git found is the stand-in for developer tools that are not installed.
+  macGitStub?: (path: string) => Promise<boolean>
+}
+
+// On macOS /usr/bin/git is always there; without the developer tools it is a stand-in that, once
+// run, offers to install them in a system dialog. Whether they are there is asked of xcode-select,
+// which never does, so the stand-in is never started.
+export async function isMacGitStub(path: string): Promise<boolean> {
+  return path === '/usr/bin/git' && !await macDeveloperToolsInstalled()
+}
+
+async function macDeveloperToolsInstalled(): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync('xcode-select', ['-p'], { timeout: VERSION_TIMEOUT_MS })
+    const dir = stdout.trim()
+    return dir !== '' && await access(join(dir, 'usr', 'bin', 'git'), constants.X_OK).then(() => true, () => false)
+  } catch {
+    return false
+  }
 }
 
 // The first of the directories holding an executable of that name; null when none does.
@@ -62,6 +81,20 @@ export async function findOnPath(name: string, pathEnv: string, platform: NodeJS
     }
   }
   return null
+}
+
+async function gitInstaller(pathEnv: string, platform: NodeJS.Platform): Promise<EnvironmentCheck['gitInstaller']> {
+  if (platform === 'darwin') return { manager: 'xcode-select', sudo: false }
+  if (platform === 'win32') {
+    if (await findOnPath('winget', pathEnv, platform)) return { manager: 'winget', sudo: false }
+    return
+  }
+  if (platform !== 'linux') return
+  const sudo = process.getuid?.() !== 0
+  if (sudo && !await findOnPath('sudo', pathEnv, platform)) return
+  for (const manager of ['apt-get', 'dnf', 'pacman', 'apk', 'zypper', 'yum']) {
+    if (await findOnPath(manager, pathEnv, platform)) return { manager, sudo }
+  }
 }
 
 // "git version 2.39.3", "2.1.263 (Claude Code)", "codex-cli 0.156.1": the first dotted triple.
@@ -222,17 +255,24 @@ export class EnvironmentService {
     const adapter = isAgentKind(tool) ? adapterOf(tool) : undefined
     const detect = adapter?.detect
     if (detect) {
-      const detected = await detect(pathEnv, platform)
+      // One agent whose detection throws (a Windows shim only a shell could run) is that agent's
+      // problem, not every agent's: it is reported unknown and the rest are still checked.
+      const detected = await detect(pathEnv, platform).catch(async () => ({
+        status: 'unknown' as const, version: null, path: await findOnPath(tool, pathEnv, platform).catch(() => null), signedIn: null, problem: 'probe-failed' as const
+      }))
       const login = detected.status === 'ok' && adapter?.nativeAccountLogin ? { nativeAccountLogin: true as const } : {}
       if (detected.status === 'ok' && detected.signedIn !== true) {
         const auth = authentication?.[tool]
-        const identity = auth ? await auth().catch(() => ({ signedIn: null })) : { signedIn: signedIn[tool] ? await signedIn[tool]().catch(() => null) : null }
+        const identity = auth ? await auth().catch(() => ({ signedIn: null })) : { signedIn: signedIn[tool] ? await signedIn[tool](detected.signedIn).catch(() => null) : null }
         if (identity.signedIn === true || (detected.signedIn === null && identity.signedIn !== null)) return { tool, ...detected, ...login, ...identity }
       }
       return { tool, ...detected, ...login }
     }
     const path = await findOnPath(tool, pathEnv, platform)
-    if (!path) return { tool, status: 'missing', version: null, path: null, signedIn: null }
+    if (!path || (tool === 'git' && platform === 'darwin' && await (this.options.macGitStub ?? isMacGitStub)(path))) {
+      const installer = tool === 'git' && await gitInstaller(pathEnv, platform)
+      return { tool, status: 'missing', version: null, path: null, signedIn: null, ...(installer && { gitInstaller: installer }) }
+    }
     const version = await this.version(path)
     const auth = authentication?.[tool]
     const identity = auth ? await auth().catch(() => ({ signedIn: null })) : { signedIn: signedIn[tool] ? await signedIn[tool]().catch(() => null) : null }

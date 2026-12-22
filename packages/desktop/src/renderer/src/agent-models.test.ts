@@ -1,7 +1,7 @@
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createRpcClient, ModelProvider, type AgentKind, type ChatCatalog, type RpcConnection } from '@antumi/protocol'
+import { createRpcClient, ModelProvider, type AgentKind, type ChatCatalog, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 
 // Minimal DOM stub so React 19's real createRoot reconciler and effects run in Vitest's node runtime.
 vi.hoisted(() => {
@@ -103,8 +103,17 @@ vi.hoisted(() => {
   vi.stubGlobal('Node', FakeNode)
 })
 
+// The composer's pickers as props only: what a mounted ChatOptionsBar offers is what it hands them.
+vi.mock('./components/ChatPicker', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./components/ChatPicker')>(),
+  ChatPicker: () => null
+}))
+vi.mock('./components/ModelRoutePicker', () => ({ ModelRoutePicker: vi.fn(() => null) }))
+
 import { useCore } from './core-store'
 import { useProviderCatalogState, type AgentCatalogState } from './agent-models'
+import { ModelRoutePicker } from './components/ModelRoutePicker'
+import { ChatOptionsBar } from './components/ChatOptionsBar'
 
 type PendingRequest = {
   id: number
@@ -361,5 +370,59 @@ describe('useProviderCatalogState', () => {
     act(() => { root?.unmount(); root = null })
     opencodeAfterBack.resolve(catalogOf('local/after-unmount'))
     await flush()
+  })
+})
+
+describe('a conversation left open on a model provider (#544)', () => {
+  const provider = (revision: number, ...ids: string[]) => ModelProvider.parse({
+    ...makeProvider(revision), agents: ['codex'], openai: { responsesUrl: 'https://gw.example/v1/responses', chatUrl: null },
+    models: ids.map((id) => ({ id, label: null, contextWindow: null, maxOutput: null, efforts: [] }))
+  })
+  const conversation: Conversation = {
+    id: 'open', title: 'Open chat', titleLocked: false, agent: 'codex', workspacePath: '/repo', projectPaths: [], managedWorkspace: false,
+    sessionId: 'running', createdAt: 0, updatedAt: 0, modelProvider: 'gw', chat: { turn: 'idle' },
+    chatOptions: { permissionMode: null, model: null, effort: null, account: null }
+  }
+  // What the stage listed as it started, before the provider was edited.
+  const state: Extract<ChatItem, { kind: 'state' }> = {
+    id: 'state', stageId: 'stage', at: 0, revision: 1, kind: 'state', permissionMode: null, permissionModes: [], model: 'gw-model',
+    models: [{ id: 'gw-model', label: 'gw-model', description: null, efforts: [], isDefault: true }, { id: 'gw-old', label: 'gw-old', description: null, efforts: [], isDefault: false }],
+    effort: null, context: null, todos: [], activity: null, turnUsage: null, queued: null, queue: [], steerable: false, commands: []
+  }
+  const offered = () => vi.mocked(ModelRoutePicker).mock.lastCall?.[0].models.map((each) => each.value)
+  const catalogAsks = (requests: PendingRequest[]) => requests.filter((each) => JSON.stringify(each.params) === JSON.stringify({ agent: 'codex', modelProvider: 'gw' }))
+
+  function mount(sessionId: string | null = 'running') {
+    container = document.createElement('div')
+    document.body.appendChild(container)
+    root = createRoot(container)
+    act(() => { root?.render(createElement(ChatOptionsBar, { conversation: { ...conversation, sessionId }, state })) })
+  }
+
+  it.each(['running', null])('offers the models saved in settings since, without reopening the chat (session %s)', async (sessionId) => {
+    vi.mocked(ModelRoutePicker).mockClear()
+    const { rpc, requests } = makeRpc(['provider-models-current'])
+    useCore.setState({ rpc, modelProviders: [provider(1, 'gw-model', 'gw-old')] })
+    mount(sessionId)
+    catalogAsks(requests)[0]!.resolve(catalogOf('gw-model', 'gw-old'))
+    await flush()
+    expect(offered()).toEqual(['gw-model', 'gw-old'])
+
+    // Saved in settings: one added, one removed; modelProviders.changed brings the new revision.
+    act(() => { useCore.setState({ modelProviders: [provider(2, 'gw-model', 'gw-new')] }) })
+    expect(catalogAsks(requests)).toHaveLength(2)
+    catalogAsks(requests)[1]!.resolve(catalogOf('gw-model', 'gw-new'))
+    await flush()
+    expect(offered()).toEqual(['gw-model', 'gw-new'])
+  })
+
+  it('keeps to the stage\'s list on an older core, whose next start would not take the new ones', async () => {
+    vi.mocked(ModelRoutePicker).mockClear()
+    const { rpc, requests } = makeRpc([])
+    useCore.setState({ rpc, modelProviders: [provider(2, 'gw-model', 'gw-new')] })
+    mount()
+    await flush()
+    expect(catalogAsks(requests)).toHaveLength(0)
+    expect(offered()).toEqual(['gw-model', 'gw-old'])
   })
 })

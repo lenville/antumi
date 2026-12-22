@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { chatItemKey, type ConversationSearchMessage } from '@antumi/protocol'
+import { BACKGROUND_ASSISTANT_PREFIX, chatItemKey, type ConversationSearchMessage } from '@antumi/protocol'
 import type { FindTarget } from './chat-find'
 
 // A search outside a chat that found words in it: the chat opens its find on them when it shows,
@@ -9,9 +9,11 @@ export type ChatFindRequest = { query: string; target: FindTarget | null }
 
 const useRequestStore = create<{ conversationId: string; request: ChatFindRequest } | { conversationId: null; request: null }>()(() => ({ conversationId: null, request: null }))
 
-// A search hit names the turn by the ref of the user's message that opened it.
+// Background replies have their own item id instead of the ref of a user message.
 export function findTarget(message: ConversationSearchMessage | undefined): FindTarget | null {
-  return message ? { entryKey: `item:${chatItemKey({ stageId: message.stageId, id: `u:${message.ref}` })}`, role: message.role } : null
+  if (!message) return null
+  const id = message.role === 'assistant' && message.ref.startsWith(BACKGROUND_ASSISTANT_PREFIX) ? message.ref : `u:${message.ref}`
+  return { entryKey: `item:${chatItemKey({ stageId: message.stageId, id })}`, role: message.role }
 }
 
 export function requestChatFind(conversationId: string, query: string, message?: ConversationSearchMessage): void {

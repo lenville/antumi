@@ -1,11 +1,12 @@
-import type { AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatModelRequest, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
+import type { AccountCheckin, AgentAuthentication, AgentCliInstallation, AgentKind, ChatCatalog, ChatModel, ChatModelRequest, ChatPermissionMode, EnvironmentCheck, FileRewind, KnowledgeBase } from '@antumi/protocol'
 import type { AccountAuthCommand, AgentCommand, AgentMcpServer, McpServer } from '../agent-command'
 import type { ChatDriver, ChatPreferences, ChatStageOptions } from '../chat-driver'
 import type { ResetCreditUse, UsageSource } from '../usage-source'
 import type { QuickAnswer } from '../model-metering'
-import type { ProviderLaunch } from '../provider-launch'
+import type { ProviderLaunch, ProviderModelsLaunch } from '../provider-launch'
 import type { TranscriptSource } from '../agent-transcripts'
 import type { Rejection } from '../rejection'
+import type { BrowserSignInFlow } from './browser-sign-in'
 
 // What a chat stage's agent starts with, which its adapter turns into its own command line. The
 // stream carries every message, the handoff prompt included: none goes in argv.
@@ -43,6 +44,8 @@ export type AgentLaunch = {
   // server but Antumi's and userMcp, none of its own configuration or account (a project's
   // .mcp.json, claude.ai connectors), and no fetching or searching the web.
   unwatched?: boolean
+  // Claude Code's custom compaction window for conversations using the local configuration.
+  claudeAutoCompactWindow?: number
   // Whether Antumi's tools for the user's to-dos come along, and the note on when to use them; unset is on.
   todos?: boolean
   // Whether Antumi's own step-progress tool is offered where the agent's headless CLI lacks one; unset is on.
@@ -80,27 +83,52 @@ export type AccountSession = { access: string; refresh: string; expires: number;
 // a browser sign-in was made as, sent with its calls; none with a token the user gave.
 export type CreditsAuth = { origin: string; token: string; userId: string; client?: Record<string, string> }
 
+// Null fields are unknown to the service or absent from its response. blocked: an open day this computer cannot claim, for a
+// service that checks the device a claim comes from (AccountCheckin.blocked).
+export type CheckinBlock = NonNullable<AccountCheckin['blocked']>
+export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null; blocked?: CheckinBlock }
+
+// Claiming today: `already-claimed`, the refusals and a device that cannot claim it are answers, not failures.
+export type CheckinClaim =
+  | { claimed: true; credit: number | null; streakDays: number | null }
+  | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' | CheckinBlock }
+
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
   // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
   own?: false
-  // For an agent whose descriptor has accountCredits: the service of an edition, and when a browser sign-in is due to be renewed
-  // or has ended for good.
+  // For an agent whose descriptor has accountCredits: the service of an edition.
   credits?: {
     origin(edition: string | null | undefined): string | null
-    renewalDue(session: AccountSession, now: number): boolean
-    sessionEnded(session: AccountSession, now: number): boolean
   }
+  // For an agent whose descriptor has accountBrowserSignIn: the sign-in in the browser of each of those editions (browser-sign-in.ts).
+  browserSignIn?: BrowserSignInFlow
+  // The timezone defines which day the service counts as today. retryAfter: how long the daily claim waits after this failure,
+  // where the service wants longer than the usual ten minutes.
+  checkin?: {
+    timezone: string
+    status(auth: CreditsAuth): Promise<CheckinReading | null>
+    claim(auth: CreditsAuth): Promise<CheckinClaim>
+    retryAfter?(error: unknown): number | undefined
+  }
+  // For an agent whose descriptor has accountCheckin: what reads and claims the check-in of the account signed in in `home` (the
+  // user's own where undefined), from that sign-in, read and never written. Null where it is not signed in, 'unsupported' where
+  // its sign-in is at a site with no check-in, 'unsupported-sign-in' where its kind of sign-in has none to read.
+  checkinAuth?(home: string | undefined): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null>
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
   prepare(home: string, account?: { edition: string | null; sessions: () => readonly string[] }): Promise<void>
   identity(home: string | undefined): Promise<{ email: string | null }>
   // One snapshot for a sign-in whose own file keeps an id that outlives a rename.
   // The id stays in core memory. A null sign-in means the check could not tell.
-  checkIdentity?(home: string | undefined): Promise<{ email: string | null; identity: string | null; signedIn: boolean | null }>
+  // site: for an agent with several (accountSites), the one the sign-in is at, where its file says; shown for an account with no
+  // site saved, never used to sign it in or read it.
+  checkIdentity?(home: string | undefined, options?: { fresh?: boolean; initial?: boolean }): Promise<{ email: string | null; identity: string | null; signedIn: boolean | null; site?: string | null }>
   // Its CLI's arguments to sign in, and out, in the folder its env names.
   login: readonly string[]
   logout: readonly string[]
+  // Refuse an unsupported login before creating an account folder or opening a browser.
+  loginFlags?(): Promise<string[]>
   // Where the agent has several sites to sign in at (its descriptor's accountSites): the variables
   // that sign in at that one, beside env(home), and those to clear first so one site never inherits
   // another's. For sign-in only.
@@ -117,7 +145,7 @@ export type AccountSupport = {
   // For an agent whose descriptor has accountKeys: the variables that run it on an API key of
   // that edition, beside env(home).
   keys?(apiKey: string, edition: string): Record<string, string>
-  // For an agent whose service has a sign-in in the browser (descriptor accountCredits): the variables that run it on that login's
+  // For an agent whose service has a sign-in in the browser (descriptor accountBrowserSignIn): the variables that run it on that login's
   // access token for the edition, with the headers of the client the service signed it in as.
   loginToken?(accessToken: string, edition: string, headers: Record<string, string>): Record<string, string>
 }
@@ -241,7 +269,7 @@ export interface AgentAdapter {
   mcpToolName?(tool: string): string
   // A model provider's models under the ids it takes them by, for an agent that can run on one
   // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
-  providerModels?(provider: Pick<ProviderLaunch, 'providerId' | 'models' | 'defaultModel'>): ChatModel[]
+  providerModels?(provider: ProviderModelsLaunch): ChatModel[]
   // For an agent that sets each model's reasoning levels itself on a model provider (ZCode's own
   // per-model levels), not as the provider lists them: the levels it reports for a provider's model
   // are the ones offered, and this reads them without a chat. Anything it writes goes in the
@@ -252,18 +280,22 @@ export interface AgentAdapter {
   // The sessions it kept of its runs outside Antumi, which an imported conversation resumes.
   readonly transcripts?: TranscriptSource
   readonly usageTranscripts?: { format: 'claude' | 'codex'; home(home?: string): string }
-  readonly warmup?: { probe: QuickCommand; args(printed: string): string[] }
+  // The probe runs where the daemon's PATH may not hold its CLI, so it is built when the warmup
+  // starts rather than declared as one name.
+  readonly warmup?: { probe(): QuickCommand | Promise<QuickCommand>; args(printed: string): string[] }
   // Its models without a chat to read them from; without it, a probe of its chat protocol.
   catalog?(cwd: string, account?: { id: string; home?: string; env?: Record<string, string> }, isolatedHistory?: boolean): Promise<ChatCatalog | null>
   // User-level config files whose changes can alter this agent's native model list (stat-only).
   catalogConfigFiles?(env: NodeJS.ProcessEnv): readonly string[]
-  // A chat stage lists reasoning levels only for the model it currently runs, not the whole catalog.
-  readonly partialStageCatalog?: boolean
   // Its chat protocol lists commands and skills before any session or thread is opened, so a chat
   // not yet started can offer them; one that opens a session to list them would leave one behind.
   readonly discoversCommands?: boolean
   // How the environment check finds it; without it, its kind on PATH, asked for --version.
   detect?(pathEnv: string, platform: NodeJS.Platform): Promise<AgentDetection>
+  // Opt-in when detect() and signedIn(undefined) read the exact same default-account sign-in state,
+  // so environment checks can reuse detect()'s non-null answer instead of probing twice. Leave unset
+  // if detect() and signedIn() read different sources (such as TRAE) or for new unverified adapters.
+  readonly detectChecksDefaultSignIn?: true
   // null: it could not tell.
   signedIn?(home?: string): Promise<boolean | null>
   // The CLI's native authentication, where its origin can be identified without exposing keys.
@@ -298,6 +330,15 @@ export interface AgentAdapter {
     prepare(stage: AgentStage, mcp: McpServer | undefined, launch: AgentLaunch): Promise<PreparedLaunch>
     // After its handshake, before its first message.
     ready(stage: AgentStage, signal?: AbortSignal): Promise<void>
+    // Stops what the launch started beside the agent's own process, before the conversation's private
+    // files go ('delete'), when the credentials it ran on change ('credentials'), or when a start runs on
+    // another route ('route') — moving the conversation to another provider, a handoff, or a task reroute.
+    // false: what it started is still running, so its private home must be kept.
+    cleanup?(stage: AgentStage, reason: 'delete' | 'credentials' | 'route'): Promise<boolean>
+    // Marks the private home this stage ran in as holding a gateway whose stop could not be confirmed,
+    // so a later start on a provider waits for it. The process is left alone: stopping the gateway
+    // under a live process would only bring it back on the old key.
+    markStale?(stage: AgentStage): Promise<void>
     // One more attempt after a readiness failure and confirmed exit, before any prompt was sent.
     recovery?: {
       reason: string
@@ -324,10 +365,14 @@ export interface AgentAdapter {
   }
   // Its model and effort are remembered as its state reports them after a switch, not as asked.
   readonly optionsFromState?: boolean
+  // Its model list gives every model's speed tiers, if only none, so a list kept from a stage with
+  // no tiers at all predates them and is asked again. Unset, a model may list none (Claude Code's
+  // fast mode, which only some models have).
+  readonly tiersOnEveryModel?: boolean
   // A one-off request with no tools and nothing kept, for a small job such as translating a reply
   // (on its descriptor's quickModels): the command, `outputFile` where its answer goes to a file.
   readonly quick?: {
-    command(prompt: string, model: string | null, outputFile: string): QuickCommand | Promise<QuickCommand>
+    command(prompt: string, model: string | null, outputFile: string, accountEnv?: Record<string, string> | null): QuickCommand | Promise<QuickCommand>
     parse(printed: string, model: string | null): QuickAnswer
   }
   // Enriches a finished turn's request metrics asynchronously from agent-local session storage

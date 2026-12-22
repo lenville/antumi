@@ -1,4 +1,4 @@
-import { AGENT_KINDS, DASHBOARD_HISTORY_DAYS, type AgentKind, type DashboardDay, type DashboardModel, type DashboardStats, type DashboardTotals } from '@antumi/protocol'
+import { AGENT_KINDS, DASHBOARD_HISTORY_DAYS, type AgentKind, type DashboardDay, type DashboardModel, type DashboardStats, type DashboardTotals, type SmallModelTotals } from '@antumi/protocol'
 import type { AgentRun } from './agent-run-store'
 import type { TurnRow } from './chat-turn-store'
 import { median } from './median'
@@ -58,9 +58,16 @@ export function summarizeDashboard(runs: readonly AgentRun[], turns: readonly Tu
     models: byModel(now.runs, now.turns, now.quick),
     ...(jobs ? { smallModels: {
       current: smallModelTotals(now.jobs), previous: smallModelTotals(before.jobs),
+      plugins: pluginTotals(now.jobs),
       kinds: (['translation', 'commitMessage', 'pullRequest', 'helper', ...options.includeTitleCosts ? ['title'] as const : [], ...options.includeMemoryCosts ? ['memory'] as const : [], ...options.includeDanmakuCosts ? ['danmaku'] as const : []] as const).map((kind) => ({ kind, ...smallModelTotals(now.jobs.filter((job) => job.kind === kind)) }))
     } } : {})
   }
+}
+
+function pluginTotals(jobs: readonly SmallModelSummary[]): Array<SmallModelTotals & { plugin: string }> {
+  const byPlugin = new Map<string, SmallModelSummary[]>()
+  for (const job of jobs) if (job.plugin) byPlugin.set(job.plugin, [...byPlugin.get(job.plugin) ?? [], job])
+  return [...byPlugin].map(([plugin, list]) => ({ plugin, ...smallModelTotals(list) }))
 }
 
 // The earliest instant summarizeDashboard can count, with a day to spare for any time zone.

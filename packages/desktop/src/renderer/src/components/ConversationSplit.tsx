@@ -1,4 +1,4 @@
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { closeSplitPane, selectConversation, useCore } from '../core-store'
 import type { SplitPanes } from '../conversation-split'
@@ -37,7 +37,7 @@ export function ConversationSplit({ panes, active }: { panes: SplitPanes; active
     active: id === active,
     focus: () => selectConversation(id),
     onClose: () => closeSplitPane(id)
-  })), [left, right, active, getLocale()])
+  })), [left, right, active, getLanguage()])
   const frontIndex = panes.indexOf(active)
   return (
     <div className="conversation-split" data-narrow={narrow || undefined}>

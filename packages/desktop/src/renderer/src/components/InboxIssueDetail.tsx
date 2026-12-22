@@ -5,7 +5,8 @@ import { useCore } from '../core-store'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { t } from '../i18n'
 import { dayAndTime, reasonText } from '../labels'
-import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, ExternalIcon, RefreshIcon, SourceIcon } from './icons'
+import { ArrowLeftIcon, ArrowRightIcon, CloseIcon, ExternalIcon, RefreshIcon } from './icons'
+import { SourceMark } from './SourceMark'
 import { ImageStrip } from './ImageStrip'
 import { ImageViewer } from './ImageViewer'
 import { MarkdownEditor } from './MarkdownEditor'
@@ -148,7 +149,7 @@ export function InboxIssueDetail({ provider, instance, name, issue, modal, panel
   const titleId = `${ids}-title`
   const content = <>
     <header className="inbox-issue-toolbar">
-      <span className="inbox-issue-origin"><SourceIcon provider={provider} />{name}<span>/</span>{shown.key}</span>
+      <span className="inbox-issue-origin"><SourceMark provider={provider} />{name}<span>/</span>{shown.key}</span>
       <div className="inbox-issue-tools">
         <a className="inbox-issue-original" href={shown.url} target="_blank" rel="noreferrer">{t('InboxIssueDetail.original')}<ExternalIcon /></a>
         <button type="button" className="tool-button" aria-label={t('InboxIssueDetail.previous')} disabled={!onPrevious} onClick={onPrevious}><ArrowLeftIcon /></button>

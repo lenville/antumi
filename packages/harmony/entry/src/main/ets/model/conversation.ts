@@ -49,6 +49,8 @@ export interface Conversation {
   // The model and effort picked for the next start while no agent runs; null where none was.
   nextModel: string | null
   nextEffort: string | null
+  // The speed tier chosen for it ('default' is Standard); null for Codex's own default.
+  nextServiceTier: string | null
   // When the turn under way began, for the list's timer; null when the core does not say.
   turnStartedAt: number | null
   // How the last turn this core saw ended ('completed', 'failed', …); null for none seen.
@@ -131,6 +133,7 @@ export function parseConversation(value: JsonValue | undefined): Conversation | 
     permissionMode: chatOptions === null ? null : textOrNull(chatOptions['permissionMode']),
     nextModel: chatOptions === null ? null : textOrNull(chatOptions['model']),
     nextEffort: chatOptions === null ? null : textOrNull(chatOptions['effort']),
+    nextServiceTier: chatOptions === null ? null : textOrNull(chatOptions['serviceTier']),
     turnStartedAt: chat === null ? null : numberOrNull(chat['turnStartedAt']),
     lastTurnState: lastTurn === null ? null : textOrNull(lastTurn['state']),
     profileId: profile === null ? null : textOrNull(profile['id']),
@@ -181,6 +184,7 @@ export function parseCachedConversation(value: JsonValue | undefined): Conversat
     permissionMode: textOrNull(record['permissionMode']),
     nextModel: textOrNull(record['nextModel']),
     nextEffort: textOrNull(record['nextEffort']),
+    nextServiceTier: textOrNull(record['nextServiceTier']),
     turnStartedAt: numberOrNull(record['turnStartedAt']),
     lastTurnState: textOrNull(record['lastTurnState']),
     profileId: textOrNull(record['profileId']),
@@ -232,7 +236,9 @@ const AGENT_NAMES: Record<string, string> = {
   mcode: 'MiniMax Code',
   qoder: 'Qoder（国际版）',
   qodercn: 'Qoder CN（国内版）',
-  kiro: 'Kiro CLI'
+  kiro: 'Kiro CLI',
+  openclaw: 'OpenClaw',
+  penguin: 'PenguinHarness'
 }
 
 // An agent a newer core added shows by its id.

@@ -25,6 +25,12 @@ export function TabBar() {
   const waiting = useWaitingConversations().length
   const review = useSession((s) => tasksToReview(s.tasks))
   const counts: Partial<Record<HomeTab, number>> = { conversations: waiting, tasks: review }
+  // Switches on touch-down, as a native tab bar does; onPress still comes for screen readers.
+  const choose = (tab: HomeTab) => {
+    if (useHomeTabs.getState().tab === tab) return
+    selectTab(tab)
+    tap()
+  }
   return (
     <View accessibilityRole="tablist" style={[styles.bar, { height: bars.tab + insets.bottom, paddingBottom: insets.bottom, backgroundColor: theme.surface, borderTopColor: theme.border }]}>
       {HOME_TABS.map((tab) => {
@@ -34,7 +40,8 @@ export function TabBar() {
         const count = counts[tab] ?? 0
         return (
           <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected }} accessibilityLabel={count > 0 ? `${t(label)} · ${count}` : t(label)}
-            onPress={() => { if (!selected) tap(); selectTab(tab) }} style={styles.tab}>
+            onPressIn={() => choose(tab)} onPress={() => choose(tab)}
+            style={({ pressed }) => [styles.tab, pressed && styles.pressed]}>
             <Icon size={24} color={color} strokeWidth={selected ? 2.25 : 1.75} />
             <Text style={[type.tabLabel, { color }]}>{t(label)}</Text>
             {count > 0 ? (
@@ -52,6 +59,7 @@ export function TabBar() {
 const styles = StyleSheet.create({
   bar: { flexDirection: 'row', borderTopWidth: StyleSheet.hairlineWidth },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  pressed: { opacity: 0.55 },
   badge: {
     position: 'absolute', top: space.xs, left: '50%', marginLeft: 5, minWidth: 20, height: 20, paddingHorizontal: 5,
     borderRadius: radius.pill, borderWidth: 2, alignItems: 'center', justifyContent: 'center'

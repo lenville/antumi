@@ -12,10 +12,8 @@
 .chat-delegation-state { color: var(--delegation-tone); }
 .chat-delegation-recipient { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 16px 8px; }
 .chat-delegation-recipient strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: var(--chat-font-size); }
-.chat-delegation-avatar { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border: 1px solid var(--border); border-radius: var(--radius); }
-.chat-delegation-avatar > svg { width: 20px; height: 20px; }
-/* A saved agent's face fills the frame, which then needs no border of its own. */
-.chat-delegation-avatar:has(> .agent-avatar) { border-color: transparent; }
+.chat-delegation-avatar { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: var(--radius); }
+.chat-delegation-avatar > svg { width: 24px; height: 24px; }
 .chat-delegation-avatar > .agent-avatar { width: 100%; height: 100%; }
 .chat-delegation-recipient .chat-delegation-avatar { position: relative; }
 .chat-delegation[data-active] .chat-delegation-recipient .chat-delegation-avatar::after { content: ''; position: absolute; inset: -4px; border: 1px solid var(--delegation-tone); border-radius: var(--radius-lg); animation: delegation-breathe 2.4s ease-out infinite; pointer-events: none; }
@@ -29,6 +27,10 @@
 .chat-delegation-preview p { margin: 0; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .chat-delegation-hint, .chat-delegation-error { margin: 0 16px 12px; line-height: 1.6; color: var(--text-muted); overflow-wrap: anywhere; }
 .chat-delegation-error { color: var(--danger); }
+.chat-delegation-waiting-note { color: var(--warning-text); }
+.chat-delegation-waiting { align-items: center; gap: 8px; }
+.chat-delegation-waiting > svg { flex: none; width: 14px; height: 14px; color: var(--warning-text); }
+.chat-delegation-waiting .chat-queue-label { color: var(--warning-text); }
 .chat-delegation-footer { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; padding: 8px 16px 12px; }
 .chat-delegation-meta { display: inline-flex; flex-wrap: wrap; gap: 8px; color: var(--text-3); }
 .chat-delegation-time { font-variant-numeric: tabular-nums; }

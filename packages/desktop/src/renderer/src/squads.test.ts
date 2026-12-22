@@ -6,10 +6,12 @@ import { actionableItems, attentionCount, noticesBetween } from './attention'
 import { openAttentionItem, openConversationTarget, selectSquad, useCore } from './core-store'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, rememberSquadMode, resolveSquadMembers, saveSquad, squadMemberModes, squadReadOnlyIssueText, squadSeatIssues } from './squads'
 import { getLocale, setLocale } from './i18n'
+import { reasonText } from './labels'
 import { SquadLaunchDialog, launchSquadTask } from './components/SquadLaunchDialog'
 import { usePreferences } from './preferences'
 import { SquadsEntry, SquadsView } from './components/Squads'
-import { SquadWorkPanel } from './components/SquadWorkPanel'
+import { useConfirmDialog } from './confirm-dialog'
+import { grantBypass, SquadWorkPanel } from './components/SquadWorkPanel'
 import { squadMemberModeSwitchable } from './components/ChatOptionsBar'
 
 vi.mock('./core-store', async (importOriginal) => {
@@ -64,21 +66,24 @@ describe('squad member settings', () => {
     expect(resolved[2]).toMatchObject({ name: 'Review', agent: linkedRole.agent, model: 'flash', effort: 'high', capability: 'readOnly' })
   })
 
-  it('formats leader and member guidance in Chinese and English', () => {
+  it('formats member guidance in Chinese and English', () => {
     const previous = getLocale()
     try {
-      const issue = { memberId: id(1), memberName: 'Lead', agent: 'gemini', leader: true } as const
+      const issue = { memberId: id(3), memberName: 'Review', agent: 'gemini' } as const
       setLocale('zh-CN')
-      expect(squadReadOnlyIssueText(issue)).toContain('队长「Lead」使用的 Gemini CLI')
-      expect(squadReadOnlyIssueText({ ...issue, leader: false, memberName: 'Review' })).toContain('只读成员「Review」使用的 Gemini CLI')
+      expect(squadReadOnlyIssueText(issue)).toContain('只读成员「Review」使用的 Gemini CLI')
       setLocale('en')
-      expect(squadReadOnlyIssueText(issue)).toContain('Lead, the team lead, uses Gemini CLI')
-      expect(squadReadOnlyIssueText({ ...issue, leader: false, memberName: 'Review' })).toContain('Read-only member Review uses Gemini CLI')
+      expect(squadReadOnlyIssueText(issue)).toContain('Read-only member Review uses Gemini CLI')
     } finally { setLocale(previous) }
   })
 })
 
 describe('squad read-only warnings', () => {
+  it('tells why an older backend refuses a developing leader or a team without a developer', () => {
+    expect(reasonText('squad-leader-read-only', '队长必须是只读成员')).toContain('后端版本较旧')
+    expect(reasonText('squad-developer-required', '至少需要一名开发成员')).toContain('后端版本较旧')
+  })
+
   const pending = Task.parse({ ...task, status: 'pending', conversationId: null, repos: [{ path: '/project', branch: null, worktreePath: null }] })
   const renderLaunch = () => renderToStaticMarkup(createElement(SquadLaunchDialog, { task: pending, onSingle: () => {} }))
   const renderOverview = () => renderToStaticMarkup(createElement(SquadsView))
@@ -89,7 +94,24 @@ describe('squad read-only warnings', () => {
     useCore.setState({ rpc, tasks: { [pending.id]: pending }, selectedSquadId: squad.id })
   })
 
-  it.each([[id(1), '队长「Lead」'], [id(3), '只读成员「Review」']] as const)('blocks a legacy read-only assignment in the launch dialog and team overview', (memberId, label) => {
+  it('offers execution without another planning round when retrying an approved team plan', () => {
+    const retry = Task.parse({ ...pending, squadId: squad.id, conversationId: id(7), plan: {
+      markdown: '# Ready', agent: 'claude', stageId: id(11), requestId: 'leader-plan', approved: true, createdAt: 1
+    } })
+    useCore.setState({ squads: { [squad.id]: squad }, squadPlan: null })
+    const launch = renderToStaticMarkup(createElement(SquadLaunchDialog, { task: retry, onSingle: () => {} }))
+    expect(launch).not.toContain('name="squad-launch-way"')
+    expect(submit(launch)).toBeDefined()
+    expect(submit(launch)).not.toContain('disabled')
+  })
+
+  it('lets a leader on an agent without read-only mode lead', () => {
+    useCore.setState({ squads: { [squad.id]: { ...squad, members: members(['claude']).map((member) => member.id === id(1) ? { ...member, agent: linkedRole.agent } : member) } } })
+    expect(renderLaunch()).not.toContain('不支持只读模式')
+    expect(renderOverview()).not.toContain('不支持只读')
+  })
+
+  it.each([[id(3), '只读成员「Review」']] as const)('blocks a legacy read-only assignment in the launch dialog and team overview', (memberId, label) => {
     const saved = { ...squad, members: members(['claude']).map((member) => member.id === memberId ? { ...member, agent: linkedRole.agent } : member) }
     useCore.setState({ squads: { [squad.id]: saved }, error: 'Earlier error' })
     const launch = renderLaunch()
@@ -172,7 +194,7 @@ describe('development squad user paths', () => {
     expect(list).toContain('新建团队')
     selectSquad(squad.id)
     const overview = renderToStaticMarkup(createElement(SquadsView))
-    expect(overview).toContain('队长 · 只读')
+    expect(overview).toContain('data-kind="leader">队长</span>')
     expect(overview).toContain('可修改')
     expect(overview).toContain('implement and test')
     expect(overview).toContain('编辑')
@@ -180,6 +202,91 @@ describe('development squad user paths', () => {
     expect(panel).toContain('等你回答')
     expect(panel).toContain('看会话')
     expect(panel).toContain('Implement export')
+  })
+
+  it('only offers an explicit grant for a live run advertised by core', () => {
+    const panel = (entry: SquadRun) => renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [entry], onConversation: () => {} }))
+    expect(panel(run)).not.toContain('本次全部放行')
+    for (const state of ['running', 'paused'] as const) expect(panel({ ...run, state, canGrantBypass: true })).toContain('本次全部放行')
+    expect(panel({ ...run, state: 'review', canGrantBypass: true })).not.toContain('本次全部放行')
+  })
+
+  it.each([
+    ['danger-full-access', '完全权限'], ['workspace-write', '工作区内修改'], ['read-only', '仅可查看'],
+    ['auto', '自动审查'], ['plan', '规划']
+  ] as const)('labels DeepSeek Harness mode %s from the run and the live conversation', (permissionMode, label) => {
+    const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, agent: 'dsh' } : member) })
+    const panel = (mode: typeof permissionMode) => renderToStaticMarkup(createElement(SquadWorkPanel, {
+      runs: [{ ...run, squad: team, allowBypass: true, memberModes: { [id(2)]: mode } }], onConversation: () => {}
+    }))
+    expect(panel(permissionMode)).toContain('Build · ' + label)
+    expect(panel(permissionMode)).toContain('Lead · 逐项确认')
+    useCore.setState({ conversations: { [conversation.id]: { ...conversation, agent: 'dsh', chatOptions: { permissionMode, model: null, effort: null } } } })
+    expect(panel(permissionMode === 'auto' ? 'plan' : 'auto')).toContain('Build · ' + label)
+  })
+
+  it.each([
+    ['dsh', '完全权限'], ['hermes', '不询问'], ['kiro', '自动执行']
+  ] as const)('shows the mode a paused %s leader will resume in without a live session', (agent, label) => {
+    const team = Squad.parse({ ...squad, members: squad.members.map((member) => member.id === squad.leaderId ? { ...member, agent } : member) })
+    const panel = renderToStaticMarkup(createElement(SquadWorkPanel, {
+      runs: [{ ...run, squad: team, state: 'paused', allowBypass: true, permissionMode: 'bypass' }], onConversation: () => {}
+    }))
+    expect(panel).toContain('Lead · ' + label)
+  })
+
+  it('only sends the run id after the user confirms the grant', async () => {
+    const sent: Array<{ id: number; method: string; params: unknown }> = []
+    const client = createRpcClient((frame) => sent.push(JSON.parse(frame)))
+    const rpc: RpcConnection = { ...client, features: ['squads'], close: () => {}, closed: new Promise(() => {}) }
+    useCore.setState({ rpc })
+    const entry = { ...run, canGrantBypass: true }
+    const cancelled = grantBypass(entry)
+    useConfirmDialog.getState().asking!.answer(false)
+    await cancelled
+    expect(sent).toHaveLength(0)
+    const approved = grantBypass(entry)
+    expect(useConfirmDialog.getState().asking?.message).toContain(squad.name)
+    useConfirmDialog.getState().asking!.answer(true)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({ method: 'squads.grantBypass', params: { id: run.id } })
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[0]?.id, result: { ...run, allowBypass: true, permissionMode: 'bypass' } }))
+    await approved
+  })
+
+  it('offers model changes for the lead and members of a live run only on a supporting core', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['squads'], close() {}, closed: new Promise(() => {}) }
+    const panel = (state: SquadRun['state']) => renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [{ ...run, state }], onConversation: () => {} }))
+    useCore.setState({ rpc })
+    expect(panel('running')).not.toContain('更换模型')
+    useCore.setState({ rpc: { ...rpc, features: ['squads', 'squad-member-model-switch'] } })
+    expect(panel('running')).toContain('为Lead更换本任务使用的模型')
+    expect(panel('paused')).toContain('为Build更换本任务使用的模型')
+    expect(panel('review')).not.toContain('更换模型')
+    expect(panel('cancelled')).not.toContain('更换模型')
+  })
+  it('shows agentDefaultModels for unpicked squad run members on own account and isolates providers', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['squads', 'squad-member-model-switch'], close: () => {}, closed: new Promise(() => {}) }
+    const routedSquad = Squad.parse({
+      ...squad,
+      members: [
+        { id: id(1), name: 'Lead', agent: 'claude', capability: 'readOnly' },
+        { id: id(2), name: 'Build', agent: 'codex', capability: 'develop', role: 'implement and test', modelProvider: 'gw' }
+      ]
+    })
+    useCore.setState({
+      rpc,
+      chatSettings: {
+        promptSuggestions: true,
+        agentDefaultModels: {
+          claude: { model: 'opus', effort: 'high' },
+          codex: { model: 'gpt-6.3-astra', effort: 'low' }
+        }
+      }
+    })
+    const html = renderToStaticMarkup(createElement(SquadWorkPanel, { runs: [{ ...run, squad: routedSquad }], onConversation: () => {} }))
+    expect(html).toContain('opus · 高')
+    expect(html).not.toContain('gpt-6.3-astra')
   })
   it('routes member approvals to the task and opens the exact member conversation', () => {
     const snapshot = { tasks: { [task.id]: task }, conversations: { [conversation.id]: conversation }, squadRuns: { [run.id]: run }, unseen: {} }
@@ -300,8 +407,11 @@ describe('a team seat that only reads', () => {
     { id: '00000000-0000-4000-8000-000000000001', name: 'Lead', agent: 'gemini' as const, capability: 'readOnly' as const, model: null, effort: null, role: '' }
   ] }
   it('takes any agent kind on a core that holds it by its instructions, and one with a read-only mode on one before', () => {
-    expect(squadSeatIssues(roster, true)).toEqual([])
-    expect(squadSeatIssues(roster, false)).toMatchObject([{ agent: 'gemini', leader: true }])
+    const reader = { ...roster, leaderId: '00000000-0000-4000-8000-000000000002' }
+    expect(squadSeatIssues(reader, true)).toEqual([])
+    expect(squadSeatIssues(reader, false)).toMatchObject([{ agent: 'gemini' }])
+    // The leader needs no read-only mode.
+    expect(squadSeatIssues(roster, false)).toEqual([])
     expect(readOnlySeat('gemini', true)).toBe(true)
     expect(readOnlySeat('gemini', false)).toBe(false)
     expect(readOnlySeat('claude', false)).toBe(true)

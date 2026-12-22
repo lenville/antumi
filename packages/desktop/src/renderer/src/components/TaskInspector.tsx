@@ -2,7 +2,7 @@ import { AgentCalls } from './AgentCalls'
 import { useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { t, tr } from '../i18n'
 import { HelperPanel } from './HelperPanel'
-import { useHelper, useHelperSupported } from '../helper-conversations'
+import { useHelper, useHelperSupported, withHelperTab } from '../helper-conversations'
 import { SquadWorkPanel } from './SquadWorkPanel'
 import { GitInspector } from './GitInspector'
 import { useEffect, useState } from 'react'
@@ -104,7 +104,7 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
   const rulesSummary = summarizeConversationRules(ruleSnapshots, Boolean(parent?.codingRulesDisabled))
   const pullRequests = usePullRequests(task.id)
   const sourceUpdates = useSourceUpdateSummary(task.source ? { kind: 'task', id: task.id } : null)
-  const tabs: InspectorTab[] = [...(helper ? ['helper' as const] : []), ...(calls?.length ? ['delegation' as const] : []),...(squadRuns.length ? ['squad' as const] : []),...(worktree ? GIT_TABS : []), ...(pullRequests.length > 0 ? ['pullRequest' as const] : []), ...(sourceUpdates ? ['source' as const] : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(todosShown ? ['todos' as const] : []), ...(codingRulesEnabled && rulesSummary.visible ? ['rules' as const] : []), ...(wire && task.conversationId ? ['wire' as const] : [])]
+  const tabs = withHelperTab([...(calls?.length ? ['delegation' as const] : []),...(squadRuns.length ? ['squad' as const] : []),...(worktree ? GIT_TABS : []), ...(pullRequests.length > 0 ? ['pullRequest' as const] : []), ...(sourceUpdates ? ['source' as const] : []), ...(plans.length > 0 ? ['plan' as const] : []), ...(todosShown ? ['todos' as const] : []), ...(codingRulesEnabled && rulesSummary.visible ? ['rules' as const] : []), ...(wire && task.conversationId ? ['wire' as const] : [])], helperSupported, helper)
   const tab = tabs.includes(wanted) ? wanted : (tabs[0] ?? 'changes')
   const [refreshCount, setRefreshCount] = useState(0)
   const [gitMaximized, setGitMaximized] = useState(false)

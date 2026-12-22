@@ -1,7 +1,7 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TRAE_SITES, hasTraeCredentials, traeAccounts, traeSiteEnv } from './trae-account'
 import { traeInstallation } from './trae-cli'
 import { traeUsageLimit } from './trae-dialect'
@@ -65,6 +65,21 @@ describe('TRAE accounts', () => {
     for (const name of ['auth.json', 'auth.json.lock', 'installation_id', 'state_5.sqlite-wal']) expect(existsSync(path.join(home, 'cli', name))).toBe(false)
   })
 
+  it('detaches an old shared secrets directory and preserves both private stores', async () => {
+    const local = path.join(own, 'cli', 'secrets')
+    const scoped = path.join(home, 'cli', 'secrets')
+    mkdirSync(local)
+    writeFileSync(path.join(local, 'traecli_auth.age'), 'fixture')
+    mkdirSync(path.dirname(scoped), { recursive: true })
+    symlinkSync(local, scoped, 'junction')
+    expect(await traeAccounts.authCommand?.('logout', home)).toEqual({ command: 'traecli', args: ['logout'] })
+    expect(existsSync(scoped)).toBe(false)
+    expect(existsSync(path.join(local, 'traecli_auth.age'))).toBe(true)
+    mkdirSync(scoped)
+    await traeAccounts.prepare(home)
+    expect(lstatSync(scoped).isSymbolicLink()).toBe(false)
+  })
+
   it('is signed in only where auth.json holds a sign-in with a refresh token', async () => {
     const dir = path.join(root, 'check')
     mkdirSync(path.join(dir, 'cli'), { recursive: true })
@@ -77,10 +92,32 @@ describe('TRAE accounts', () => {
     expect(await hasTraeCredentials(dir)).toBe(true)
   })
 
+  it('uses the CLI identity in an encrypted slot and keeps the slot if the store is unreadable', async () => {
+    const secrets = path.join(home, 'cli', 'secrets')
+    mkdirSync(secrets, { recursive: true })
+    writeFileSync(path.join(secrets, 'traecli_auth.age'), 'fixture')
+    const usage = await import('./trae-usage')
+    const read = vi.spyOn(usage, 'readTraeAccount')
+    try {
+      read.mockResolvedValueOnce({ type: 'trae', userId: 'second-user' })
+      expect(await traeAccounts.checkIdentity?.(home)).toEqual({ signedIn: true, identity: 'second-user', email: null })
+      expect(read).toHaveBeenCalledWith(home)
+      read.mockRejectedValueOnce(new Error('unreadable'))
+      expect((await traeAccounts.checkIdentity?.(home))?.signedIn).toBeNull()
+      read.mockResolvedValueOnce(null)
+      expect((await traeAccounts.checkIdentity?.(home))?.signedIn).toBe(false)
+    } finally { read.mockRestore() }
+  })
+
   it('reads the display name and stable identity from the verified sign-in', async () => {
     const auth = path.join(own, 'cli', 'auth.json')
     writeFileSync(auth, JSON.stringify({ trae: { user_name: ' me@work.com ', user_id: ' stable-id ', refresh_token: 'fixture-token' } }))
-    expect(await traeAccounts.checkIdentity?.(own)).toEqual({ email: 'me@work.com', identity: 'stable-id', signedIn: true })
+    expect(await traeAccounts.checkIdentity?.(own)).toEqual({ email: 'me@work.com', identity: 'stable-id', signedIn: true, site: null })
+    // The site, by the region it names: China's, or else the international one.
+    for (const [region, site] of [['CN', 'cn'], ['cn', 'cn'], ['SG', 'intl'], ['US', 'intl']] as const) {
+      writeFileSync(auth, JSON.stringify({ trae: { user_name: 'me', refresh_token: 'fixture-token', region } }))
+      expect(await traeAccounts.checkIdentity?.(own)).toMatchObject({ signedIn: true, site })
+    }
     writeFileSync(auth, JSON.stringify({ trae: { user_name: 'old name', user_id: 'stable-id' } }))
     expect(await traeAccounts.checkIdentity?.(own)).toEqual({ email: null, identity: null, signedIn: false })
   })

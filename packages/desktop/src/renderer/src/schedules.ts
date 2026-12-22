@@ -3,6 +3,7 @@ import { isScheduleOpen, type RequestedTarget, type ScheduledRun, type Task, typ
 import type { Notice } from './attention'
 import { perform } from './core-store'
 import { dayAndTime, reasonText } from './labels'
+import { labelValue } from './text-punctuation'
 
 // How far a run nobody watches may go; careful is each agent's own mode for it (unattendedModes).
 export const UNATTENDED_LABEL: Record<UnattendedMode, string> = localized(() => ({ acceptEdits: t('Schedules.careful'), bypass: t('ChatPlan.allowEverything') }))
@@ -147,6 +148,6 @@ export function scheduleNoticesBetween(prev: readonly ScheduledRun[], next: read
       ? { kind: 'task' as const, id: run.target.taskId }
       : { kind: 'conversation' as const, id: run.target.conversationId }
     const what = run.target.kind === 'resume' ? t('schedules.couldNotResumeAfterQuotaReset') : t('schedules.scheduleFailedToStart')
-    return [{ title: run.title, body: `${what}：${reasonText(run.error ?? '', run.error ?? t('DiscussionView.unknownReason'))}`, target }]
+    return [{ title: run.title, body: labelValue(what, reasonText(run.error ?? '', run.error ?? t('DiscussionView.unknownReason'))), target }]
   })
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { VisualizationReference } from '@antumi/protocol'
 import { useCore } from '../core-store'
-import { getLocale, t } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { askConfirm } from '../confirm-dialog'
 import { previewOutside } from '../agent-preview'
 import { PreviewPermission } from './ChatPreviewSet'
@@ -95,7 +95,7 @@ export function ChatVisualization({ scope, reference }: { scope: VisualizationSc
     const appearance = window.matchMedia('(prefers-color-scheme: dark)')
     appearance.addEventListener('change', updateTheme)
     return () => { canceled = true; clearTimeout(timer); window.removeEventListener('message', onMessage); observer.disconnect(); appearance.removeEventListener('change', updateTheme); if (pageUrl) void window.antumi?.visualizationRemove?.(pageUrl) }
-  }, [rpc, supported, canAuthorize, scope.conversationId, scope.stageId, reference.path, generation, bridge, key, getLocale()])
+  }, [rpc, supported, canAuthorize, scope.conversationId, scope.stageId, reference.path, generation, bridge, key, getLanguage()])
   const change = (panel: string, control: string, value: string | number | boolean) => frame.current?.contentWindow?.postMessage({ antumiVisualization: bridge, kind: 'control', panel, control, value }, '*')
   return <div ref={container} className="chat-visualization" data-wide={reference.mode === 'wide' || undefined} data-expanded={expanded || undefined} onPointerEnter={() => setAwake(true)}>
     <div className="chat-preview-head">

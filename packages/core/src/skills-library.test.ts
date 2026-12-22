@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -63,6 +63,14 @@ describe('SkillsLibrary', () => {
     await reopened.load()
     expect(reopened.list()).toEqual([repo])
     await expect(library.install(url())).rejects.toMatchObject({ reason: 'skills-already-installed' })
+  })
+
+  it('sweeps copies a crash left behind, after loading and before the next install', async () => {
+    const repos = path.join(root, 'home', 'skills', 'repos')
+    mkdirSync(path.join(repos, '.tmp-0badc0de', 'skills'), { recursive: true })
+    await library.load()
+    await library.install(url())
+    expect(readdirSync(repos)).toEqual(['root-upstream'])
   })
 
   it('refuses what is not an https repository, or holds no skill', async () => {
@@ -161,12 +169,12 @@ describe('SkillsLibrary', () => {
     expect(await library.bundleForAgent('pi')).toBeNull()
     await library.setActivation(repo.id, { mode: 'all', skills: ['notes'], agents: null })
     expect((await library.bundleForAgent('pi'))?.skills).toEqual([{ repo: repo.id, skill: 'notes' }])
-    expect(await library.bundleForAgent('codex')).toBeNull()
+    expect(await library.bundleForAgent('gemini')).toBeNull()
     const reopened = new SkillsLibrary(path.join(root, 'home', 'skills'), () => {})
     await reopened.load()
     expect(reopened.list()[0]?.activation).toEqual({ mode: 'all', skills: ['notes'], agents: null })
     await expect(library.setActivation(repo.id, { mode: 'selected', skills: ['missing'], agents: null })).rejects.toMatchObject({ reason: 'skills-invalid-selection' })
-    await expect(library.setActivation(repo.id, { mode: 'all', skills: [], agents: ['codex'] })).rejects.toMatchObject({ reason: 'skills-invalid-selection' })
+    await expect(library.setActivation(repo.id, { mode: 'all', skills: [], agents: ['gemini'] })).rejects.toMatchObject({ reason: 'skills-invalid-selection' })
   })
 
   it('keeps additions off in selected mode and includes them after an update in all mode', async () => {
@@ -382,13 +390,27 @@ describe('SkillsLibrary', () => {
     expect(await library.readme(repo.id)).toBeNull()
   })
 
-  it('rejects bundles over the shared size limit without leaving a partial cache', async () => {
+  it('leaves out a skill over the size limit and still gives the rest', async () => {
     const asset = path.join(upstream, 'skills', 'notes', 'asset.bin')
     writeFileSync(asset, '')
-    truncateSync(asset, 16 * 1024 * 1024 + 1)
-    commit('oversized bundle')
+    truncateSync(asset, 32 * 1024 * 1024 + 1)
+    skill('canvas')
+    commit('oversized skill')
     const repo = await library.install(url())
-    await expect(library.bundleFor([{ repo: repo.id, skill: 'notes' }])).rejects.toMatchObject({ reason: 'skills-too-large' })
+    const bundle = await library.bundleFor([{ repo: repo.id, skill: 'notes' }, { repo: repo.id, skill: 'canvas' }])
+    expect(bundle).toMatchObject({ skills: [{ repo: repo.id, skill: 'canvas' }], skipped: [{ repo: repo.id, skill: 'notes', reason: 'skills-too-large' }] })
+    expect(existsSync(path.join(bundle!.dir, 'skills', 'notes'))).toBe(false)
+  })
+
+  it('takes a skill between half and all of the size limit, written once', async () => {
+    const asset = path.join(upstream, 'skills', 'notes', 'asset.bin')
+    writeFileSync(asset, '')
+    truncateSync(asset, 20 * 1024 * 1024)
+    commit('large skill')
+    const repo = await library.install(url())
+    const bundle = await library.bundleFor([{ repo: repo.id, skill: 'notes' }])
+    expect(bundle).toMatchObject({ skills: [{ repo: repo.id, skill: 'notes' }], skipped: [] })
+    expect(statSync(path.join(bundle!.dir, '.agents', 'skills', 'notes', 'asset.bin')).nlink).toBe(2)
   })
 
   it('ignores symlinked SKILL.md blobs in git commits consistently with bundle copying', async () => {

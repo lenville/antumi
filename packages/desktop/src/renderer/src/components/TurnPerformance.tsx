@@ -1,19 +1,11 @@
 import { useCallback, useState, type ReactNode } from 'react'
-import { agentDescriptor, formatTps, formatTtfb, hasRequestPerformanceDetails, turnPerformance, turnPerformanceVisibility, type AgentKind, type ChatItem } from '@antumi/protocol'
+import { agentDescriptor, formatTps, formatTtfb, hasRequestPerformanceDetails, turnAverageTps, turnPerformance, turnPerformanceVisibility, type AgentKind, type ChatItem } from '@antumi/protocol'
 import { workedFor } from '../chat-tools'
 import { t } from '../i18n'
-import { ChevronDownIcon, ClockIcon, GaugeIcon } from './icons'
+import { BoltIcon, ChevronDownIcon, ClockIcon, GaugeIcon } from './icons'
 import { Popover } from './Popover'
 
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
-
-const tpsUnavailableMessages = {
-  'tool-only': 'ConversationChat.tpsToolOnly',
-  'mixed-with-tools': 'ConversationChat.tpsMixedWithTools',
-  'no-text-stream': 'ConversationChat.tpsNoTextStream',
-  'no-stream-duration': 'ConversationChat.tpsNoStreamDuration',
-  'no-text-tokens': 'ConversationChat.tpsNoTextTokens'
-} as const
 
 export function formatTurnTtfb(ttfbMs: number | null): string {
   return formatTtfb(
@@ -37,21 +29,27 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
   const perf = turnPerformance(turn)
   const { visible, showTtfb, showTps } = turnPerformanceVisibility(turn, capability, perf)
   if (!visible) return null
-  const hasDetails = hasRequestPerformanceDetails(perf.requests, showTps)
+  const hasDetails = hasRequestPerformanceDetails(perf.requests)
   const showTrigger = hasDetails || collapsible
   const tpsValue = [
     formatTurnTps(perf.tps),
     ...(perf.tpsCoverage ? [t('ConversationChat.tpsCoverage', perf.tpsCoverage)] : [])
   ].join(' · ')
   const tpsLabel = t('ConversationChat.tps', { value: tpsValue })
+  // The turn's average over the time its requests spent writing: it stays readable where a request's
+  // text speed does not, a call mixed with tool or thinking tokens.
+  const average = turnAverageTps(turn)
+  const averageLabel = average === null ? '' : t('ConversationChat.averageTps', { value: formatTurnTps(average) })
   const summaryParts = [
     ...(showTtfb ? [t('ConversationChat.ttfb', { value: formatTurnTtfb(perf.ttfbMs) })] : []),
+    ...(average === null ? [] : [averageLabel]),
     ...(showTps ? [tpsLabel] : [])
   ]
 
   return (
     <span className="chat-turn-performance" data-collapsible={collapsible || undefined} data-details={hasDetails || undefined}>
       {showTtfb && <Metric icon={<ClockIcon />} value={formatTurnTtfb(perf.ttfbMs)} label={t('ConversationChat.ttfb', { value: formatTurnTtfb(perf.ttfbMs) })} />}
+      {average !== null && <Metric icon={<BoltIcon />} value={formatTurnTps(average)} label={averageLabel} />}
       {showTps && <Metric icon={<GaugeIcon />} value={tpsValue} label={tpsLabel} />}
       {showTrigger && (
         <span className="chat-turn-requests-toggle">
@@ -72,7 +70,7 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
                   <div className="chat-turn-requests-title">
                     <span>{t('ConversationChat.modelRequestsLabel')}</span>
                     {perf.requests.length > 1 && (
-                      <span className="chat-turn-requests-summary">{summaryParts.join(' · ')}</span>
+                      <span className="chat-turn-requests-summary">{summaryParts.map((part) => <span key={part}>{part}</span>)}</span>
                     )}
                   </div>
                   <table className="chat-turn-requests-table">
@@ -81,10 +79,8 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
                         <tr key={request.index}>
                           <th scope="row" className="chat-turn-request-name">{t('ConversationChat.modelRequestIndex', { index: request.index })}</th>
                           <td className="chat-turn-request-values">
-                            {showTtfb && <span>{t('ConversationChat.ttfb', { value: formatTurnTtfb(request.ttfbMs) })}</span>}
-                            {showTps && <span>{request.tpsUnavailable
-                              ? t(tpsUnavailableMessages[request.tpsUnavailable])
-                              : t('ConversationChat.tps', { value: formatTurnTps(request.tps) })}</span>}
+                            {showTtfb && request.ttfbMs !== null && <span>{t('ConversationChat.ttfb', { value: formatTurnTtfb(request.ttfbMs) })}</span>}
+                            {showTps && request.tps !== null && <span>{t('ConversationChat.tps', { value: formatTurnTps(request.tps) })}</span>}
                           </td>
                           <td className="chat-turn-request-tokens">{request.reportedOutputTokens !== undefined
                             ? t('ConversationChat.requestOutputTokens', { count: request.reportedOutputTokens })

@@ -1,11 +1,12 @@
 {
   "name": "antumi",
-  "version": "0.23.1-beta.2",
+  "version": "0.23.3",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "packageManager": "pnpm@12.5.1",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.14"
   },
   "scripts": {
     "postinstall": "node scripts/fix-node-pty-spawn-helper.mjs",

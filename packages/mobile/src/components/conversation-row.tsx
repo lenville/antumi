@@ -1,15 +1,16 @@
-import type { ReactNode } from 'react'
+import { memo, type ReactNode } from 'react'
 import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native'
-import { ChevronDown, ChevronRight } from 'lucide-react-native'
+import { ChevronDown, ChevronRight, Pin } from 'lucide-react-native'
 import { conversationCrashed, type Conversation } from '@antumi/protocol'
 import { conversationStatus, elapsed, stateWord, turnStart, type StateWord } from '../conversation-rows'
 import { ago, t } from '../i18n'
 import { where } from '../labels'
 import { push } from '../navigation'
-import { canOperate, useSession } from '../session'
+import { useSession } from '../session'
 import { mono, radius, space, type, useTheme } from '../theme'
 import { plainSnippet } from '../search-snippet'
 import { requestIsCommand, requestText, waitingContext } from '../waiting-items'
+import { useTicking } from './ticking'
 import { useNow } from './quota'
 import { StatusGlyph, statusColor } from './status-glyph'
 import { useSavedFace } from './agent-face'
@@ -33,16 +34,17 @@ function preview(conversation: Conversation, snippet: string | undefined): strin
   return ''
 }
 
-// ticking: the live timer and the turning ring move; off while the list is not shown.
-export function ConversationRow({ conversation, snippet, onPress, onLongPress, ticking = true, answers = true }: {
+// onActions: long-pressing opens the conversation's actions, where the screen offers them.
+// operate: what the computer lets this phone do, passed in so a row re-renders when it changes.
+export const ConversationRow = memo(function ConversationRow({ conversation, snippet, onPress, onActions, answers = true, operate = true }: {
   conversation: Conversation
   // A search hit in the chat's text, shown in place of the preview.
   snippet?: string
   onPress?: () => void
-  onLongPress?: () => void
-  ticking?: boolean
+  onActions?: (conversation: Conversation) => void
   // Whether a waiting row offers its answer in place.
   answers?: boolean
+  operate?: boolean
 }) {
   const theme = useTheme()
   const status = conversationStatus(conversation)
@@ -56,17 +58,18 @@ export function ConversationRow({ conversation, snippet, onPress, onLongPress, t
   const question = conversation.chat?.request?.kind === 'question'
   const open = onPress ?? (() => push({ name: 'chat', id: conversation.id }))
   const room = useCommandRoom()
-  const { opens } = useQuickAnswer(conversation, room)
+  const { opens } = useQuickAnswer(conversation, room, operate)
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel={[title, word ? t(STATE_WORDS[word]) : null, text].filter(Boolean).join(' · ')}
-      onLongPress={onLongPress} onPress={() => { tap(); open() }}
+    <Pressable accessibilityRole="button" accessibilityLabel={[title, conversation.pinnedAt != null ? t('pinned') : null, word ? t(STATE_WORDS[word]) : null, text].filter(Boolean).join(' · ')}
+      onLongPress={onActions ? () => onActions(conversation) : undefined} onPress={() => { tap(); open() }}
       style={({ pressed }) => [styles.row, { backgroundColor: pressed ? theme.press : theme.surface }]}>
       <RowDivider inset={ROW_STATUS_INSET} />
-      <View style={styles.status}><StatusGlyph status={status} animate={ticking} /></View>
+      <View style={styles.status}><StatusGlyph status={status} /></View>
       <View style={styles.main}>
         <View style={styles.line1}>
           <Text style={[type.rowTitle, styles.title, { color: theme.text }, status === 'waiting' && styles.strong]} numberOfLines={1}>{title}</Text>
-          {started !== null ? <Elapsed since={started} ticking={ticking} /> : <Text style={[type.meta, { color: theme.text3 }]}>{ago(conversation.updatedAt)}</Text>}
+          {conversation.pinnedAt != null ? <Pin size={12} color={theme.text3} /> : null}
+          {started !== null ? <Elapsed since={started} /> : <Text style={[type.meta, { color: theme.text3 }]}>{ago(conversation.updatedAt)}</Text>}
         </View>
         {word || text ? (
           <Text style={[type.rowSub, { color: theme.textMuted }]} numberOfLines={snippet && status !== 'waiting' ? 2 : 1}>
@@ -78,7 +81,7 @@ export function ConversationRow({ conversation, snippet, onPress, onLongPress, t
         <View style={styles.line3}>
           <AgentTile agent={conversation.agent} face={face} />
           <Text style={[type.meta, styles.shrink, { color: theme.text3 }]} numberOfLines={1}>{caller ? waitingContext(conversation, caller) : where(conversation)}</Text>
-          {answers && status === 'waiting' && ((question && canOperate()) || opens) ? (
+          {answers && status === 'waiting' && ((question && operate) || opens) ? (
             <Pressable accessibilityRole="button" hitSlop={12} onPress={() => { tap(); open() }} style={styles.answer}>
               <Text style={[type.rowSub, styles.strong, { color: theme.accent }]}>{t(question ? 'answer' : 'viewRequest')}</Text>
             </Pressable>
@@ -88,11 +91,11 @@ export function ConversationRow({ conversation, snippet, onPress, onLongPress, t
       </View>
     </Pressable>
   )
-}
+})
 
-function Elapsed({ since, ticking }: { since: number; ticking: boolean }) {
+function Elapsed({ since }: { since: number }) {
   const theme = useTheme()
-  const now = useNow(1_000, ticking)
+  const now = useNow(1_000, useTicking())
   return <Text style={[type.meta, { color: theme.running }]}>{elapsed(now - since)}</Text>
 }
 

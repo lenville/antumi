@@ -7,7 +7,8 @@ import { dayAndTime } from '../labels'
 import { MarkdownEditor } from './MarkdownEditor'
 import { useSourceUpdateSummary } from '../source-updates'
 import { useConversationPane } from './conversation-pane'
-import { ChatIcon, PauseIcon, SourceIcon, WarningIcon } from './icons'
+import { ChatIcon, PauseIcon, WarningIcon } from './icons'
+import { SourceMark } from './SourceMark'
 import { SourceLink } from './SourceLink'
 import { Spinner } from './Spinner'
 
@@ -66,7 +67,7 @@ export function SourceUpdatesButton({ target }: { target: SourceUpdateTarget }) 
     data-problem={Boolean(summary.problem) || undefined}
     onClick={() => { if (pane && !pane.active) pane.focus(); showSourceUpdates(target) }}
   >
-    {source ? <SourceIcon provider={source.provider} fallback={ChatIcon} /> : <ChatIcon />}
+    {source ? <SourceMark provider={source.provider} fallback={ChatIcon} /> : <ChatIcon />}
     <span>{t('SourceUpdates.title')}</span>
     {summary.pending > 0 && <span className="source-updates-count">{summary.pending}</span>}
     {summary.unread > 0 && <span className="source-updates-unread" aria-hidden="true" />}
@@ -153,7 +154,7 @@ export function SourceUpdatesPanel({ target, inspector = false }: { target: Sour
         {comment.truncated && <p className="muted">{t('SourceUpdates.truncated')}</p>}
       </article>)}
       {page?.deliveries.map((delivery) => <div className="source-update-delivery" key={delivery.id} role="status">
-        <span>{t('SourceUpdates.batch', { count: delivery.commentIds.length })} · {t(`SourceUpdates.${delivery.state}`)}</span>
+        <span>{t('SourceUpdates.batch', { count: delivery.commentIds.length })} · {t(`SourceUpdates.delivery.${delivery.state}`)}</span>
         {delivery.error && <span className="muted">{delivery.error}</span>}
         {(delivery.state === 'failed' || delivery.state === 'prepared') && <button type="button" className="button ghost" disabled={busy} onClick={() => void send(delivery.requestId)}>{t('SourceUpdates.retry')}</button>}
       </div>)}

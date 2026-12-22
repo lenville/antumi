@@ -147,7 +147,7 @@ function ProjectPick({ repos }: { repos: readonly string[] }) {
       placeholder={t('TaskQuickAdd.chooseProject')}
       placement="below"
       options={[
-        ...(repos.length > 1 ? [{ value: current, label: projectNames(repos), description: repos.join('、'), icon: folder }] : []),
+        ...(repos.length > 1 ? [{ value: current, label: projectNames(repos), description: repos.join(t('labels.listSeparator')), icon: folder }] : []),
         ...singles.map((each) => ({ value: each, label: projectName(each), description: each, icon: folder })),
         { value: '', label: t('TaskQuickAdd.noProjectChooseLater'), icon: folder }
       ]}

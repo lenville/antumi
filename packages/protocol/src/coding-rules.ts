@@ -323,7 +323,12 @@ export function isCodingRuleSnapshotStale(
   if (fresh.applied.length !== snapshot.applied.length) return true
   return fresh.applied.some((entry, index) => {
     const prior = snapshot.applied[index]
-    return !prior || prior.id !== entry.id || prior.ruleUpdatedAt !== entry.ruleUpdatedAt || prior.precedence !== entry.precedence
+    return !prior
+      || prior.id !== entry.id
+      || prior.name !== entry.name
+      || prior.scope !== entry.scope
+      || prior.precedence !== entry.precedence
+      || prior.content !== entry.content
   })
 }
 

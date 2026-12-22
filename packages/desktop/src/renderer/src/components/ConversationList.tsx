@@ -1,10 +1,10 @@
 import { SourceUpdatesPanel, SourceCommentBadge } from './SourceUpdatesPanel'
 import { PullRequestChip } from './PullRequestChip'
 import { livePullRequests, usePullRequests } from '../pull-requests'
-import { getLocale, localized, t, tr } from '../i18n'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react'
-import { conversationProject, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
-import { openBeside, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
+import { getLanguage, localized, t, tr } from '../i18n'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { checkMoveConversationProject, conversationProject, ConversationSort, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
+import { openBeside, perform, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
 import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemMatches, itemOrigin, itemShown, itemSourceKey, itemTitle, shownFamilies, sortItems, taskItem, type ItemGroup, type ListItem } from '../conversation-list-items'
 import { familySummary, foldedChildren, listCandidate, originSource, pinnedAgentFamilies, pinnedAgentRows, relationLabel, visibleItems, type OriginTarget } from '../conversation-list-lineage'
 import { requestChatFind } from '../chat-find-requests'
@@ -16,13 +16,14 @@ import { TaskContextMenu } from './TaskActions'
 import { discussionProgress, renameDiscussion } from '../discussions'
 import { DiscussionContextMenu, DiscussionMark, DiscussionMarks } from './DiscussionActions'
 import { canSplit } from '../conversation-split'
+import { askConfirm } from '../confirm-dialog'
 import { endConversationDrag, startConversationDrag } from '../conversation-drag'
-import { moveSidebarItem, orderSidebarGroups, PROJECT_ORDER_SCOPE, sidebarChildScope, sidebarKeyboardMove, useSidebarOrderDrag } from '../sidebar-order'
+import { moveSidebarItem, moveSidebarRowToProject, orderSidebarGroups, PROJECT_ORDER_SCOPE, sidebarChildScope, sidebarKeyboardMove, useSidebarOrderDrag, useSidebarProjectDrag, type ProjectDragSource } from '../sidebar-order'
 import { hasPrimaryModifier } from '../shortcut-keys'
 import { conversationGlyph, conversationState, shortTimeAgo } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { CONVERSATION_DENSITIES, CONVERSATION_GROUPS, CONVERSATION_KINDS, CONVERSATION_SORTS, MAX_PROJECT_NAME, setPreference, usePreferences, type Preferences } from '../preferences'
-import { beginHandoff, ConversationContextMenu, newConversation, newConversationInProject, renameConversation } from './ConversationActions'
+import { archiveConversations, beginHandoff, ConversationContextMenu, deleteConversations, newConversation, newConversationInProject, renameConversation } from './ConversationActions'
 import { ConversationMark } from './ConversationStatus'
 import { PinnedAgentSection } from './PinnedAgentSection'
 import { arrangePinnedAgents } from '../pinned-agent-items'
@@ -32,9 +33,9 @@ import { pinnedAgents } from '../pinned-agents'
 import { agentHome, useAgentHomeSupported } from '../agent-home'
 import { ConversationGroupActivity } from './ConversationGroupActivity'
 import { ConversationPeek, DiscussionPeek, useConversationPeek } from './ConversationPeek'
-import { conversationActivity } from '../work-activity'
+import { conversationActivity, latestSquadRun, squadStatusLabel } from '../work-activity'
 import { ContextMenu, MenuCheckboxItem, MenuItem, menuPoint, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
-import { AgentIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon } from './icons'
+import { AgentIcon, ArchiveIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon, TrashIcon } from './icons'
 import { ProfileAvatar } from './AgentAvatar'
 import { ProjectIcon } from './ProjectIcon'
 import { defaultProjectColor, PROJECT_COLORS, projectColorKey, setProjectColor } from '../project-colors'
@@ -45,6 +46,7 @@ import { renameProject } from '../project-names'
 import { assignProjectMarks } from '../project-marks'
 import { ContextUsage } from './ContextUsage'
 import { ChannelOrigin } from './ChannelOrigin'
+import { PluginBadges } from './PluginBadges'
 
 type GroupBy = Preferences['conversationGroup']
 type SortBy = Preferences['conversationSort']
@@ -69,7 +71,7 @@ function groupMark(group: ItemGroup, by: GroupBy) {
 // (`relation`, said from the root's side); `child` indents it under a family's root, and `family`
 // is a root's own fold. `underAgent`: listed under its pinned agent, whose name it need not carry.
 type RevealKeyboardMove = (target: string, through: number) => void
-type RowPlace = { origin: ItemOrigin | null; orderScope?: string; revealKeyboardMove?: RevealKeyboardMove; child?: true; relation?: OriginKind; family?: { node: LineageNode<ListItem>; expanded: boolean; toggle: () => void }; underAgent?: true }
+type RowPlace = { origin: ItemOrigin | null; orderScope?: string; revealKeyboardMove?: RevealKeyboardMove; child?: true; relation?: OriginKind; family?: { node: LineageNode<ListItem>; expanded: boolean; toggle: () => void }; underAgent?: true; project?: string | null }
 
 // Beside a row's title: a child's relation to its root, or a root's family in counts, with what its
 // hidden rows are up to while folded.
@@ -97,7 +99,7 @@ function FamilyFold({ place }: { place: RowPlace }) {
 
 // The list's age, short, with the moment itself on hover.
 function Age({ at, now }: { at: number; now: number }) {
-  return <span className="conversation-age" title={new Date(at).toLocaleString(getLocale())}>{shortTimeAgo(at, now)}</span>
+  return <span className="conversation-age" title={new Date(at).toLocaleString(getLanguage())}>{shortTimeAgo(at, now)}</span>
 }
 
 const SEARCH_DELAY_MS = 200
@@ -143,7 +145,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 export function metaProjects(paths: readonly string[], underProject: boolean): string | null {
   if (!underProject) return projectNames(paths)
   const others = paths.slice(1)
-  return others.length > 0 ? `+${others.map(projectName).join('、')}` : null
+  return others.length > 0 ? `+${others.map(projectName).join(t('labels.listSeparator'))}` : null
 }
 
 // A saved agent's name stays beside the topic, including when a source mark leads the row.
@@ -190,15 +192,23 @@ function ConversationMeta({ conversation, heading = 'none', origin = null }: { c
   )
 }
 
+// Only a running team task has a status of its own to show: the rest skip scanning the runs,
+// which every store change would repeat for each row.
+function useSquadStatus(task: Task) {
+  return useCore((s) => task.squadId && task.status === 'running' ? squadStatusLabel(task, latestSquadRun(task.id, s.squadRuns)) : null)
+}
+
 // A task's row carries the board's icon, as the sidebar's 任务 entry has it, in the same status ring
 // as a conversation's mark; the task's own status is the pill in the meta line.
 function TaskMark({ task, conversation }: { task: Task; conversation: Conversation }) {
+  const team = useSquadStatus(task)
   const unseen = useCore((s) => Boolean(s.unseen[conversation.id]))
   const glyph = conversationGlyph(conversation, unseen)
   const state = conversationState(conversation)
   const label = glyph === 'unseen' ? t('ConversationStatus.newActivity') : state.label
+  const status = (detail: string) => team && glyph === 'idle' ? team : `${team ?? STATUS_LABEL[task.status]} · ${detail}`
   return (
-    <span className="agent-status-mark task-mark" data-glyph={glyph} role="img" aria-label={`${t('sidebar.tasks')} · ${STATUS_LABEL[task.status]} · ${label}`} title={`${STATUS_LABEL[task.status]} · ${state.detail ?? label}`}>
+    <span className="agent-status-mark task-mark" data-glyph={glyph} role="img" aria-label={`${t('sidebar.tasks')} · ${status(label)}`} title={status(state.detail ?? label)}>
       <BoardIcon />
       {glyph !== 'idle' && <span className="agent-status-ring" aria-hidden="true" />}
     </span>
@@ -208,8 +218,10 @@ function TaskMark({ task, conversation }: { task: Task; conversation: Conversati
 // As a conversation's, with the task's status between the projects and how its chat stands.
 function TaskMeta({ task, conversation, heading = 'none', origin = null }: { task: Task; conversation: Conversation; heading?: GroupBy; origin?: string | null }) {
   const agent = agentLabel(conversation.agent)
+  const team = useSquadStatus(task)
   const activity = conversationActivity(conversation, conversation.agent)
   const state = activity?.detail ?? conversationState(conversation).label
+  const showActivity = !team || Boolean(activity)
   const projects = metaProjects(task.repos.map((repo) => repo.path), heading === 'project')
   const pullRequest = livePullRequests(usePullRequests(task.id))[0]
   return (
@@ -219,9 +231,9 @@ function TaskMeta({ task, conversation, heading = 'none', origin = null }: { tas
         ? <span className="conversation-agent" role="img" aria-label={conversation.profile.name} title={conversation.profile.name}><ProfileAvatar profile={conversation.profile} /></span>
         : <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>)}
       {projects !== null && <>{projects}{' · '}</>}
-      <span className="status-pill conversation-task-status" data-status={task.status}>{STATUS_LABEL[task.status]}</span>{' · '}
-      {pullRequest && <><PullRequestChip link={pullRequest} />{' · '}</>}
-      <span className="conversation-live" data-state={activity?.state}>{state}</span>
+      <span className="status-pill conversation-task-status" data-status={task.status}>{team ?? STATUS_LABEL[task.status]}</span>{(showActivity || pullRequest) && ' · '}
+      {pullRequest && <><PullRequestChip link={pullRequest} />{showActivity && ' · '}</>}
+      {showActivity && <span className="conversation-live" data-state={activity?.state}>{state}</span>}
     </>
   )
 }
@@ -248,9 +260,11 @@ function useMinute(): number {
   return now
 }
 
-export function ProjectContextMenu({ path, at, onRename, onClose }: {
+export function ProjectContextMenu({ path, at, conversations, onRename, onClose }: {
   path: string
   at: MenuPoint
+  // The plain conversations the project's group holds; tasks and group chats keep their own menus.
+  conversations: readonly Conversation[]
   onRename: () => void
   onClose: () => void
 }) {
@@ -269,7 +283,7 @@ export function ProjectContextMenu({ path, at, onRename, onClose }: {
       <MenuSubmenu
         label={t('ProjectColor.label')}
         icon={swatch(activeColor)}
-        value={chosen ? t(`ProjectColor.${chosen}`) : t('ProjectColor.default')}
+        value={chosen ? t(`ProjectColor.color.${chosen}`) : t('ProjectColor.default')}
         open={colorOpen}
         onOpen={() => setColorOpen(true)}
         onClose={() => setColorOpen(false)}
@@ -286,7 +300,7 @@ export function ProjectContextMenu({ path, at, onRename, onClose }: {
         {PROJECT_COLORS.map((color) => (
           <MenuRadioItem
             key={color}
-            label={t(`ProjectColor.${color}`)}
+            label={t(`ProjectColor.color.${color}`)}
             icon={swatch(color)}
             checked={chosen === color}
             onSelect={() => {
@@ -296,12 +310,48 @@ export function ProjectContextMenu({ path, at, onRename, onClose }: {
           />
         ))}
       </MenuSubmenu>
+      {conversations.length > 0 && <>
+        <MenuItem label={t('ConversationActions.archiveAllInProject')} icon={<ArchiveIcon />} onSelect={() => {
+          onClose()
+          void archiveConversations(conversations.filter((each) => each.archivedAt == null).map((each) => each.id))
+        }} />
+        <MenuItem label={t('ConversationActions.deleteAllInProject')} icon={<TrashIcon />} danger onSelect={() => {
+          onClose()
+          void deleteConversations(conversations.map((each) => each.id))
+        }} />
+      </>}
     </ContextMenu>
   )
 }
 
+type ViewMenuProps = { at: MenuPoint; trigger: HTMLElement | null; onClose: () => void }
+
+function ViewMenuButton({ label, children }: { label: string; children: (props: ViewMenuProps) => ReactNode }) {
+  const [at, setAt] = useState<MenuPoint | null>(null)
+  const close = useCallback(() => setAt(null), [])
+  const button = useRef<HTMLButtonElement>(null)
+  return <>
+    <button
+      ref={button}
+      type="button"
+      className="icon-button sidebar-tool"
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={at !== null}
+      data-tooltip={label}
+      onClick={(event) => {
+        const box = event.currentTarget.getBoundingClientRect()
+        setAt((current) => current ? null : { x: box.right, y: box.bottom + 4, flipY: box.top - 4 })
+      }}
+    >
+      <SlidersIcon />
+    </button>
+    {at && children({ at, trigger: button.current, onClose: close })}
+  </>
+}
+
 // kinds: what the list can be kept to, beyond all; the submenu goes when there is only one kind.
-function ViewMenu({ at, trigger, archived, kinds, onClose }: { at: MenuPoint; trigger: HTMLElement | null; archived: number; kinds: readonly Kinds[]; onClose: () => void }) {
+function ViewMenu({ at, trigger, archived, kinds, onClose }: ViewMenuProps & { archived: number; kinds: readonly Kinds[] }) {
   const shownKinds = usePreferences((p) => p.conversationKinds)
   const groupBy = usePreferences((p) => p.conversationGroup)
   const savedSort = usePreferences((p) => p.conversationSort)
@@ -376,6 +426,52 @@ function ViewMenu({ at, trigger, archived, kinds, onClose }: { at: MenuPoint; tr
   )
 }
 
+export function ArchiveMenu({ at, trigger, onClose, sortBy }: ViewMenuProps & { sortBy: ConversationSort }) {
+  return (
+    <ContextMenu at={at} align="end" trigger={trigger} label={t('ConversationList.archiveSort')} onClose={onClose}>
+      {ConversationSort.options.map((value) => (
+        <MenuRadioItem
+          key={value}
+          label={SORT_LABEL[value]}
+          checked={value === sortBy}
+          onSelect={() => {
+            setPreference('archivedConversationSort', value)
+            onClose()
+          }}
+        />
+      ))}
+    </ContextMenu>
+  )
+}
+
+function ArchiveGroup({ items, defaultSort, query, row }: {
+  items: ListItem[]
+  defaultSort: ConversationSort
+  query: string
+  row: (item: ListItem) => ReactNode
+}) {
+  const sortBy = usePreferences((p) => p.archivedConversationSort) ?? defaultSort
+  const savedOpen = usePreferences((p) => p.archivedConversationsOpen)
+  // Reset only the temporary fold so matching rows survive a change of query.
+  const [searchOpen, setSearchOpen] = useState(true)
+  useLayoutEffect(() => setSearchOpen(true), [query])
+  const expanded = query ? searchOpen : savedOpen
+  const toggle = () => query ? setSearchOpen(!expanded) : setPreference('archivedConversationsOpen', !expanded)
+  return (
+    <section className="conversation-group conversation-archive" aria-label={t('ConversationList.archived')}>
+      <h3 className="conversation-group-title">
+        <button type="button" className="conversation-group-fold" aria-expanded={expanded} onClick={toggle}>
+          {tr('ConversationList.archived_718', { value1: <ChevronDownIcon />, value2: <span className="count">{items.length}</span> })}
+        </button>
+        <ViewMenuButton label={t('ConversationList.archiveSort')}>
+          {(props) => <ArchiveMenu {...props} sortBy={sortBy} />}
+        </ViewMenuButton>
+      </h3>
+      {expanded && <ul>{sortItems(items, sortBy).map(row)}</ul>}
+    </section>
+  )
+}
+
 export function ConversationList() {
   const now = useMinute()
   const conversations = useCore((s) => s.conversations)
@@ -421,7 +517,6 @@ export function ConversationList() {
   const projectOrder = Object.values(conversationsById).toSorted((a, b) => a.createdAt - b.createdAt).flatMap((conversation) => conversationProject(conversation) ?? []).join('\n')
   useEffect(() => { if (projectOrder) assignProjectMarks([...new Set(projectOrder.split('\n'))]) }, [projectOrder])
   const showArchived = usePreferences((p) => p.showArchivedConversations)
-  const [archivedOpen, setArchivedOpen] = useState(true)
   // Null while the search box is closed. Groups left empty by a search drop out.
   const [query, setQuery] = useState<string | null>(null)
   const needle = query?.trim() ?? ''
@@ -449,7 +544,7 @@ export function ConversationList() {
   // Archived ones are out of the list unless asked for in the view menu, then in a group of their
   // own at the end; a search finds them either way.
   const all = arranged.rest.filter((item) => !itemArchived(item))
-  const archivedAll = sortItems(arranged.rest.filter(itemArchived), sortBy)
+  const archivedAll = arranged.rest.filter(itemArchived)
   // The open one, a conversation, a group chat or a task, stays in sight in its group.
   const current = section === 'conversations' ? selected : section === 'discussions' ? selectedDiscussion : section === 'tasks' ? selectedTask : null
   const visible = visibleItems(all, { by: groupBy, selected: current, match: searching ? found : null })
@@ -479,8 +574,27 @@ export function ConversationList() {
   }
 
   const sidebarDrag = useSidebarOrderDrag((source, target) => moveRow(source.scope, source.id, target.id, target.edge))
-  const sortableProps = (id: string, scope?: string, reveal?: RevealKeyboardMove, split = false) => ({
-    draggable: Boolean(scope) || split,
+
+  // A row dragged onto another project's group changes that project, which the list then re-derives:
+  // its old project keeps its remaining rows and drops out once they are gone.
+  const moveProjectSupported = useCore((s) => s.rpc?.features.includes('conversation-move-project') ?? false)
+  const projectMoveEnabled = moveProjectSupported && groupBy === 'project' && !searching
+  // The agent cannot take its session to another folder, so a slip of the mouse would cost it: ask.
+  const moveToProject = async (source: ProjectDragSource, project: string) => {
+    const confirmed = await askConfirm({
+      message: t('ConversationList.moveToProjectConfirm', { value1: source.title, value2: projectName(project) }),
+      confirm: t('ConversationList.moveToProject'),
+    })
+    if (!confirmed) return
+    const moved = await perform((rpc) => rpc.call('conversations.moveToProject', { id: source.id, projectPath: project }))
+    if (!moved || !manual) return
+    const latest = usePreferences.getState().conversationSidebarOrder
+    const next = moveSidebarRowToProject(latest, source.scope ?? null, `project:${project}`, source.id)
+    if (next !== latest) setPreference('conversationSidebarOrder', next)
+  }
+  const projectDrag = useSidebarProjectDrag((source, project) => void moveToProject(source, project))
+  const sortableProps = (id: string, scope?: string, reveal?: RevealKeyboardMove, split = false, projectMove?: ProjectDragSource) => ({
+    draggable: Boolean(scope) || split || Boolean(projectMove),
     'data-sidebar-order-id': scope ? id : undefined,
     'aria-keyshortcuts': scope ? 'Alt+ArrowUp Alt+ArrowDown' : undefined,
     onKeyDown: scope ? (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -494,17 +608,22 @@ export function ConversationList() {
       refocus.current = id
       moveRow(scope, id, move.target, move.edge)
     } : undefined,
-    onDragStart: scope || split ? (event: DragEvent<HTMLButtonElement>) => {
+    onDragStart: scope || split || projectMove ? (event: DragEvent<HTMLButtonElement>) => {
       if (split) startConversationDrag(event.dataTransfer, id)
       else {
         event.dataTransfer.setData('application/x-antumi-sidebar-row', id)
         event.dataTransfer.effectAllowed = 'move'
       }
+      if (projectMove) {
+        event.dataTransfer.setData('application/x-antumi-conversation-project', projectMove.id)
+        projectDrag.start(projectMove)
+      }
       if (scope) sidebarDrag.start({ scope, id })
     } : undefined,
-    onDragEnd: scope || split ? () => {
+    onDragEnd: scope || split || projectMove ? () => {
       if (split) endConversationDrag()
       sidebarDrag.finish()
+      projectDrag.finish()
     } : undefined,
   })
   // A delegated member under a pinned agent shows as it would in a project's group.
@@ -550,11 +669,8 @@ export function ConversationList() {
   const showLess = (key: string) => setLimits(({ [foldKey(key)]: _gone, ...rest }) => rest)
   const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
-  const [viewAt, setViewAt] = useState<MenuPoint | null>(null)
-  const closeView = useCallback(() => setViewAt(null), [])
-  const viewButton = useRef<HTMLButtonElement>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint } | null>(null)
+  const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint; conversations: Conversation[] } | null>(null)
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const [renamingProject, setRenamingProject] = useState<string | null>(null)
   const menuItem = menu ? byId.get(menu.id) : undefined
@@ -579,6 +695,12 @@ export function ConversationList() {
     const hit = searching ? hits?.get(conversation.id) : undefined
     const snippet = hit?.snippet
     const origin = originText(place)
+    // A row that stands for itself carries its own project (null when it has none, as in 无项目); one
+    // listed under a pinned agent belongs to that agent, and a task's or a group chat's chat has its
+    // project where the task or chat stands.
+    const projectMove = place.project !== undefined && projectMoveEnabled && !place.underAgent && checkMoveConversationProject(conversation) === null
+      ? { id: conversation.id, title: conversation.title, project: place.project, ...(place.orderScope ? { scope: place.orderScope } : {}) }
+      : undefined
     return renamingId === conversation.id
         ? <div className="task-row conversation-row" data-renaming>
           <ConversationMark conversation={conversation} />
@@ -595,7 +717,7 @@ export function ConversationList() {
           data-menu-open={menu?.id === conversation.id || undefined}
           aria-current={section === 'conversations' && selected === conversation.id}
           {...rowProps(conversation.id)}
-          {...sortableProps(conversation.id, place.orderScope, place.revealKeyboardMove, canSplit(conversation))}
+          {...sortableProps(conversation.id, place.orderScope, place.revealKeyboardMove, canSplit(conversation), projectMove)}
           // ⌘-click opens it beside the one in front, as a link opens in a new tab.
           onClick={(event) => {
             if (hit) requestChatFind(conversation.id, needle, hit.message)
@@ -608,6 +730,7 @@ export function ConversationList() {
           <span className="conversation-row-title">
             {!place.underAgent && <ConversationIdentity profile={conversation.profile} />}
             <span className="task-row-title">{conversation.title}</span><SourceCommentBadge target={{ kind: 'conversation', id: conversation.id }} />
+            <PluginBadges kind="conversation" id={conversation.id} />
             <RowLineage place={place} />
           </span>
           <span className="conversation-trailing">
@@ -681,6 +804,7 @@ export function ConversationList() {
           <TaskMark task={task} conversation={conversation} />
           <span className="conversation-row-title">
             <span className="task-row-title">{task.title}</span><SourceCommentBadge target={{ kind: 'task', id: task.id }} />
+            <PluginBadges kind="task" id={task.id} />
             <RowLineage place={place} />
           </span>
           <span className="conversation-trailing">
@@ -734,9 +858,9 @@ export function ConversationList() {
   // the user or is open. A child names the root's side of the relation; one drawn from a sibling
   // further down names its own source instead.
   // underAgent: the family is listed under its pinned agent.
-  const familyRows = (family: LineageNode<ListItem>, heading: GroupBy, underAgent = false, orderScope?: string, revealKeyboardMove?: RevealKeyboardMove) => {
+  const familyRows = (family: LineageNode<ListItem>, heading: GroupBy, underAgent = false, orderScope?: string, revealKeyboardMove?: RevealKeyboardMove, project?: string | null) => {
     const under = underAgent ? { underAgent: true as const } : {}
-    const place = { origin: family.origin, orderScope, revealKeyboardMove, ...under }
+    const place = { origin: family.origin, orderScope, revealKeyboardMove, project, ...under }
     if (family.children.length === 0) return [row(family.item, heading, place)]
     const expanded = expandedFamilies.includes(family.item.id)
     const rootKey = itemSourceKey(family.item)
@@ -748,7 +872,7 @@ export function ConversationList() {
     return [
       row(family.item, heading, { ...place, family: { node: family, expanded, toggle: () => toggleFamily(family.item.id) } }),
       ...children.map((child) => row(child.item, heading, {
-        origin: child.origin, orderScope: childScope, revealKeyboardMove: revealChild, child: true,
+        origin: child.origin, orderScope: childScope, revealKeyboardMove: revealChild, child: true, project,
         ...(child.origin?.sourceId === rootKey ? { relation: child.origin.kind } : {}), ...under,
       })),
     ]
@@ -767,21 +891,9 @@ export function ConversationList() {
           query={query}
           onToggle={() => setQuery((current) => (current === null ? '' : null))}
         />
-        <button
-          ref={viewButton}
-          type="button"
-          className="icon-button sidebar-tool"
-          aria-label={t('ConversationList.groupAndSort')}
-          aria-haspopup="menu"
-          aria-expanded={viewAt !== null}
-          data-tooltip={t('ConversationList.groupAndSort')}
-          onClick={(event) => {
-            const box = event.currentTarget.getBoundingClientRect()
-            setViewAt((current) => (current ? null : { x: box.right, y: box.bottom + 4 }))
-          }}
-        >
-          <SlidersIcon />
-        </button>
+        <ViewMenuButton label={t('ConversationList.groupAndSort')}>
+          {(props) => <ViewMenu {...props} archived={free.filter(itemArchived).length} kinds={kindChoices} />}
+        </ViewMenuButton>
         <button type="button" className="icon-button task-list-add sidebar-add" aria-label={t('ConversationList.newConversation')} onClick={() => newConversation()}><PlusIcon /></button>
       </header>
       {query !== null && (
@@ -812,7 +924,12 @@ export function ConversationList() {
             const next = Math.ceil((through + 1) / GROUP_LIMIT) * GROUP_LIMIT
             setLimits((saved) => ({ ...saved, [foldKey(group.key)]: next }))
           } : undefined
-          return <section key={group.key} className="conversation-group" data-tree={mark ? '' : undefined} aria-label={group.label}>
+          // A whole project group takes a dropped row, heading and empty space alike; a group without a
+          // project, as under a pinned agent or 无项目, has nowhere to move it to.
+          const drop = projectMoveEnabled && group.project ? projectDrag.target(group.project) : {}
+          // Rows in a project group carry its path; rows in 无项目 carry null and may move to any project.
+          const rowProject = projectMoveEnabled ? (group.project ?? (group.key === 'pinned' ? undefined : null)) : undefined
+          return <section key={group.key} className="conversation-group" data-tree={mark ? '' : undefined} aria-label={group.label} {...drop}>
             <h3 className="conversation-group-title" {...(orderScope && sidebarDrag.target(projectRow))}>
               {group.project && renamingProject === group.project
                 ? <TitleEditor title={projectName(group.project)} label={t('ConversationList.projectName')} maxLength={MAX_PROJECT_NAME} onSave={(name) => group.project && renameProject(group.project, name)} onDone={() => setRenamingProject(null)} />
@@ -824,7 +941,7 @@ export function ConversationList() {
                   onClick={() => toggleFold(group)}
                   onContextMenu={group.project ? (event) => {
                     event.preventDefault()
-                    if (group.project) setProjectMenu({ path: group.project, at: menuPoint(event) })
+                    if (group.project) setProjectMenu({ path: group.project, at: menuPoint(event), conversations: group.items.flatMap((item) => item.kind === 'conversation' && !item.conversation.parentConversationId && !item.conversation.squadRunId && !item.conversation.discussionId ? [item.conversation] : []) })
                   } : undefined}
                 >
                   {mark ? <span className="conversation-group-mark">{mark}</span> : <ChevronDownIcon />}
@@ -846,7 +963,7 @@ export function ConversationList() {
               )}
             </h3>
             {!isFolded && <ul>
-              {families.flatMap((family) => familyRows(family, group.key === 'pinned' ? 'none' : groupBy, false, orderScope, revealKeyboardMove))}
+              {families.flatMap((family) => familyRows(family, group.key === 'pinned' ? 'none' : groupBy, false, orderScope, revealKeyboardMove, rowProject))}
               {!searching && group.families.length > GROUP_LIMIT && (() => {
                 const hidden = group.families.length - families.length
                 const more = limit > GROUP_LIMIT
@@ -871,21 +988,16 @@ export function ConversationList() {
           </section>
         })}
       {archived.length > 0 && (
-        <section className="conversation-group conversation-archive" aria-label={t('ConversationList.archived')}>
-          <h3 className="conversation-group-title">
-            <button type="button" className="conversation-group-fold" aria-expanded={searching || archivedOpen} onClick={() => setArchivedOpen(!archivedOpen)}>{tr('ConversationList.archived_718', { value1: <ChevronDownIcon />, value2: <span className="count">{archived.length}</span> })}</button>
-          </h3>
-          {(searching || archivedOpen) && <ul>{archived.map(flatRow)}</ul>}
-        </section>
+        <ArchiveGroup items={archived} defaultSort={sortBy} query={needle} row={flatRow} />
       )}
       </div>
       {peekable && peeked && <ConversationPeek conversation={peeked} row={peekable.row} />}
       {peekable && peekedDiscussion && <DiscussionPeek discussion={peekedDiscussion} row={peekable.row} />}
-      {viewAt && <ViewMenu at={viewAt} trigger={viewButton.current} archived={free.filter(itemArchived).length} kinds={kindChoices} onClose={closeView} />}
       {projectMenu && (
         <ProjectContextMenu
           path={projectMenu.path}
           at={projectMenu.at}
+          conversations={projectMenu.conversations}
           onRename={() => setRenamingProject(projectMenu.path)}
           onClose={closeProjectMenu}
         />

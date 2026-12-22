@@ -10,5 +10,5 @@ export function agentReadinessText(readiness: AgentReadiness, agent?: AgentKind)
   }
   if (readiness.state === 'provider-failed') return t('SetupGuide.providerFailed')
   if (readiness.state === 'unknown-auth' && agent && agentDescriptor(agent).setup === 'provider') return t('Readiness.unknownProvider')
-  return t(`Readiness.${readiness.state}`)
+  return t(`Readiness.state.${readiness.state}`)
 }

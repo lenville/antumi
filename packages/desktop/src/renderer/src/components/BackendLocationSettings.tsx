@@ -2,9 +2,9 @@ import { SupportActions } from './ContactAuthor'
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { BackendLocation, ptyNeedsNewerLibc, type BackendLocationState, type BackendProblem, type SavedSshServer } from '../../../shared/backend-location'
 import { serverLabel, serverName, serverNameOrHost } from '../backend-location-labels'
-import { readBackendLocation, sameLocation, useBackendLocation, type RemoteLocation } from '../backend-location-state'
+import { readBackendLocation, sameLocation, switchBackendLocation, useBackendLocation, type RemoteLocation } from '../backend-location-state'
 import { askConfirm, askConfirmWithOption } from '../confirm-dialog'
-import { saveBackendServer, setBackendLocation } from '../desktop-bridge'
+import { saveBackendServer } from '../desktop-bridge'
 import { t, tr } from '../i18n'
 import { setPreference, usePreferences } from '../preferences'
 import { ChatPicker, type PickerOption } from './ChatPicker'
@@ -288,10 +288,11 @@ function BackendLocationRows({ state }: { state: BackendLocationState }) {
   const apply = async (location: BackendLocation) => {
     setSwitching(true)
     setFailed(false)
-    // Main restarts the app once it has saved the choice; only a refusal comes back.
-    if (await setBackendLocation(location)) return
+    // The app relaunches on the desktop, or moves the backend live with the page covered by the
+    // switching state; only a refusal is ours to report.
+    const outcome = await switchBackendLocation(location)
     setSwitching(false)
-    setFailed(true)
+    if (outcome === 'refused') setFailed(true)
   }
   const switchTo = async (location: BackendLocation, prepare?: () => Promise<boolean>) => {
     if (switching || sameLocation(location, state.chosen) || !await confirmSwitch(location, state)) return

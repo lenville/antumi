@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { WireEntry, WireStage } from '@antumi/protocol'
 import { useCore } from '../core-store'
@@ -22,7 +22,7 @@ function held(shown: Shown, entries: WireEntry[]): Shown {
 }
 
 function stageText(stage: WireStage): string {
-  const started = new Date(stage.startedAt).toLocaleString(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  const started = new Date(stage.startedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   const agent = stage.agent ? agentLabel(stage.agent) : t('WireLogView.failedToStart')
   const running = stage.agent && stage.endedAt === null ? t('WireLogView.running') : ''
   return `${agent} · ${started}${running} · ${formatBytes(stage.bytes)}`
@@ -142,12 +142,12 @@ export function WireLogView({ conversationId }: { conversationId: string }) {
 
   const needle = query.trim().toLowerCase()
   const entries = shown?.entries ?? []
-  const streamCount = useMemo(() => entries.filter(isWireStream).length, [entries, getLocale()])
+  const streamCount = useMemo(() => entries.filter(isWireStream).length, [entries, getLanguage()])
   const visible = useMemo(
     () => entries.filter((entry) => (showStream || !isWireStream(entry)) && wireMatches(entry, needle)),
-    [entries, showStream, needle, getLocale()]
+    [entries, showStream, needle, getLanguage()]
   )
-  const rows = useMemo(() => groupWireEntries(visible), [visible, getLocale()])
+  const rows = useMemo(() => groupWireEntries(visible), [visible, getLanguage()])
 
   useLayoutEffect(() => {
     const list = listRef.current

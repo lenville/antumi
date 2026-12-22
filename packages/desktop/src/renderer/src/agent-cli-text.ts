@@ -21,9 +21,11 @@ export function cliStatusText(status: AgentCliStatus): string {
 }
 
 // What to say of a release Antumi was not checked with, before the way back.
-export function cliCompatibilityText(compatibility: NonNullable<AgentCliStatus['compatibility']>, latest: string | null): string {
+// Names the version meant: the notice sits under 「可更新至 <latest>」, so 「这个版本」 read as the update.
+export function cliCompatibilityText(compatibility: NonNullable<AgentCliStatus['compatibility']>, current: string | null, latest: string | null): string {
   const checked = compatibility.checkedVersion
-  return compatibility.newer === 'latest' && latest ? t('agentCli.uncheckedLatest', { checked, latest }) : t('agentCli.uncheckedCurrent', { checked })
+  if (compatibility.newer === 'current' && current) return t('agentCli.uncheckedCurrent', { checked, current })
+  return latest ? t('agentCli.uncheckedLatest', { checked, latest }) : ''
 }
 
 export function cliChannelText(channel?: AgentCliStatus['channel']): string | null {

@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { GitProject } from '@antumi/protocol'
+import { RpcError, type GitProject } from '@antumi/protocol'
 import { t } from '../i18n'
 import { selectConversation, selectTask, setGitLocation, setGitMaximized, toggleGitPanel, useCore } from '../core-store'
 import { canPickFolder, pickFolder } from '../desktop-bridge'
@@ -12,6 +12,7 @@ import { GitIcon, CloseIcon, FolderIcon, MaximizeIcon, RefreshIcon, RestoreIcon 
 import { PanelWindowButton } from './PanelWindowButton'
 import { dockThisPanel, hideThisPanel } from '../panel-window-page'
 import { ProjectIcon } from './ProjectIcon'
+import { useGitMissing } from '../git-requirement'
 import { projectName } from './ProjectPicker'
 
 // The last project each path read as, shown while it is read again: reopening the panel or switching
@@ -30,6 +31,9 @@ export function GitPanel({ windowed = false }: { windowed?: boolean }) {
   const [recent, setRecent] = useState<string[]>([])
   const [data, setData] = useState<{ path: string; project: GitProject } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // A folder that is no repo, or no git at all, is a state to show, not a failure to retry.
+  const [notGit, setNotGit] = useState(false)
+  const gitMissing = useGitMissing()
   const [retry, setRetry] = useState(0)
   const [path, setPath] = useState('')
   const request = useRef(0)
@@ -44,6 +48,7 @@ export function GitPanel({ windowed = false }: { windowed?: boolean }) {
   useEffect(() => {
     const sequence = ++request.current
     setError(null)
+    setNotGit(false)
     if (!selected || !rpc?.features.includes('git-projects')) return
     void rpc.call('git.openProject', { path: selected }).then((project) => {
       if (sequence !== request.current) return
@@ -53,7 +58,9 @@ export function GitPanel({ windowed = false }: { windowed?: boolean }) {
       if ((!latest || latest.project === selected && latest.workspace === selected) && project.directory !== selected) setGitLocation(selected, project.directory)
       setPreference('gitLastProject', selected)
     }, (failure: unknown) => {
-      if (sequence === request.current) setError(failure instanceof Error ? failure.message : String(failure))
+      if (sequence !== request.current) return
+      if (failure instanceof RpcError && failure.reason === 'repo-not-git') setNotGit(true)
+      else setError(failure instanceof Error ? failure.message : String(failure))
     })
     return () => { request.current++ }
   }, [rpc, selected, revision, focus, retry])
@@ -97,6 +104,7 @@ export function GitPanel({ windowed = false }: { windowed?: boolean }) {
     {error && <p className="git-message" role="alert">{error}<SupportActions error={error} /> <button className="button" onClick={() => setRetry((value) => value + 1)}>{t('ChatContextMenu.retry')}</button></p>}
     {!rpc?.features.includes('git-projects') ? <p className="inspector-empty muted">{t('GitPage.unsupported')}</p>
       : !selected ? <div className="git-page-empty"><GitIcon /><strong>{t('GitPage.emptyTitle')}</strong><p>{t('GitPage.emptyDescription')}</p></div>
+        : notGit ? <p className="git-message muted">{t(gitMissing ? 'gitRequirement.gitNotFound' : 'GitInspector.thisProjectIsNotInAGitRepository')}</p>
         : !project && !error ? <p className="git-message muted">{t('GitInspector.loadingProject')}</p>
           : active && !error && <div className="git-manager"><GitRepository key={active} target={{ kind: 'project', project: active }} refresh={retry} /></div>}
   </aside>

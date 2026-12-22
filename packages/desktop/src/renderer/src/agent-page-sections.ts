@@ -1,5 +1,5 @@
-// The sections of an agent's page, in the order the page lists them. The list is the same for an
-// agent being made and a saved one, and never grows or shrinks with what it has on: each ability
+// The sections of a saved agent's page, in the order the page lists them (one being made has only
+// its configuration). The list never grows or shrinks with what it has on: each ability
 // has one section holding its settings and what it is doing, so nothing moves when it is turned on.
 // Its permissions sit with what they govern: the mode beside the agent and model in config, saving
 // to memory in memory, delegating unattended beside the agents it may call.

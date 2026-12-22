@@ -176,7 +176,7 @@ it('offers the review\'s switch only where core runs one and the memory is on, a
   useCore.setState({ agentMemories: { [profile.id]: { memories: [proposal], enabled: true, review: false } } })
   const shown = render()
   expect(shown).toContain('<h4 id="')
-  expect(shown).toMatch(/自动整理<span class="agent-profile-info"[^>]*><svg[\s\S]*?<\/span><\/h4>/)
+  expect(shown).toMatch(/自动整理<span class="agent-profile-info[^"]*"[^>]*><svg[\s\S]*?<\/span><\/h4>/)
   expect(shown.match(/role="switch"/g)).toHaveLength(2)
   expect(shown).toContain('依据：「以后都要连真库跑」')
   // Who wrote it reads as the review.

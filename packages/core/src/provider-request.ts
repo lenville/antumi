@@ -13,6 +13,8 @@ export type AskProviderOptions = {
   maxTokens?: number
   timeoutMs?: number
   fetchImpl?: typeof fetch
+  // Drops the request early, as the deadline would.
+  signal?: AbortSignal
   // Notifies callers (such as a multi-endpoint probe) when a gateway required a temporary routing
   // session header, so subsequent requests in the same probe can send it up front.
   onSessionHeader?: (name: string, value: string) => void
@@ -157,13 +159,14 @@ const hasHeader = (headers: Readonly<Record<string, string>>, target: string) =>
 const needsOpenCodeSession = (status: number, text: string, headers: Readonly<Record<string, string>>) =>
   status === 400 && !hasHeader(headers, OPENCODE_SESSION_HEADER) && MISSING_OPENCODE_SESSION.test(text)
 
-export async function askProvider(call: ProviderCall, prompt: string, { maxTokens = 16, timeoutMs = 30_000, fetchImpl, onSessionHeader }: AskProviderOptions = {}): Promise<ProviderReply> {
+export async function askProvider(call: ProviderCall, prompt: string, { maxTokens = 16, timeoutMs = 30_000, fetchImpl, signal: cancel, onSessionHeader }: AskProviderOptions = {}): Promise<ProviderReply> {
   const { url, headers, body } = build(call, prompt, maxTokens)
   const payload = JSON.stringify(body)
   const started = Date.now()
   const elapsed = () => Date.now() - started
   // One deadline shared across the initial attempt and any session-header retry.
-  const signal = AbortSignal.timeout(Math.max(0, Math.trunc(timeoutMs)))
+  const deadline = AbortSignal.timeout(Math.max(0, Math.trunc(timeoutMs)))
+  const signal = cancel ? AbortSignal.any([deadline, cancel]) : deadline
   const run = fetchImpl
     ? (input: string, init: { method: string; headers: Record<string, string>; body: string; redirect: 'error'; signal: AbortSignal }) => fetchImpl(input, init)
     : call.endpoint.wire === 'gemini' && call.endpoint.gemini?.proxy !== 'direct'
@@ -178,7 +181,7 @@ export async function askProvider(call: ProviderCall, prompt: string, { maxToken
       return { response, text }
     } catch (error) {
       const timedOut = signal.aborted || (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError'))
-      const reason = timedOut ? `${Math.round(timeoutMs / 1000)} 秒内没有回应` : `连不上 ${new URL(url).host}：${error instanceof Error ? error.message : String(error)}`
+      const reason = cancel?.aborted ? '请求已取消' : timedOut ? `${Math.round(timeoutMs / 1000)} 秒内没有回应` : `连不上 ${new URL(url).host}：${error instanceof Error ? error.message : String(error)}`
       return { ok: false, status: null, message: failureText(reason, call.apiKey), latencyMs: elapsed() }
     }
   }

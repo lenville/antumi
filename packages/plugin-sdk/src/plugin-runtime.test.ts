@@ -1,8 +1,10 @@
 import { PassThrough } from 'node:stream'
+import { z } from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManifest, PluginMessage } from '../../protocol/src/plugin'
 import { runPlugin, runSourcePlugin, type PluginPages } from './plugin-runtime'
 import { SourceError } from './source-error'
+import { PluginError } from './plugin-error'
 import type { SourcePlugin } from './source-plugin'
 
 const manifest = PluginManifest.parse({
@@ -310,5 +312,227 @@ describe('plugin SDK pages', () => {
     expect(timeout).toHaveBeenCalledWith(30_000)
     h.runtime.close()
     expect(signal?.aborted).toBe(true)
+  })
+})
+
+const hostManifest = PluginManifest.parse({
+  ...manifest,
+  contributes: { pages: [{ id: 'dashboard', label: 'Dashboard', entry: 'page/index.html' }], events: ['plugin.installed'], schedules: [{ id: 'sync', every: 5 }], commands: [{ id: 'run', title: 'Run' }] }
+})
+const callContext = { settings: { loud: true }, secrets: { token: 't' }, locale: 'en', dataDir: '/data/test.source/files' }
+function hostHarness(handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'schedules' | 'commands'>, answer?: (message: { id: string; method: string; params: unknown }) => unknown) {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const messages: (typeof PluginMessage._output)[] = []
+  const write = (value: unknown) => input.write(`${JSON.stringify(value)}\n`)
+  output.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().split('\n').filter(Boolean)) {
+      const message = PluginMessage.parse(JSON.parse(line))
+      messages.push(message)
+      if (message.type === 'host' && answer) setImmediate(() => write({ type: 'hostResult', id: message.id, ...(answer(message) ?? { result: {} }) }))
+    }
+  })
+  const runtime = runPlugin({ manifest: hostManifest, pages: { dashboard: {} }, ...handlers, input, output })
+  cleanup.push(() => { runtime.close(); input.destroy(); output.destroy() })
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 50))
+  return {
+    messages, write,
+    async run(method: string, params: unknown, features = ['host-api']) {
+      write({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features } })
+      await settle()
+      write({ type: 'call', id: 'call', method, params })
+      await settle()
+      return messages.find((message) => (message.type === 'result' || message.type === 'error') && message.id === 'call')
+    }
+  }
+}
+
+describe('plugin SDK host channel', () => {
+  it('says in its handshake which new methods it answers', async () => {
+    const h = hostHarness({ events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } })
+    await h.run('schedule', { id: 'sync', context: callContext })
+    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context'], events: ['plugin.installed'] } })
+  })
+
+  it('answers events one by one, schedules and commands with their context', async () => {
+    const seen: unknown[] = []
+    const handlers = {
+      events: { 'plugin.installed': (event: { data: unknown }, context: { locale: string }) => { seen.push([event.data, context.locale]) } },
+      schedules: { sync: (context: { settings: unknown; dataDir: string }) => { seen.push([context.settings, context.dataDir]) } },
+      commands: { run: (args: unknown, context: { secrets: Record<string, string> }) => ({ notice: `${JSON.stringify(args)} ${context.secrets.token}` }) }
+    }
+    const event = (n: number) => ({ name: 'plugin.installed', at: n, data: { n } })
+    expect(await hostHarness(handlers).run('event', { events: [event(1), event(2)], context: callContext })).toEqual({ type: 'result', id: 'call', result: {} })
+    expect(await hostHarness(handlers).run('schedule', { id: 'sync', context: callContext })).toEqual({ type: 'result', id: 'call', result: {} })
+    expect(await hostHarness(handlers).run('command', { id: 'run', args: { taskId: 't' }, context: callContext })).toEqual({ type: 'result', id: 'call', result: { notice: '{"taskId":"t"} t' } })
+    expect(seen).toEqual([[{ n: 1 }, 'en'], [{ n: 2 }, 'en'], [{ loud: true }, '/data/test.source/files']])
+    expect(await hostHarness({ ...handlers, commands: { run: () => undefined } }).run('command', { id: 'run', context: callContext })).toMatchObject({ result: {} })
+    await hostHarness(handlers).run('event', { events: [event(3)], context: { ...callContext, locale: 'en', language: 'pt-BR' } })
+    expect(seen.at(-1)).toEqual([{ n: 3 }, 'pt-BR'])
+  })
+
+  it('shows a PluginError message as written from a command, an event and a source method', async () => {
+    const failing = (error: Error) => ({ events: { 'plugin.installed': () => { throw error } }, schedules: { sync: () => {} }, commands: { run: () => { throw error } } })
+    const error = new PluginError('Set the webhook first', 'invalid-settings')
+    expect(await hostHarness(failing(error)).run('command', { id: 'run', context: callContext })).toMatchObject({ type: 'error', error: { code: 'invalid-settings', message: 'Set the webhook first' } })
+    expect(await hostHarness(failing(new PluginError('Set the webhook first'))).run('event', { events: [{ name: 'plugin.installed', at: 1, data: {} }], context: callContext })).toMatchObject({ type: 'error', error: { code: 'request-failed', message: 'Set the webhook first' } })
+    expect(error).toBeInstanceOf(SourceError)
+    const h = harness({ list: async () => { throw new PluginError('Tracker is read-only', 'forbidden') } })
+    await h.hello()
+    h.call('list', { source: 'demo', settings: {}, credential: { kind: 'token', payload: {} } })
+    await h.tick()
+    expect(h.messages[1]).toMatchObject({ type: 'error', error: { code: 'forbidden', message: 'Tracker is read-only' } })
+  })
+
+  it('lets every event of a batch run and fails the call with the first failure', async () => {
+    const seen: number[] = []
+    const h = hostHarness({ events: { 'plugin.installed': (event) => { seen.push(event.at); if (event.at === 1) throw new Error('first broke') } }, schedules: { sync: () => {} }, commands: { run: () => {} } })
+    expect(await h.run('event', { events: [1, 2].map((at) => ({ name: 'plugin.installed', at, data: {} })), context: callContext })).toMatchObject({ type: 'error', error: { message: 'first broke' } })
+    expect(seen).toEqual([1, 2])
+  })
+
+  it('round-trips host calls, queuing past four in flight and refusing past 64', async () => {
+    const stored = new Map<string, unknown>()
+    const answer = (message: { method: string; params: unknown }) => {
+      const params = z.object({ key: z.string(), value: z.unknown() }).parse(message.params)
+      if (message.method === 'storage.set') { stored.set(params.key, params.value); return { result: {} } }
+      return { error: { code: 'unknown-method', message: 'no such method' } }
+    }
+    const many = (count: number) => hostHarness({ pages: { dashboard: { many: async (_params, { host }) => {
+      const settled = await Promise.allSettled(Array.from({ length: count }, (_, index) => host.storage.set(`k${index}`, index)))
+      const refused = settled.find((outcome) => outcome.status === 'rejected')
+      return refused ? { code: refused.reason instanceof Error && 'code' in refused.reason ? refused.reason.code : null } : settled.length
+    } } }, events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } }, answer)
+    const h = many(64)
+    expect(await h.run('page', { page: 'dashboard', method: 'many', params: null, context: callContext })).toMatchObject({ type: 'result', result: { result: 64 } })
+    expect(h.messages.filter((message) => message.type === 'host')).toHaveLength(64)
+    expect(await many(65).run('page', { page: 'dashboard', method: 'many', params: null, context: callContext })).toMatchObject({ type: 'result', result: { result: { code: 'rate-limited' } } })
+  })
+})
+
+const viewManifest = PluginManifest.parse({
+  ...manifest,
+  contributes: {
+    views: [{ id: 'ci', slot: 'panel', title: 'CI', render: 'declarative' }, { id: 'board', slot: 'overview', title: 'Board', render: 'frame', entry: 'board/index.html' }],
+    commands: [{ id: 'fix', title: 'Fix' }]
+  }
+})
+function viewHarness(views: Parameters<typeof runPlugin>[0]['views'], commands: Parameters<typeof runPlugin>[0]['commands'] = { fix: () => {} }) {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const messages: (typeof PluginMessage._output)[] = []
+  output.on('data', (chunk: Buffer) => { for (const line of chunk.toString().split('\n').filter(Boolean)) messages.push(PluginMessage.parse(JSON.parse(line))) })
+  const runtime = runPlugin({ manifest: viewManifest, views, commands, input, output })
+  cleanup.push(() => { runtime.close(); input.destroy(); output.destroy() })
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 50))
+  return {
+    async run(method: string, params: unknown) {
+      input.write(`${JSON.stringify({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features: ['host-api'] } })}\n`)
+      await settle()
+      input.write(`${JSON.stringify({ type: 'call', id: 'call', method, params })}\n`)
+      await settle()
+      return messages.find((message) => (message.type === 'result' || message.type === 'error') && message.id === 'call')
+    }
+  }
+}
+
+describe('plugin SDK views', () => {
+  const tree = { title: 'CI', children: [{ type: 'stat' as const, label: 'Last', value: 'passed' }] }
+
+  it('takes views exactly as the manifest declares them', () => {
+    expect(() => viewHarness({ ci: () => tree })).toThrow('views must match')
+    expect(() => viewHarness({ ci: () => tree, board: () => tree })).toThrow('views must match')
+    expect(() => viewHarness({ ci: {}, board: {} })).toThrow('views must match')
+    expect(() => viewHarness({ ci: () => tree, board: { load: () => 1 }, extra: () => tree })).toThrow('views must match')
+  })
+
+  it('answers a view with its target and context, a frame view\'s methods as a page\'s, and a command\'s refresh', async () => {
+    const seen: unknown[] = []
+    const views = { ci: ({ target, locale }: { target: unknown; locale: string }) => { seen.push([target, locale]); return tree }, board: { load: (params: unknown) => ({ loaded: params }) } }
+    expect(await viewHarness(views).run('view', { id: 'ci', target: { kind: 'task', id: 't1' }, context: callContext })).toEqual({ type: 'result', id: 'call', result: tree })
+    expect(seen).toEqual([[{ kind: 'task', id: 't1' }, 'en']])
+    expect(await viewHarness(views).run('page', { page: 'board', method: 'load', params: 2, context: callContext })).toMatchObject({ type: 'result', result: { result: { loaded: 2 } } })
+    expect(await viewHarness(views).run('page', { page: 'ci', method: 'load', params: 2, context: callContext })).toMatchObject({ type: 'error' })
+    const refreshing = viewHarness(views, { fix: (args) => ({ notice: JSON.stringify(args), refresh: true }) })
+    expect(await refreshing.run('command', { id: 'fix', args: { view: { id: 'ci', values: { branch: 'main' } } }, context: callContext })).toMatchObject({ result: { notice: '{"view":{"id":"ci","values":{"branch":"main"}}}', refresh: true } })
+  })
+
+  it('tells the author what is wrong with a tree', async () => {
+    const result = await viewHarness({ ci: () => JSON.parse('{"children":[{"type":"table"}]}'), board: {} }).run('view', { id: 'ci', target: { kind: 'task', id: 't1' }, context: callContext })
+    expect(result).toMatchObject({ type: 'error', error: { message: expect.stringContaining('视图无效') } })
+  })
+})
+
+const pageEventsManifest = PluginManifest.parse({
+  ...manifest,
+  contributes: { pages: [{ id: 'live', label: 'Live', entry: 'live/index.html' }], events: ['plugin.installed', 'plugin.updated'] }
+})
+function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext'>) {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const messages: (typeof PluginMessage._output)[] = []
+  output.on('data', (chunk: Buffer) => { for (const line of chunk.toString().split('\n').filter(Boolean)) messages.push(PluginMessage.parse(JSON.parse(line))) })
+  const runtime = runPlugin({ manifest: manifestFor, ...handlers, input, output })
+  cleanup.push(() => { runtime.close(); input.destroy(); output.destroy() })
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 50))
+  return {
+    messages,
+    async run(method: string, params: unknown) {
+      input.write(`${JSON.stringify({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features: ['host-api'] } })}\n`)
+      await settle()
+      input.write(`${JSON.stringify({ type: 'call', id: 'call', method, params })}\n`)
+      await settle()
+      return messages.find((message) => (message.type === 'result' || message.type === 'error') && message.id === 'call')
+    }
+  }
+}
+
+describe('plugin SDK events for pages alone', () => {
+  it('takes handlers for some of the declared events, says which, and passes over the others', async () => {
+    const seen: string[] = []
+    const h = composerHarness(pageEventsManifest, { pages: { live: {} }, events: { 'plugin.installed': (event) => { seen.push(event.name) } } })
+    const result = await h.run('event', { events: [{ name: 'plugin.updated', at: 1, data: { previousVersion: '0.9.0' } }, { name: 'plugin.installed', at: 2, data: {} }], context: callContext })
+    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { events: ['plugin.installed'] } })
+    expect(result).toEqual({ type: 'result', id: 'call', result: {} })
+    expect(seen).toEqual(['plugin.installed'])
+    expect(() => composerHarness(pageEventsManifest, { pages: { live: {} }, events: { 'task.created': () => {} } })).toThrow('events must be ones the manifest declares')
+  })
+
+  it('says it handles none when it registers none', async () => {
+    const h = composerHarness(pageEventsManifest, { pages: { live: {} } })
+    await h.run('event', { events: [{ name: 'plugin.installed', at: 1, data: {} }], context: callContext })
+    expect(h.messages[0]).toMatchObject({ result: { events: [] } })
+  })
+})
+
+const composerManifest = PluginManifest.parse({
+  ...manifest,
+  contributes: { mentions: [{ id: 'issues', label: 'Issues' }], promptContext: { label: 'Issue keys', match: { pattern: '\\b[A-Z]{2,10}-\\d+\\b' } } },
+  access: { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] }
+})
+describe('plugin SDK composer handlers', () => {
+  const mentions = {
+    issues: {
+      search: (query: string, { conversationId, locale }: { conversationId: string | undefined; locale: string }) => [{ id: 'ABC-1', title: `${query} ${conversationId ?? '-'} ${locale}` }],
+      resolve: (item: string) => ({ title: item, text: `Body of ${item}`, url: 'https://tracker.test/ABC-1' })
+    }
+  }
+
+  it('takes mention sources and a prompt context handler exactly as the manifest declares them', () => {
+    expect(() => composerHarness(composerManifest, { mentions, sources: [] } as never)).toThrow('promptContext handler')
+    expect(() => composerHarness(composerManifest, { promptContext: () => null })).toThrow('mentions must match')
+    expect(() => composerHarness(composerManifest, { mentions: { issues: { search: () => [] } } as never, promptContext: () => null })).toThrow('mentions must match')
+    expect(() => composerHarness(composerManifest, { mentions: { ...mentions, other: mentions.issues }, promptContext: () => null })).toThrow('mentions must match')
+    expect(() => composerHarness(manifest, { promptContext: () => null } as never)).toThrow('promptContext handler')
+  })
+
+  it('answers a search with its items, a pick with its text, and a message with its context or nothing', async () => {
+    const run = (method: string, params: unknown, promptContext: (message: { conversationId: string; text: string }) => { text: string } | null | void = (message) => ({ text: `about ${message.text}` })) =>
+      composerHarness(composerManifest, { mentions, promptContext }).run(method, params)
+    expect(await run('mention', { source: 'issues', action: 'search', query: 'login', conversationId: 'c1', context: callContext })).toEqual({ type: 'result', id: 'call', result: { items: [{ id: 'ABC-1', title: 'login c1 en' }] } })
+    expect(await run('mention', { source: 'issues', action: 'resolve', item: 'ABC-1', context: callContext })).toEqual({ type: 'result', id: 'call', result: { title: 'ABC-1', text: 'Body of ABC-1', url: 'https://tracker.test/ABC-1' } })
+    expect(await run('mention', { source: 'other', action: 'search', query: 'x', context: callContext })).toMatchObject({ type: 'error', error: { code: 'not-found' } })
+    expect(await run('context', { conversationId: 'c1', text: 'fix ABC-1', context: callContext })).toEqual({ type: 'result', id: 'call', result: { text: 'about fix ABC-1' } })
+    expect(await run('context', { conversationId: 'c1', text: 'fix ABC-1', context: callContext }, () => undefined)).toEqual({ type: 'result', id: 'call', result: null })
   })
 })

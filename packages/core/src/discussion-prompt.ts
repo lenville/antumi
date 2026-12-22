@@ -313,7 +313,7 @@ export function splitPrompt(discussion: Discussion, chair: DiscussionMember, top
     topic,
     '',
     '## 可以分配的成员',
-    ...others.map((each) => describe(discussion, each)),
+    ...others.map((each) => describe(discussion, each).replace(/^- /, `- ${memberLetter(discussion, each.id)}：`)),
     '',
     '## 相关项目',
     projectList(discussion),
@@ -322,8 +322,11 @@ export function splitPrompt(discussion: Discussion, chair: DiscussionMember, top
     ...(userPosts.length > 0 ? ['', '## 用户的补充', ...userPosts.map((post) => post.text)] : []),
     '',
     '## 拆题',
-    '先用几句话说明你怎么拆。然后单独写一行「分工：」，下面每位成员一行，格式是「- 名字：要查清的事，以及查到什么程度算完」。每位成员都要分到，名字照上面写。',
-    '你自己不领题，最后负责汇总。'
+    '先用几句话说明你怎么拆。然后单独写一行「分工：」，下面每位成员一行，格式是「- 编号：要查清的事，以及查到什么程度算完」，编号是上面每位成员前的字母，只写字母。每位成员都要分到。',
+    '你自己不领题，最后负责汇总。',
+    // Left to itself a chair fans the parts out to subagents of its own and ends on a line about
+    // them, and only that last message is kept as the split.
+    'Antumi 会把每条分工发给对应的成员。拆之前可以先读读项目和相关代码，弄清问题在哪、该怎么分；但各块的调研留给成员，不要启动子代理或后台任务，也不要联系或派活给其他会话。分工写在这条回复的最后，写完就结束。'
   ].filter((line, index, lines) => line !== '' || lines[index - 1] !== '').join('\n')
 }
 

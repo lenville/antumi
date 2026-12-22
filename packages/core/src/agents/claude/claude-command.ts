@@ -127,8 +127,11 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
     : preferred.model ?? (providerDefault ? claudeModelId(providerDefault) : undefined)
   // A provider is reached with a key, not an account: it takes the place of one. Checkpoints of
   // the files it edits let an edited message put them back (rewind_files).
+  const localWindow = provider || launch.account ? undefined : launch.claudeAutoCompactWindow
   const env = {
-    ...(provider ? claudeProviderEnv(provider) : launch.account?.env), CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true',
+    ...(provider ? claudeProviderEnv(provider) : launch.account?.env),
+    ...(localWindow === undefined ? {} : { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(localWindow) }),
+    CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true',
     // The account's claude.ai connectors, which --strict-mcp-config leaves out only where this says.
     ...(unwatched ? { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } : {})
   }

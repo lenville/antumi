@@ -77,6 +77,15 @@ export function antumiPaths(home: string = antumiHome()): AntumiPaths {
   }
 }
 
+// HarmonyOS PC's home is shared over hmdfs, which refuses socket files; the app sandbox takes one.
+// Host, core and daemon run in the same shell context, so the path means the same to all of them.
+const OPENHARMONY_SOCKET_DIR = '/data/storage/el2/base/files/antumi'
+
+// process.platform reports 'openharmony' on HarmonyOS PC, a value Node's own types do not list.
+export function isOpenHarmony(platform: string = process.platform): boolean {
+  return platform === 'openharmony'
+}
+
 // Versioned name lets an old daemon keep serving its PTYs while a new one starts.
 function daemonSocketPath(home: string): string {
   const name = `daemon-v${DAEMON_PROTOCOL_VERSION}`
@@ -84,8 +93,17 @@ function daemonSocketPath(home: string): string {
   if (process.platform === 'win32') {
     return `\\\\.\\pipe\\antumi-${name}-${suffix}`
   }
+  if (isOpenHarmony()) {
+    return path.join(OPENHARMONY_SOCKET_DIR, `${name}-${suffix}.sock`)
+  }
   const inHome = path.join(home, `${name}.sock`)
   return Buffer.byteLength(inHome) <= MAX_SOCKET_PATH_BYTES
     ? inHome
     : path.join(os.tmpdir(), `antumi-${name}-${suffix}.sock`)
+}
+
+// ssh's connection sharing publishes its socket with a hard link: hmdfs (the home) refuses socket
+// files outright, and the sandbox dir takes the socket but refuses the link, so only /tmp works.
+export function sshControlDir(home: string): string {
+  return isOpenHarmony() ? '/tmp/antumi-ssh' : path.join(home, 'ssh')
 }

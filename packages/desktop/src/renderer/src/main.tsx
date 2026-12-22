@@ -33,6 +33,7 @@ import { followPreferences } from './preferences'
 import { followDismissedPetFailures } from './pet-dismissed-failures'
 import { startUnsavedEditRetries } from './unsaved-edits'
 import { startUiLanguage } from './language'
+import { languageReady } from './i18n'
 import { startWorktreeUpdates } from './worktree-store'
 
 // The card of waiting requests (main's request-popup.ts) is this page too, with only what it needs:
@@ -99,7 +100,8 @@ const root = document.getElementById('root')
 if (!root) {
   throw new Error('missing #root')
 }
-createRoot(root).render(
+// A language that is not bundled arrives as its own chunk: render once it is in, never in another.
+void languageReady().then(() => createRoot(root).render(
   <StrictMode>
     <WindowErrorBoundary>
       {desktopPet
@@ -115,4 +117,4 @@ createRoot(root).render(
     </WindowErrorBoundary>
     {!desktopPet && <ContactAuthorDialog />}
   </StrictMode>
-)
+))

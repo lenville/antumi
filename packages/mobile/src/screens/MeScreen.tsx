@@ -5,6 +5,7 @@ import { TabScreen, useTabShown } from '../components/tab-screen'
 import { t } from '../i18n'
 import { push } from '../navigation'
 import { computerOf, useSession } from '../session'
+import { computerLabel } from '../storage'
 
 // The 我的 tab: the paired computers, the current one's usage limits, then every setting.
 export function MeScreen() {
@@ -15,7 +16,7 @@ export function MeScreen() {
   return (
     <TabScreen title={t('tabMe')}>
       <ComputerList title={t('computers')} onPick={openPairedComputer} onPair={() => push({ name: 'pair' })} />
-      {computer ? <QuotaRows title={several ? t('quotaOn', { name: computer.name }) : t('quota')} now={now} /> : null}
+      {computer ? <QuotaRows title={several ? t('quotaOn', { name: computerLabel(computer) }) : t('quota')} now={now} /> : null}
       <NotificationGroup computer={computer} />
       <AppearanceGroup />
       <SecurityGroup />

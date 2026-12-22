@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useMemo, type RefObject } from 'react'
 import { useCore, useTranslateSupported } from '../core-store'
 import { usePreferences } from '../preferences'
@@ -27,7 +27,7 @@ export function useTranslated(conversationId: string | null, key: string, text: 
   const auto = usePreferences((p) => p.autoTranslate)
   const agent = useCore((s) => (conversationId ? s.conversations[conversationId]?.agent : undefined))
   const model = usePreferences((p) => (agent ? p.quickModels[agent] : undefined)) ?? ''
-  const foreign = useMemo(() => conversationId !== null && supported && ready && text !== '' && needsTranslation(text, to), [conversationId, supported, ready, text, to, getLocale()])
+  const foreign = useMemo(() => conversationId !== null && supported && ready && text !== '' && needsTranslation(text, to), [conversationId, supported, ready, text, to, getLanguage()])
   const id = conversationId ? translationKey(conversationId, key, to, model) : ''
   const result = useTranslations((s) => s.results[id])
   const original = useTranslations((s) => s.original[id] ?? false)

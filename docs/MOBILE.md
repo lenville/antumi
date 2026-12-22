@@ -119,13 +119,13 @@ Agent、任务和会话仍在电脑上跑，手机断开不影响它们。电脑
 
 - `rpc-server.ts` 在任何处理函数之前按 `MOBILE_METHODS`（`protocol/src/mobile-access.ts`）和设备的权限检查方法，不通过就以 `mobile-not-allowed` 拒绝。
 - 通知只发 `MOBILE_NOTIFICATIONS` 里的那些。
-- 设备的权限改了，正在连着的连接立即按新权限检查；设备被撤销时，core 立即关闭它的所有连接。
+- 设备的权限改了，正在连着的连接立即按新权限检查；设备被撤销时，core 立即拒绝它的一切新请求、不再给它发通知，网关等它手上的请求都答完再断开。
 
 连接是按设备分开的，所以 `watchChat` 这类按连接记录的状态和桌面端完全一样。
 
 ## 网络与发现
 
-「设置 → 手机」的「连接方式」下可查看局域网、Tailscale、WireGuard、Antumi 中转和微信远程。前四个标签页共用 Antumi 手机 App 的设备配对、端口和通知设置。
+「设置 → 手机」的「连接方式」下默认打开 Antumi 中转，还可切换到局域网、Tailscale、WireGuard 和微信远程。前四个标签页共用 Antumi 手机 App 的设备配对、端口和通知设置。
 
 - 网关监听所有网卡（`::`，不支持 IPv6 时退回 `0.0.0.0`）上的固定端口（默认 7820，可改），只接受私有地址来的连接。没有做「选择网卡」的设置：监听全部、靠地址过滤，电脑换网络时不用重新配置。
 - 来源地址过滤只是减少暴露面的辅助手段，身份只认配对密钥：
@@ -137,13 +137,13 @@ Agent、任务和会话仍在电脑上跑，手机断开不影响它们。电脑
   - 和中转地址一起排在本机地址之后，放进二维码和每次的欢迎消息；地址总数上限 16，总给它们留位置。
   - 经本机转发进来的连接来源是 `127.0.0.1`，能过地址过滤，失败限速也按它合在一起算；身份照样只认配对密钥。
   - 手机把欢迎消息里的地址并进自己的列表，所以删掉的地址还会在手机上留一阵，连不上时不影响别的地址。
-- **手机同时试多个地址**（`protocol/src/mobile/connector.ts` 的 `firstOpen`）：每个地址先单独试 300 毫秒，还没连上就让下一个一起试；连接失败的立刻让位给下一个。哪个 WebSocket 先打开就用哪个，其余的关掉，握手只在它上面做，所以网关不会看到同一部手机的两次握手。在外面时局域网地址连不上，不用每个都等满 5 秒。
+- **手机同时试多个地址**（`protocol/src/mobile/connector.ts` 的 `firstOpen`）：每个地址先单独试 300 毫秒，还没连上就让下一个一起试；连接失败的立刻让位给下一个。哪个 WebSocket 先打开就用哪个，其余的关掉，握手只在它上面做，所以网关不会看到同一部手机的两次握手。在外面时局域网地址连不上，不用每个都等满 5 秒。配置了 SSH 时，隧道就绪后通过 `lateUrls` 作为迟到地址加入同一个竞速，不必等直连地址全部超时。
 - **没有做 mDNS。** 新版 React Native 只支持新架构，现有的 mDNS 原生库不确定能用，又没法真机验证，所以改为：每次连上时网关在欢迎消息里带上电脑当前的地址，手机更新自己保存的地址列表。只要有一个地址还连得上（MagicDNS 名一般一直能用），之后换了 IP 也能找到；全都连不上时重新扫码，同一部手机重新配对会沿用原来的设备 ID。
 - 电脑休眠会断线。手机显示「电脑离线，上次在线 …」，提示可以在电脑上打开保持唤醒（已有的 `system.setAwakeMode`）。
 
 ### 经自己服务器上的 Antumi 中转
 
-设置 → 手机 → 连接方式 里的「Antumi 中转」：用户在自己的 Linux 服务器上装一个 Antumi 中转（bridge），电脑的网关主动连过去，手机经它连回电脑。手机上不用装别的，走 TCP，不占手机的 VPN。中转只按消息转发手机连接里的 Noise 密文，没有任何一方的密钥，读不了也改不了内容，冒充不了电脑（手机核对配对时记下的公钥）。作者的中转只接受邀请：设置页给出作者的微信，用户在微信里拿到一串只给他的「地址#邀请」，整串粘贴到第 2 步；地址和邀请都不写进 App。它只是一台开了邀请模式的普通 Antumi 中转。
+设置 → 手机 → 连接方式 里的「Antumi 中转」：用户在自己的 Linux 服务器上装一个 Antumi 中转（bridge），电脑的网关主动连过去，手机经它连回电脑。手机上不用装别的，走 TCP，不占手机的 VPN。中转只按消息转发手机连接里的 Noise 密文，没有任何一方的密钥，读不了也改不了内容，冒充不了电脑（手机核对配对时记下的公钥）。作者的中转只接受邀请：设置页给出作者的微信，用户在微信里拿到一串只给他的「地址#邀请」，整串粘贴到「填写邀请或中转地址」。连接成功后可以自愿赞助服务器费用。用户也可以展开「自建中转」获取安装脚本。地址和邀请都不写进 App。它只是一台开了邀请模式的普通 Antumi 中转。
 
 - **连接**（`core/src/bridge-protocol.ts`）：网关对 `/v1/computer/<id>` 保持一条控制连接；手机连 `/v1/phone/<id>`，中转在控制连接上告诉网关 `incoming` 和一个流编号，网关再开 `/v1/accept/<id>/<流>`，中转把两条连接按消息原样对接，文本和二进制都保留。网关拿到的这条连接和端口上来的手机连接一样走握手（`gateway.ts` 的 `admit`），只是不查来源地址，失败限速按 `bridge:<中转地址> <手机地址>` 分开算。
 - **身份**：电脑有一把 Ed25519 密钥，只留在电脑上（`<home>/mobile/bridge.json`，0600）。中转 ID 由公钥导出（SHA-256 的前 16 字节），只出现在二维码和欢迎消息里。有密钥之前设置的电脑保留原来的随机 ID 和 32 字节的旧密钥（`secret`），文件在读取时补上密钥；新版中转从没见过这个 ID 时（回 `key-mismatch`），core 改用公钥导出的 ID 重连（`mobile-bridge.ts` 的 `takeKeyId`），手机下次连上时从欢迎消息拿到新地址。停用中转会删掉这个文件，再设置就是一台新电脑。
@@ -159,9 +159,9 @@ Agent、任务和会话仍在电脑上跑，手机断开不影响它们。电脑
 
   中转自己没有生成邀请的命令，它只能检查：签名要对得上一个**允许邀请**的签发方，`issuer add <公钥> --invites` 给这个权限，`issuer add <公钥> --no-invites` 收回而不移除签发方（通行证照常认）。这是单独的权限，因为节点为了通行证信任签发方，不该因此让凭邀请的电脑长期留下。没有允许邀请的签发方时，`token` 模式只认通行证，挑战的 `accepts` 也不带 `token`。
 
-  邀请不绑定公钥：中转把它绑给第一台出示它的电脑，电脑以邀请里的名字加入（`list --json` 里带 `invite`，即邀请的 `id`），这个 `id` 记在 `invites.json`（0600）直到邀请到期，之后谁再出示都是 `token-invalid`，所以转给别人也用不了。中转不查名字重不重复，那是签发方的事。拒绝时：缺邀请 `token-required`；格式不对、签名不对、签发方不能邀请或已用过 `token-invalid`；只是时间不对 `token-expired`；被拒时什么都不记。`revoke-invite <id> --exp <毫秒时间戳>` 让一个还没用的邀请失效（把 `id` 记作用过，直到 `exp`，最多 30 天后）；已经有电脑凭它加入时回 `conflict`。移除签发方只断开它的通行证放进来的电脑，凭它的邀请加入的电脑留下，要断开用 `remove`。`open` 模式下有效的邀请照样用（电脑得到名字），无效的忽略；`code` 模式下给了邀请就必须有效。邀请在第 2 步跟在地址后面（`host:port#邀请`），设置页把它拆开，单独经 `mobile.setBridge` 的 `token` 交给 core，存在 `bridge.json` 里，中转接受后删掉。
+  邀请不绑定公钥：中转把它绑给第一台出示它的电脑，电脑以邀请里的名字加入（`list --json` 里带 `invite`，即邀请的 `id`），这个 `id` 记在 `invites.json`（0600）直到邀请到期，之后谁再出示都是 `token-invalid`，所以转给别人也用不了。中转不查名字重不重复，那是签发方的事。拒绝时：缺邀请 `token-required`；格式不对、签名不对、签发方不能邀请或已用过 `token-invalid`；只是时间不对 `token-expired`；被拒时什么都不记。`revoke-invite <id> --exp <毫秒时间戳>` 让一个还没用的邀请失效（把 `id` 记作用过，直到 `exp`，最多 30 天后）；已经有电脑凭它加入时回 `conflict`。移除签发方只断开它的通行证放进来的电脑，凭它的邀请加入的电脑留下，要断开用 `remove`。`open` 模式下有效的邀请照样用（电脑得到名字），无效的忽略；`code` 模式下给了邀请就必须有效。邀请在「填写邀请或中转地址」中跟在地址后面（`host:port#邀请`），设置页把它拆开，单独经 `mobile.setBridge` 的 `token` 交给 core，存在 `bridge.json` 里，中转接受后删掉。
 
-  口令：`antumi-bridge code generate` 生成一个（32 个随机字节，base64url），只显示这一次，设了 `address` 时直接给出 `host:port#code.口令`；`code set <口令>` 用自己的（16 到 128 个字母、数字、`-`、`_`）；`code` 看有没有设；`code clear` 删掉（`code` 模式下拒绝）。没设口令时 `mode code` 被拒。中转不存口令本身，只在 `config.json` 存 `codeKey` = SHA-256(`antumi-bridge-code/1\n` + 口令)；电脑也不发口令，`hello` 里的 `code` 是以 `codeKey` 为密钥、对签名所签内容算的 HMAC-SHA256，带着这条连接的随机数，抄下来换一条连接就用不了。挑战（`challenge`）的 `accepts` 在 `token` 或 `code` 模式且设了口令时带 `code`，网关只在这时算证明；版本 1 的中转从来收不到它。`token` 模式设了口令时两样都认；`code` 模式下邀请也认，并给电脑起名。凭口令加入的电脑在 `list --json` 里是 `source: "code"`，没有名字，像开放模式的电脑一样半年不来就忘掉；改口令、删口令不影响已经加入的电脑，`list`、`limit`、`rename`、`remove` 照常。口令在第 2 步跟在地址后面（`host:port#code.口令`；邀请以 `{"v":1` 的 base64url 开头，不会以 `code.` 开头），经 `mobile.setBridge` 的 `code` 交给 core，存在 `bridge.json` 里，中转凭它放行后删掉。限速上 `code` 模式和开放模式一样默认不限。
+  口令：`antumi-bridge code generate` 生成一个（32 个随机字节，base64url），只显示这一次，设了 `address` 时直接给出 `host:port#code.口令`；`code set <口令>` 用自己的（16 到 128 个字母、数字、`-`、`_`）；`code` 看有没有设；`code clear` 删掉（`code` 模式下拒绝）。没设口令时 `mode code` 被拒。中转不存口令本身，只在 `config.json` 存 `codeKey` = SHA-256(`antumi-bridge-code/1\n` + 口令)；电脑也不发口令，`hello` 里的 `code` 是以 `codeKey` 为密钥、对签名所签内容算的 HMAC-SHA256，带着这条连接的随机数，抄下来换一条连接就用不了。挑战（`challenge`）的 `accepts` 在 `token` 或 `code` 模式且设了口令时带 `code`，网关只在这时算证明；版本 1 的中转从来收不到它。`token` 模式设了口令时两样都认；`code` 模式下邀请也认，并给电脑起名。凭口令加入的电脑在 `list --json` 里是 `source: "code"`，没有名字，像开放模式的电脑一样半年不来就忘掉；改口令、删口令不影响已经加入的电脑，`list`、`limit`、`rename`、`remove` 照常。口令在「填写邀请或中转地址」中跟在地址后面（`host:port#code.口令`；邀请以 `{"v":1` 的 base64url 开头，不会以 `code.` 开头），经 `mobile.setBridge` 的 `code` 交给 core，存在 `bridge.json` 里，中转凭它放行后删掉。限速上 `code` 模式和开放模式一样默认不限。
 - **被拒绝时**：网关按关闭码给出 `token-required`、`token-invalid`、`token-expired`、`code-required`（4413）、`code-invalid`（4414）、`removed`、`key-mismatch`、`full`、`drained`（中转快到月流量上限，暂不接新电脑）和 `wrong-secret`，设置页各有一句说明。前七种不靠重试解决，网关停下来，直到用户重新设置；其余的按退避重试。中转停机前发 `closing`，网关不算失败，1 秒后重连。
 - **手机怎么找到它**：二维码和欢迎消息新增 `bridges`（完整的 `ws://` 地址），手机把它排在局域网地址后面一起试；欢迎消息带了 `bridges` 就以它为准，电脑停用中转后手机不再留着旧地址。电脑不在线或中转在排空时，中转在 WebSocket 升级前就回 404，手机马上换下一个地址。
 - **中转本身**（`bridge-server.ts`、`bridge-server-main.ts`）：Node 14 以上能跑，打包成一个不依赖 zod 和 protocol 的文件，压缩后放进安装脚本（`bridge-install.ts`），服务器上除了 Node.js 不用下载别的；systemd 用临时用户运行，数据在 `/var/lib/antumi-bridge`。上限：每台电脑 8 条同时的手机连接、手机等电脑接手 10 秒、等待期间最多 8 条消息、单条消息 70KB；接收方积压超过 1MB 时暂停发送方。每个来源（IPv4 地址，IPv6 按 /64）每分钟 60 次升级，同一来源对同一台电脑每分钟 20 次手机连接，超了回 429。
@@ -175,7 +175,7 @@ Agent、任务和会话仍在电脑上跑，手机断开不影响它们。电脑
   - 主中转上：`antumi-bridge grant <名字|ID> --pass <通行证> --exp <毫秒时间戳> --node host:port [--node …]` 把通行证和节点（最多 8 个）交给一台电脑，存在 `grants.json`，电脑在线就立刻发过去；`grant <名字|ID> --clear` 收回；`grants` 列出有授权的电脑和到期时间。主中转不读通行证，也不必信任签发方。`list --json` 给出每台电脑的公钥，签发方据此签通行证。
   - 再装一台：`antumi-bridge install-script` 打印安装脚本，里面带着这台中转正在跑的同一份程序，拿到另一台服务器上执行即可（管理接口的 `install-script` 操作返回同样的文本）。从源码直接运行的中转没有打包文件，这条命令会报 `unavailable`。
   - 电脑上（`bridge-nodes.ts`）：控制连接上收到授权（`grant`）后，网关对前 3 个节点各保持一条控制连接，ID 和密钥与主中转相同，`hello` 只带通行证，不带邀请和 `secret`。授权存在 `bridge.json`，主中转停机或电脑重启后节点照常连；节点不随主中转的连接断开。新授权的节点不变时只在已开的连接上发新通行证（`{"type":"pass"}`），不重连；节点变了就增减连接。节点回 `pass-invalid` 或 `pass-expired` 时那条连接停下，等下一次授权；回 `removed` 就一直停着，直到重新设置中转。授权到期由电脑自己判断（到期那一刻的一个定时器），主中转重启后未必会再说收回。掉线推送只经主中转。
-  - 手机：二维码和欢迎消息的 `bridges` 先放节点，主中转排最后，最多 4 个：手机按顺序试，每个地址比下一个早 300 毫秒起跑，所以节点通着时手机走节点，主中转只留给控制连接，节点都连不上才接手机；授权到期或用户关掉节点后不再给。设置页第 3 步列出节点和各自的状态，开关「也使用这台中转推荐的节点」默认打开，关掉后不连任何节点（`mobile.setBridgeNodes`，手机不能调用）。
+  - 手机：二维码和欢迎消息的 `bridges` 先放节点，主中转排最后，最多 4 个：手机按顺序试，每个地址比下一个早 300 毫秒起跑，所以节点通着时手机走节点，主中转只留给控制连接，节点都连不上才接手机；授权到期或此前已关闭推荐节点时不再给。新配置默认使用推荐节点，桌面设置页显示主中转的连接状态。
   - 节点的主人能看到：这台电脑的公钥和 ID、通行证里的化名和到期时间、电脑和手机的 IP 地址、连接时间和流量。看不到：手机和电脑之间的内容（Noise 密文）、电脑在主中转上的名字、邀请和 `secret`。
 - **速度**：两端都是系统自己的 TCP，不受 wireproxy 突发丢包的影响。在 3Mbps 的服务器上实测，2MB 图片上传 5 到 7 秒、下载约 7 秒，不用整形。
 - 安装脚本只在服务器没有 Node.js 时安装它；已有的 Node 不替换，低于 14 时停下来说明。
@@ -194,6 +194,35 @@ Agent、任务和会话仍在电脑上跑，手机断开不影响它们。电脑
 - **手机**：用官方 WireGuard App 扫设置页上的配置码导入隧道。`AllowedIPs` 只有 `10.77.0.0/24`，可以一直开着；两端 MTU 都是 1280，照顾移动网络和 PPPoE。
 - 服务器脚本和手机配置都带私钥，只经 `mobile.relaySetup` 交给桌面端，不放进 `mobile.status` 和 `mobile.changed`。
 - 中转地址 `10.77.0.2` 自动加进手机要试的地址；手机在 App 里不用改，旧版 App 也能用，只是在外面时要先等局域网地址超时。
+
+## SSH 连接
+
+Android 版还可以经 SSH 连到一台已经在运行 Antumi 的电脑或服务器。SSH 只是网关连接的传输层：手机仍然要过配对、电脑公钥固定、设备权限和撤销，Noise 端到端加密不变，core、网关和协议都没有改动。适合只能 SSH 登录、不方便开公网端口或装 VPN 的服务器。
+
+- **通过 SSH 添加电脑（推荐）。** 电脑列表的「通过 SSH 添加电脑」：填 SSH 主机/端口/用户名、密钥或密码、可选一级跳板、网关端口和这部手机的权限（默认可操作）。手机会开隧道，运行服务器上的 Antumi 助手；助手按需启动已安装的后端、发起配对并自动确认，手机在同一隧道上完成 Noise 配对。不需要先在电脑上扫码或确认配对码。
+- **先配对，再加 SSH。** 也可以先走局域网、Tailscale 或粘贴配对链接，在电脑上确认 6 位码；配对完成后在「设置 → 当前电脑 → SSH 连接」里补 SSH 参数。两条入口最终得到的是同一种手机设备记录。
+- **服务器助手。** 电脑端第一次经 SSH 安装后端时，会在服务器写固定路径 `~/.antumi/bin/antumi-phone`（以及 `.mjs`），只接受 status / start / pair（内部还有 pair-confirm）。`start` 只复用已经运行的 core；没有才从最新已安装的后端目录用 `setsid nohup` 拉起，绝不启动第二个 core。手机端只允许调用这几个固定子命令，不能借它执行任意 shell。旧服务器或测试时，也可以在仓库里运行 `packages/desktop/scripts/install-phone-helper.sh <user>@<host>` 手动安装。
+- **只连已安装的后端。** 服务器完全干净时仍需电脑端先经 SSH 安装一次；手机不负责上传后端或安装 Node。安装过之后，服务器重启、后端没跑时，手机连不上网关会运行一次助手 `start` 再重试，界面显示「正在启动服务器上的 Antumi…」。旧服务器如果没有助手，会提示先用新版电脑端连接一次。
+- **连接方式。** 「自动」同时尝试原来的直连地址和 SSH 隧道，哪个先连上就用哪个，直连赢了会关掉隧道；「始终经 SSH」只使用隧道。
+- **目标机。** 主机、端口（默认 22）、用户名；认证可以用 App 里生成或导入的密钥，也可以填密码。密码可以保存，保存在手机会被 Android Keystore 加密，不进入 JS 持久层；不保存时只在本次连接中使用。
+- **跳板机（可选，一级）。** 跳板机和目标机各有主机、端口、用户名和认证；客户端先连跳板，在跳板会话上开 direct-tcpip 通道直连目标机的 22 端口，再在这条通道上建立目标机会话，不在手机本地开中转端口。多级跳板不在第一版。
+- **网关端口。** 默认 7820（配对链接里的端口优先），要和电脑端「设置 → 手机 → 端口」一致；改过端口时在这里同步修改。通过 SSH 首次配对时，实际端口以 core 返回的配对链接为准。
+- **测试连接。** 依次做 SSH 连接、认证、主机密钥确认、本地转发和网关端口探测。成功只说明 SSH 隧道和本地转发可用；如果网关没有监听，会提示「网关端口没有监听」，而不是认证失败。
+- **主机密钥。** 首次连接显示 SHA256 指纹，确认后记住；主机密钥变化时阻断连接并要求确认新指纹。跳板机和目标机分别记住各自的指纹。为兼容老服务器，客户端也会协商 `ssh-rsa`（排在最后）；服务器支持较新算法时不会用到它。
+- **密钥。** 「SSH 密钥」页可以生成 Ed25519 密钥、导入 `ssh -i` 使用的 OpenSSH/PEM 私钥（可带口令），查看和复制公钥，删除密钥。私钥和口令都由原生模块加密保存，JS 只拿得到密钥 ID、公钥和指纹。把公钥加入服务器的 `~/.ssh/authorized_keys` 后即可使用。
+- 建议给手机用专用密钥，并限制为只允许运行手机助手、只转发到网关端口：
+
+  ```text
+  command="~/.antumi/bin/antumi-phone",restrict,port-forwarding,permitopen="127.0.0.1:7820" ssh-ed25519 AAAA… antumi-phone
+  ```
+
+  `command=` 让这把密钥只能运行助手；助手包装脚本从 `SSH_ORIGINAL_COMMAND` 里只接受 status / start / pair（以及内部使用的 pair-confirm），其余命令直接拒绝。
+
+- **断开与重连。** 切换电脑、手动断开、取消配对或链路断开时关闭隧道；重连沿用原有的 1/2/5/10/30 秒退避，需要时重新开隧道。SSH 会话断开时本地 WebSocket 也会关闭，按同一条链路处理。
+- **错误分层。** 连接（主机、端口、网络）、认证（用户名、密钥或密码）、主机密钥、转发（服务器可能禁止 `AllowTcpForwarding`）、网关（SSH 通了但端口没监听）分别提示，方便定位。
+- **版本更新。** 助手每次扫描最新已安装的后端目录，配对记录在 `~/.antumi/antumi.db`，SSH 配置和密钥在手机本地，不绑定版本路径；电脑端更新后端时手机可能短暂断线再重连，但不会被踢出配对。电脑端再次连接会刷新助手。
+- **限制。** 服务器上必须已经由电脑端安装过后端（手机不做从零安装/装 Node）；助手缺失时需要电脑端连一次；只支持一级跳板；手机端只做端口转发和固定助手命令，不提供通用 shell、SFTP、agent forwarding；不支持从 `~/.ssh/config` 导入；iOS 暂不支持。
+- **实现。** 原生模块在 `packages/mobile/modules/antumi-ssh`（Kotlin，JSch + Bouncy Castle），在手机回环上开一个随机端口转发到服务器的 `127.0.0.1:<网关端口>`，并在同一 SSH 会话上开一个固定的 exec 通道运行助手。`protocol/src/mobile/connector.ts` 的 `lateUrls` 让隧道就绪后加入原有的地址竞速；`packages/mobile/src/ssh-connection.ts` 负责自动/始终 SSH、启动后重试和清理；`packages/desktop/src/main/linux-backend/assets/antumi-phone.mjs` 是服务器助手。
 
 ## 配对与加密
 
@@ -230,7 +259,8 @@ Agent、任务和会话仍在电脑上跑，手机断开不影响它们。电脑
 
 ### 设备撤销
 
-- 撤销后，core 立即关闭这台设备的所有连接，网关也断开它，此后它的握手都失败。
+- 撤销即刻生效：core 和网关从这一刻起拒绝它的新请求（`mobile-revoked`）；网关等它已发出的请求都答完（最多两秒）再断开，手机才能收到「已删除」的答复。此后它的握手都失败。
+- 手机可以在「设置 → 当前电脑 → 取消配对」里选择同时从电脑上删除这台手机的授权；core 只接受手机撤销自己的设备（`mobile.revoke`，core 声明 `mobile-self-revoke` 时手机才提供这个选项）。
 - 撤销**不会**撤回已经发出的消息，也不会停止正在跑的 Agent：要停就在电脑上停。
 - 撤销没法擦除离线手机上的缓存；手机下次连上被拒时自己清掉。设置页的撤销确认里写明了这两点。
 
@@ -260,14 +290,15 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
 | @ 和 / | `conversations.searchFiles`（只搜这个会话自己的项目目录）、`agentCalls.targets` `squadCalls.targets`、`chatCommands.list`（需 `mobile-mentions`）；新会话通过 `mobile.draftCompletions` 查询手机可选项目里的候选（需 `mobile-draft-completions`） | ✓ | |
 | 会话控制 | `conversations.interrupt`（结束本轮）、`continue`、`setOption`、`handoff`（只限独立会话）、`create`、`projects.branches`（最近项目或共享目录内的项目）、`mobile.projectFolders`（浏览共享目录）、`translate`（用会话 Agent 的小模型翻译回复，core 说 `mobile-translate` 时才有）、`stopBackground`（单独停下一项后台工作，core 说 `mobile-background` 时才有）、`todos.check`（勾掉或改回一项待办，增删改留在电脑上） | ✓ | |
-| 会话管理 | `conversations.setArchived`、`delete`（任务会话仍由任务管理） | ✓ | |
+| 会话管理 | `conversations.setArchived`、`setPinned`（core 声明 `mobile-conversation-pin` 时）、`delete`（任务会话仍由任务管理） | ✓ | |
 | 任务 | `tasks.create`（只能用最近项目）、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
+| 撤销自己 | `mobile.revoke`（只能撤销自己的 `deviceId`；core 声明 `mobile-self-revoke` 时手机才提供这个选项） | ✓ | ✓ |
 | 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`taskCalls.changed` | ✓ | ✓ |
 
 说明：
 
-- 会话列表左滑露出「归档」「删除」，长按打开同样的菜单；仅在可操作且 core 声明 `mobile-conversation-actions` 时提供。正在工作的会话等本轮结束才能归档，删除前确认并提示会同时删除委派、停止 Agent，项目文件和 worktree 保留。任务会话、委派成员、小队和群聊成员不提供。归档后底部出现「撤销」，几秒内点它就取消归档（`conversations.setArchived` 传 `false`）；过后在电脑端恢复。
+- 会话列表左滑露出「归档」「删除」，长按打开同样的菜单；仅在可操作且 core 声明 `mobile-conversation-actions` 时提供。core 声明 `mobile-conversation-pin` 时，菜单里另有「置顶 / 取消置顶」（`conversations.setPinned`）。正在工作的会话等本轮结束才能归档，删除前确认并提示会同时删除委派、停止 Agent，项目文件和 worktree 保留。任务会话、委派成员、小队和群聊成员不提供。归档后底部出现「撤销」，几秒内点它就取消归档（`conversations.setArchived` 传 `false`）；过后在电脑端恢复。
 
 - 回答请求的选项照着请求里给出的画（`choices`，没有时按 `decisions`），执行计划时可以选它给出的权限模式（`runModes`）。问答卡按电脑上的方式回答（`allow` 加 `answers`）。
 - 在电脑的「设置 → 手机 → 手机可选项目目录」选择一个文件夹后，可操作的 Android 手机可以从「新建会话 → 项目 → 选择其他文件夹」浏览该目录，选中它或其子目录作为主项目。取消共享后，已用过的项目仍可从最近项目中选择。
@@ -322,10 +353,10 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - Noise 是纯 JS，不需要原生模块；相机、安全存储、指纹、选图用 Expo 的模块。因为用了 `expo-build-properties` 等配置插件，要用 development build（`expo prebuild` / `expo run:android`），不能用 Expo Go。
 - Hermes 可能缺的 `crypto.getRandomValues` 和 `TextDecoder` 由 `src/polyfills.ts` 补上（UTF-8 解码器有对照测试）。Noise 的 nonce 计数用普通数字而不是 BigInt 的 `DataView` 方法，避免依赖 Hermes 对它们的支持。
 - 页面：选中一台电脑后，栈底是主页，底部四个标签：会话（等你、工作中、最近）、任务（看板）、智能体、我的（电脑、额度、通知、安全、当前电脑、关于；设置的分组在 `components/settings-groups.tsx`，没选电脑时的设置页也用它们）。聊天、任务详情、新建会话和任务、扫码配对等从主页推入。还没配对或没选中电脑时，栈里只有电脑列表（配对入口），选中后主页换掉它，不留在下面。
-- 导航：`navigation.ts` 的 `push`/`pop`/`reset` 不变，`conversations` 路由就是主页；`tasks`、`agents` 和电脑的 `settings` 选中主页上对应的标签（`home-tabs.ts` 的 `tabOf`），不再推一个页面，只有没选电脑时的 `settings`（`app`）还是单独页面。标签首次打开时挂载、之后一直挂着，只在显示时才做的事按 `useTabShown`（栈顶是主页、选中该标签、App 未锁）判断。Android 返回键在其他标签上先回到会话，在会话上退出 App。
+- 导航：`navigation.ts` 的 `push`/`pop`/`reset` 不变，`conversations` 路由就是主页；`tasks`、`agents` 和电脑的 `settings` 选中主页上对应的标签（`home-tabs.ts` 的 `tabOf`），不再推一个页面，只有没选电脑时的 `settings`（`app`）还是单独页面。标签首次打开时挂载、之后一直挂着，只在显示时才做的事按 `useTabShown`（栈顶是主页、选中该标签、App 未锁）判断。挂着的标签叠在一起，切换只改透明度和能否点按，不重新排版。行里的计时和转圈由主页给每个标签的 `TabTicking`（按 `useTabShown`）控制，只有这些图形读它，所以切回标签时不重画各行，转圈从停下的位置接着转。Android 返回键在其他标签上先回到会话，在会话上退出 App。
 - 主页页头左上角是当前电脑和连接状态，点开是电脑列表弹层，就地切换电脑或配对新电脑；断开和取消配对在「我的」的当前电脑一组。会话标签的角标是等你的会话数，任务标签的是待验收的任务数。在任务、智能体、我的三个标签上，有会话等你时底部浮出「N 件事等你」，点开逐条显示，普通确认可直接允许或拒绝，提问点「回答」进会话；会话标签上等你一节滑出屏幕（或被筛选挡住）后才浮出。它和会话列表的等你一节共用 `waiting-items.ts` 的判断。
-- 会话列表按「等你、工作中、最近」分节，工作中只露三条，其余收在「还有 N 条」里。每行三行字：状态图形和标题、时间（工作中有本轮开始时间时是计时）；状态词（等你确认、在问你、工作中、已完成、失败）和预览；Agent 与项目。已完成和失败按 core 本次运行看到的回合结果（`lastTurn`）判断，之前的会话显示为空闲。普通确认在行下直接允许或拒绝，提问给「回答」。状态判断在 `conversation-rows.ts`，行在 `components/conversation-row.tsx`、图形在 `components/status-glyph.tsx`。会话数据里没有已读状态，所以没有「未读」筛选。
-- 列表顶部可按项目筛选（沿用桌面侧栏的主项目归属，含导入 worktree 的原项目），筛选只在本次打开时有效。页头的搜索按标题、项目名称和聊天正文搜索，正文命中显示片段。查询复用 `conversations.search`，结果只显示当前电脑列表可见的会话（含「等你」中的委派子会话，以及等待审批或回答的团队和群聊成员），配对只读权限也能使用。输入停止 200ms 后查询正文，过期回复按查询及连接丢弃。
+- 会话列表按「等你、已置顶、工作中、最近」分节，置顶只看 `pinnedAt`，行上带置顶标记；置顶的会话在等你时列在「等你」里，免得置顶一多把请求挤出首屏；工作中只露三条，其余收在「还有 N 条」里。每行三行字：状态图形和标题、时间（工作中有本轮开始时间时是计时）；状态词（等你确认、在问你、工作中、已完成、失败）和预览；Agent 与项目。已完成和失败按 core 本次运行看到的回合结果（`lastTurn`）判断，之前的会话显示为空闲。普通确认在行下直接允许或拒绝，提问给「回答」。状态判断在 `conversation-rows.ts`，行在 `components/conversation-row.tsx`、图形在 `components/status-glyph.tsx`。会话数据里没有已读状态，所以没有「未读」筛选。
+- 「会话」和「任务」按配对电脑分别记住选中的项目或「全部」，重启 App 或切回这台电脑时恢复。两份列表加载完成后，如果项目已从对应列表消失，该标签回到「全部」。会话列表沿用桌面侧栏的主项目归属，含导入 worktree 的原项目。页头的搜索按标题、项目名称和聊天正文搜索，正文命中显示片段。查询复用 `conversations.search`，结果只显示当前电脑列表可见的会话（含「等你」中的委派子会话，以及等待审批或回答的团队和群聊成员），配对只读权限也能使用。输入停止 200ms 后查询正文，过期回复按查询及连接丢弃。
 - Android 会话列表默认隐藏没有待处理请求的团队成员、群聊成员以及锁定的聊天平台会话（智能体「放开」的聊天平台会话与桌面端一致，正常列出）。团队或群聊成员等待审批或回答时，会保留在「等你」中；当 core 声明 `waiting-members` 时，重连和刷新快照通过 `conversations.list` 的 `includeWaitingMembers` 一并拉回这些待处理成员，处理完成后自动退回隐藏。
 - Android 会话列表按定时任务归拢历次运行，定时任务列在「智能体」标签的「定时任务」一组。点任务可查看按时间排列的状态、结果和对应会话，续跑模式可直接打开专用会话。支持该能力的电脑提供只读的定时任务摘要及分批运行记录，旧电脑的运行会话仍在会话列表中。电脑声明 `mobile-routine-run` 时，可操作的手机还能「立即运行一次」（`routines.runNow`），和电脑上一样：暂停的规则也能手动启动，上一轮还在运行或等你处理时由 core 拒绝并提示；请求未返回时按钮不会重复发送。以智能体身份、发进常驻会话的规则，智能体还没有常驻会话时这一次运行会新开一条，和电脑上按时触发一样。
 - 委派进度：电脑声明 `mobile-agent-calls` 且会话派出过成员时，Android 主会话右上角可打开「委派」，列表显示成员名称、任务摘要及状态，点成员直接进入已启动的子会话查看实时输出和工具执行，「详情」面板可阅读完整任务和结果。名单先订阅更新再读快照，重连后重新读取。只读手机也能查看，确认和答复仍要求可操作权限。
@@ -340,7 +371,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
   - 「后台 N」：Agent 有留在后台运行的命令或派出的子 Agent 时出现，所有手机都能看。点开列出每一项：Agent 说的用途、命令（去掉环境变量和输出重定向）或「子 Agent」、已运行多久。电脑声明 `mobile-background` 且手机可操作时，电脑标了可停的那项有「停止」（`conversations.stopBackground`），点了显示「正在停止…」，直到那项在聊天里报告停下、从列表消失；没送到电脑时按钮恢复，可以再点。一次停一项，不结束 Agent 进程。逻辑在 `src/background-work.ts`。
 - 最近打开的 5 个会话（各最近 100 条）缓存在 App 沙盒，离线时可以翻看；取消配对或被撤销时清掉。
 - 聊天里的图片（含 `show_preview` 的预览图）点开看大图时，右上角可以存到手机相册（`src/photo-saving.ts`，经 expo-media-library 写进 MediaStore 的 Pictures）。Android 10 及以上不用权限；更早的系统和 iOS 第一次保存时请求只写权限。不申请读相册的权限：prebuild 会自动套用它的配置插件，加上 `READ_MEDIA_*`，这几项和库自带的 `READ_MEDIA_VISUAL_USER_SELECTED` 都在 app.json 的 `blockedPermissions` 里屏蔽。
-- 聊天页没发出的文字、已上传的图片和文件按会话留在内存里，离开再回来还在；App 被系统结束、换一台电脑、取消配对时清掉。图片和文件在电脑上已经存好，草稿只记它们的 ID 或路径。
+- 聊天页没发出的文字、已上传的图片、文件和引用按配对电脑和会话保存在 App 文档目录的草稿文件里（`src/chat-drafts.ts`、`src/storage.ts`），输入过程中自动保存，App 重启或切回同一台电脑时恢复；发送、主动清空、删除会话、撤销授权或取消配对时清掉。草稿按数量、单条长度、总大小上限与 14 天有效期自动裁剪，读取失败或损坏时安静退回空草稿，不影响聊天页；图片和文件在电脑上已经存好，草稿只记它们的 ID 或路径。
 - 外观是手机自己的一套，不跟 `DESIGN.md`：令牌（颜色、圆角、间距、字号、栏高，分浅色和深色）都在 `src/theme.ts`。配色和桌面端、鸿蒙端是同一套五种（赤陶、靛蓝、极夜、宣纸、猫爪，默认赤陶），每种有完整的浅色和深色：底色、边框、文字、强调色和状态色取自它们（鸿蒙的 `palettes.ts`），手机多出的令牌（输入框底、按下、toast 等）按赤陶里与相邻色的关系推出来。选中的标签、选中的筛选和分段、主按钮、勾、开关和发送、链接都用当前配色的强调色；状态色、项目色和 Agent 标志不随配色变，toast 用文字色。十套令牌在模块加载时一次建好，`useTheme()` 按（配色，深浅）返回同一个对象。用户在「我的 → 外观」选配色和主题（跟随系统、浅色、深色），存在手机的 `Settings` 里（`palette`、`appearance`，不认识的值当没设）；深浅用 `Appearance.setColorScheme` 全局生效，导航、弹层和状态栏都跟着变，启动时在第一屏画出来之前就设好。基础组件（`Screen`、`ListGroup`、`ListRow`、`SectionLabel`、`Button`、`IconButton`、`Chip`、`AgentAvatar`）在 `src/components/ui.tsx`，弹层在 `sheet.tsx`，标签页的页头在 `tab-screen.tsx`，底栏在 `tab-bar.tsx`，等你卡片和浮条在 `waiting.tsx`，电脑列表和弹层在 `computers.tsx`，新页面从这里取。
 - 图标用 `lucide-react-native`，Agent 的标志从桌面端的图标转成 `src/components/agent-mark.tsx`；Markdown 用 `marked` 分词后画成原生文字（`src/components/markdown.tsx`），不用 WebView。
 - 键盘：Android 15 起应用全屏绘制，系统不再为键盘缩小窗口，React Native 自带的 `KeyboardAvoidingView` 算不准。所以用 `react-native-keyboard-controller`：表单页用 `KeyboardAwareScrollView`，聊天页用它的 `KeyboardAvoidingView`。
@@ -443,7 +474,9 @@ Android 的「会话通知」默认关闭，可在手机设置里单独开启。
 - App 处于前台时，会话列表和聊天页实时更新。App 关着时靠推送：手机自己的推送（下面的「App 推送」），或电脑上填的推送地址。
 - 「该提醒什么」的规则抽成了 `protocol/src/conversation-alerts.ts` 的 `conversationAlert`（等你确认、本轮结束、本轮结束并留了问题、Agent 意外退出），桌面端的 `noticesBetween` 改为调用它，文案由各端自己写。例程、额度等提醒仍在桌面端。
 - 推送由 core 的 `MobileService` 判断，而不是原计划的网关：core 本来就一直在线、本来就收到每次会话变化，放在网关里还得多开一个订阅连接。core 启动时先把已经在等的请求补发一次，按「会话 + 提醒种类 + 请求 ID」去重，同一条 30 秒内不重复。
-- 推送地址填 ntfy 主题地址（设置 → 手机 → 推送），core 用 HTTP POST 发一句话（如「有会话在等你确认或回答」），不带会话标题、代码或对话内容：公共 ntfy 服务器看得到推送的内容。Bark 等其他服务只要接受同样的 POST 也能用，没有单独适配。
+- 在「设置 → 通知 → Webhook」可配置钉钉、飞书、Lark、企业微信或 Slack 群机器人来接收会话提醒，详见 [Webhook 通知](WEBHOOK-NOTIFY-PLAN.md)。
+- 推送地址填 ntfy 主题地址（设置 → 通知 → Webhook，旧版 core 在设置 → 手机 → 推送），core 用 HTTP POST 发一句话（如「有会话在等你确认或回答」），不带会话标题、代码或对话内容：公共 ntfy 服务器看得到推送的内容。Bark 等其他服务只要接受同样的 POST 也能用，没有单独适配。
+- 一句话之外还带 ntfy 的 `X-Priority` 头（不用别名 `Priority`：它和 HTTP 标准的同名请求头重名，代理可能改写或去掉）：等你确认或回答、本轮结束并留了问题、Agent 意外退出的推送用 `high`，手机上弹出来；只是本轮结束的用 `default`，留在通知中心。不认这个头的服务照旧。
 - 推送地址的推送带 ntfy 的 `Click` 头，点开就是 `antumi://chat?c=<电脑公钥>&id=<会话 ID>`（`protocol/src/mobile.ts` 的 `encodeChatLink`）：App 连上这台电脑并打开那个会话；电脑没在这部手机上配对过就不处理。链接里只有电脑的公钥和随机的会话 ID，不带标题或内容。手机访问没打开过（电脑还没有密钥）时不带这个头。Bark 等不认 `Click` 的服务照旧只显示那句话。
 
 ### App 推送（UnifiedPush）
@@ -514,6 +547,7 @@ Android 的通知提交和本地写盘分属两个系统。提交前先记下本
 - 用临时 `ANTUMI_HOME` 起真实的 daemon 和 core，经 RPC 打开手机访问，core fork 出网关子进程，Node 写的「手机」经局域网地址完成配对、调用 RPC、被拒绝写操作、被撤销。
 - 打包后的 `gateway.mjs` 能作为子进程启动监听，IPC 断开即退出。
 - 手机端通过 TypeScript 类型检查，`expo export --platform android` 能打出 Hermes 字节码包。
+- SSH 连接：TypeScript 侧覆盖配置校验、自动/始终 SSH 的竞速与清理、`lateUrls` 的连接器测试；原生 Kotlin 用 JSch、Bouncy Castle 和测试用 MINA SSH 服务器在 JVM 上跑通 14 个用例（密钥生成/导入/口令、主机密钥首次信任与变化、密码认证、端口转发、网关探测、一级跳板）。`expo prebuild` 已把 `antumi-ssh` 模块和 `expo-document-picker` 自动链接进 Android 工程。
 
 - Android 模拟器（API 36.1，arm64）上的 release 包，连临时 `ANTUMI_HOME` 的真实 core 和 Claude Code：配对链接打开 App 并完成配对、两边确认码一致、会话列表（等你 / 在跑 / 最近）、聊天页实时更新、在手机上批准写文件（Agent 真的写出了文件）、发文字、发图片（Agent 看到了图）、改权限模式（core 里生效）、在最近项目里新建会话、检查更新、core 退出后显示离线并在它回来后自动重连、撤销后显示被撤销并清掉缓存、同一部手机重新配对沿用原来的设备 ID、中文和英文界面、深色模式。
 - Android 模拟器（API 36.1，arm64）上的独立调试包，连接临时 `ANTUMI_HOME` 的真实 core：长按和左滑打开会话菜单、归档后列表与电脑端记录同步、确认删除和取消删除、纵向滚动不触发菜单、只读连接不提供菜单、权限切换后自动重连并刷新菜单。
@@ -524,6 +558,7 @@ Android 的通知提交和本地写盘分属两个系统。提交前先记下本
 - **没在真机上跑过**：相机扫码（模拟器没有可用的相机画面）、指纹 / 面容、真实局域网和 Tailscale、App 退到后台再回来。
 - **掉线通知没在真机上跑过**：还没验证 Android 系统省电策略对前台服务的影响，以及不同厂商系统结束后台进程后本地提醒还能持续多久。
 - 各种 Agent 下多设备并发回答同一个请求的行为。
+- **SSH 还没有在真机上连过真实服务器**：Android Keystore 加解密、Android 上的 JSch/BC 握手、真实跳板机与老服务器的算法协商、APK 体积增量都还没有实测；原生测试只能在 JVM 上跑。
 
 
 ### 服务商选择

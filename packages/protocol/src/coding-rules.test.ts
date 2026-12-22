@@ -134,13 +134,19 @@ describe('coding-rules protocol helpers', () => {
     expect(stripLeadingCodingRulesNote(userQuoted)).toBe(userQuoted)
   })
 
-  it('detects stale snapshots when rules are updated, added, or removed', () => {
+  it('detects stale snapshots when injected rule content changes, is added, or is removed', () => {
     const initial = [rule({ updatedAt: 1000 })]
     const eval1 = evaluateCodingRules(initial, { agent: 'claude', projectPaths: [], workMode: 'develop' })
     const snapshot = { applied: eval1.applied, budgetChars: eval1.budgetChars }
-    expect(isCodingRuleSnapshotStale(snapshot, initial, { agent: 'claude', projectPaths: [], workMode: 'develop' })).toBe(false)
-    expect(isCodingRuleSnapshotStale(snapshot, [rule({ updatedAt: 2000 })], { agent: 'claude', projectPaths: [], workMode: 'develop' })).toBe(true)
-    expect(isCodingRuleSnapshotStale(snapshot, [], { agent: 'claude', projectPaths: [], workMode: 'develop' })).toBe(true)
+    const context = { agent: 'claude' as const, projectPaths: [], workMode: 'develop' as const }
+    expect(isCodingRuleSnapshotStale(snapshot, initial, context)).toBe(false)
+    // A touched timestamp or metadata that is not injected is not a stale rule set.
+    expect(isCodingRuleSnapshotStale(snapshot, [rule({ updatedAt: 2000 })], context)).toBe(false)
+    expect(isCodingRuleSnapshotStale(snapshot, [rule({ description: 'Changed', updatedAt: 2000 })], context)).toBe(false)
+    expect(isCodingRuleSnapshotStale(snapshot, [rule({ content: 'Use no type assertions.', updatedAt: 2000 })], context)).toBe(true)
+    expect(isCodingRuleSnapshotStale(snapshot, [rule({ name: 'Renamed', updatedAt: 2000 })], context)).toBe(true)
+    expect(isCodingRuleSnapshotStale(snapshot, [rule({ precedence: 'override', updatedAt: 2000 })], context)).toBe(true)
+    expect(isCodingRuleSnapshotStale(snapshot, [], context)).toBe(true)
   })
 
   it('honors per-conversation selectedRuleIds for opting out matched rules or opting in paused rules', () => {
@@ -168,7 +174,7 @@ describe('coding-rules protocol helpers', () => {
       workMode: 'develop',
       selectedRuleIds: [ruleA.id, ruleC.id]
     })).toBe(false)
-    expect(isCodingRuleSnapshotStale(snapshot, [ruleA, ruleB, { ...ruleC, updatedAt: 2000 }], {
+    expect(isCodingRuleSnapshotStale(snapshot, [ruleA, ruleB, { ...ruleC, content: 'Changed.', updatedAt: 2000 }], {
       agent: 'claude',
       projectPaths: [],
       workMode: 'develop',

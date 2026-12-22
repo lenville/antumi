@@ -13,6 +13,7 @@ import { sendsMessage, steersMessage } from './ChatComposer'
 import { ChatAddMenu, ChatImageStrip, composerImageInput } from './ChatImages'
 import { ChatOptionsBar, squadMemberModeSwitchable, type StateItem } from './ChatOptionsBar'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
+import { parenthesized } from '../text-punctuation'
 
 // Why the message did not go, in words for someone who still holds it.
 function refusal(error: unknown): string {
@@ -91,7 +92,7 @@ export function ManagedComposer({ conversation, way, state = null }: { conversat
         ref={inputRef}
         className="chat-input"
         aria-label={t('ManagedComposer.messageToMember')}
-        placeholder={t(way === 'redirect' ? 'ManagedComposer.redirectPlaceholder' : 'ManagedComposer.steerPlaceholder', { keys: sendKey ? `（${sendKey}）` : '' })}
+        placeholder={t(way === 'redirect' ? 'ManagedComposer.redirectPlaceholder' : 'ManagedComposer.steerPlaceholder', { keys: sendKey ? parenthesized(sendKey) : '' })}
         value={text}
         readOnly={busy}
         onChange={(event) => updateText(event.target.value)}

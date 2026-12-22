@@ -1,5 +1,7 @@
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { ompCompatible, ompInstallation } from './omp-cli'
+import { adapterOf } from '../index'
+import { ompCatalogConfigFiles, ompCompatible, ompInstallation } from './omp-cli'
 import { OMP_CONFIG_OVERLAY, ompCommand, ompConfigOverlay, ompExtensionConfig, ompSystemNote } from './omp-command'
 import type { AgentLaunch } from '../agent-adapter'
 
@@ -45,5 +47,21 @@ describe('omp CLI', () => {
     expect(note).toContain('你是测试助手')
     expect(note).toContain('- /other')
     expect(note).toContain('以下文件夹只读')
+  })
+
+  it('lists omp user model config files for catalog freshness', () => {
+    const home = path.join('/users', 'tester')
+    expect(ompCatalogConfigFiles({}, home)).toEqual([
+      path.join(home, '.omp', 'agent', 'config.yml'),
+      path.join(home, '.omp', 'agent', 'config.yaml'),
+      path.join(home, '.omp', 'agent', 'models.yml'),
+      path.join(home, '.omp', 'agent', 'models.yaml'),
+      path.join(home, '.omp', 'agent', 'models.json')
+    ])
+    expect(ompCatalogConfigFiles({ OMP_PROFILE: 'work', PI_CONFIG_DIR: '.omp-custom' }, home)[0]).toBe(
+      path.join(home, '.omp-custom', 'profiles', 'work', 'agent', 'config.yml')
+    )
+    expect(ompCatalogConfigFiles({ OMP_PROFILE: '../bad' }, home)).toEqual([])
+    expect(adapterOf('omp').catalogConfigFiles).toBe(ompCatalogConfigFiles)
   })
 })

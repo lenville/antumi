@@ -3,7 +3,7 @@ import { connect, createServer } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgentCall, PROTOCOL_VERSION, RpcError, base64Url, coreUrl, decodePairingCode, rpcSchemas, type MobilePairingCode, type MobileStatus, type RpcMethod } from '@antumi/protocol'
+import { AGENT_READS, AgentCall, PROTOCOL_VERSION, RpcError, base64Url, coreUrl, decodePairingCode, rpcSchemas, type MobilePairingCode, type MobileStatus, type RpcMethod } from '@antumi/protocol'
 import { connectMobile, generateKeyPair, keyPairFromPrivate, MAX_FRAME_BYTES, MobileConnectError, type MobileConnection, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { BridgeAdmission } from './bridge-admission'
 import { signPass } from './bridge-pass'
@@ -31,9 +31,13 @@ const CALL = AgentCall.parse({
 
 const BIG = Array.from({ length: 300 }, (_, index) => `/projects/${index}/${'x'.repeat(1000)}`)
 
+// Answers the waiting mobile.chatDefaults call.
+let release = () => {}
+
 function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
   const implemented: Partial<RpcHandlers> = {
-    'system.hello': ({ client }, connection) => {
+    'system.hello': ({ client, reads }, connection) => {
+      connection.reads = new Set(reads)
       if (client?.kind === 'mobile') mobile().authorize(connection, client.deviceId)
       return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: ['mobile'] }
     },
@@ -60,6 +64,9 @@ function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
         managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0, archivedAt: archived ? 1 : null
       }
     },
+    'mobile.revoke': ({ deviceId }, connection) => mobile().revoke(deviceId, connection),
+    // Answers when a test lets it, so a call can be left waiting.
+    'mobile.chatDefaults': () => new Promise((resolve) => { release = () => resolve({ defaultPermissionMode: null }) }),
     'files.read': () => {
       calls.push('files.read')
       throw new Rejection('unexpected')
@@ -188,6 +195,18 @@ describe('the phone link', () => {
     if (process.platform !== 'win32') expect(statSync(path.join(dir, 'mobile', 'key.json')).mode & 0o777).toBe(0o600)
   })
 
+  it('forwards the phone’s own agent capabilities on each connection', async () => {
+    const phone = generateKeyPair()
+    const { connection, computerKey } = await pair(phone)
+    expect([...server.connections][0]?.reads?.has('agent-openclaw')).toBe(false)
+    connection.close()
+    await until(() => server.connections.size === 0 ? true : undefined)
+    const next = await connectMobile({ urls: url(), mode: 'connect', staticKey: phone, computerKey,
+      hello: { name: 'Pixel', platform: 'android', app: 'test', reads: AGENT_READS } })
+    open.push(next)
+    expect([...server.connections][0]?.reads?.has('agent-openclaw')).toBe(true)
+  })
+
   it('holds a phone to its access, before any handler runs, and sends it only its notifications', async () => {
     const phone = generateKeyPair()
     const { connection, computerKey } = await pair(phone)
@@ -215,6 +234,9 @@ describe('the phone link', () => {
     const operate = await connectMobile({ urls: url(), mode: 'connect', staticKey: phone, computerKey, hello: { name: 'Pixel', platform: 'android', app: 'test' } })
     open.push(operate)
     expect(operate.welcome.access).toBe('operate')
+    await expect(operate.call('config.export', {})).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+    await expect(operate.call('config.previewImport', { content: '{}' })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
+    await expect(operate.call('config.import', { token: 'test' })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
     expect(await operate.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).toEqual({ ok: true })
     expect(calls).toEqual(['interrupt 00000000-0000-4000-8000-000000000000'])
     expect(await operate.call('conversations.setArchived', { id: '00000000-0000-4000-8000-000000000000', archived: true })).toMatchObject({ archivedAt: 1 })
@@ -471,6 +493,33 @@ describe('the phone link', () => {
     mobile.revoke(connection.welcome.deviceId)
     expect(await connection.closed).toBe('revoked')
     expect(mobile.status().devices).toEqual([])
+  })
+
+  it('answers a phone removing its own pairing before closing it', async () => {
+    const { connection } = await pair(generateKeyPair())
+    const deviceId = connection.welcome.deviceId
+    await expect(connection.call('mobile.revoke', { deviceId })).resolves.toMatchObject({ devices: [] })
+    expect(await connection.closed).toBe('revoked')
+    expect(mobile.status().devices).toEqual([])
+  })
+
+  it('lets a phone remove only its own pairing', async () => {
+    const { connection: one } = await pair(generateKeyPair())
+    const { connection: other } = await pair(generateKeyPair())
+    await expect(one.call('mobile.revoke', { deviceId: other.welcome.deviceId })).rejects.toMatchObject({ reason: 'mobile-self-only' })
+    expect(mobile.status().devices).toHaveLength(2)
+  })
+
+  it('takes nothing more from a revoked phone while it waits for its last answer', async () => {
+    const { connection } = await pair(generateKeyPair(), 'operate')
+    const waiting = connection.call('mobile.chatDefaults', {})
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    mobile.revoke(connection.welcome.deviceId)
+    await expect(connection.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).rejects.toMatchObject({ reason: 'mobile-revoked' })
+    expect(calls).toEqual([])
+    release()
+    await expect(waiting).resolves.toEqual({ defaultPermissionMode: null })
+    expect(await connection.closed).toBe('revoked')
   })
 })
 

@@ -37,7 +37,7 @@ describe('DSH policy enforcement', () => {
     for (const denied of [path.join(outside, 'a'), path.join(extra, 'escape', 'b'), path.join(extra, 'protected', 'c')]) {
       await expect(fs.writeText(await fs.resolve(denied), 'no', undefined, undefined, policy)).rejects.toThrow(/Antumi/)
     }
-    vi.stubEnv(DSH_MODE_ENV, 'readOnly')
+    vi.stubEnv(DSH_MODE_ENV, 'read-only')
     await expect(fs.writeText(file, 'no', undefined, undefined, { ...policy, mode: 'danger-full-access' })).rejects.toThrow(/read-only/)
     expect(await readFile(path.join(extra, 'file.txt'), 'utf8')).toBe('second')
   })
@@ -78,14 +78,14 @@ describe('DSH policy enforcement', () => {
   it('keeps planning and read-only modes fenced, including tools nested in other calls', () => {
     const config = DshRuntimeConfig.parse({ readTools: ['mcp__antumi__user_todo_list'] })
     expect(toolRefusal('plan', 'read', {}, config)).toBeUndefined()
-    expect(toolRefusal('readOnly', 'read_image', {}, config)).toBeUndefined()
+    expect(toolRefusal('read-only', 'read_image', {}, config)).toBeUndefined()
     expect(toolRefusal('plan', 'bash', { command: 'git diff' }, config)).toBeUndefined()
-    expect(toolRefusal('readOnly', 'mcp__antumi__user_todo_list', {}, config)).toBeUndefined()
+    expect(toolRefusal('read-only', 'mcp__antumi__user_todo_list', {}, config)).toBeUndefined()
     for (const [name, args] of [['write', {}], ['run_code', {}], ['mcp__remote__update', {}], ['bash', { command: 'cat a; touch b' }], ['bash', { command: 'cat a', sandbox_permissions: 'danger-full-access' }]] as const) {
       expect(toolRefusal('plan', name, args, config)).toBeTruthy()
     }
-    expect(modes({ ...config, lock: 'readOnly', allowBypass: true })).toEqual(['readOnly'])
-    expect(modes({ ...config, allowBypass: true, noEdit: [extra] })).not.toContain('bypass')
+    expect(modes({ ...config, lock: 'read-only', allowBypass: true })).toEqual(['read-only'])
+    expect(modes({ ...config, allowBypass: true, noEdit: [extra] })).not.toContain('danger-full-access')
   })
 
   it('runs only the commands Antumi\'s whitelist takes as reading, whatever their first word', () => {
@@ -94,7 +94,7 @@ describe('DSH policy enforcement', () => {
       expect(toolRefusal('plan', 'bash', { command }, config), command).toBeUndefined()
     }
     for (const command of ['rg --pre=./x foo', 'tree -o out', 'git diff --output=x', 'tail -f log', 'file -C -m m', 'git log --format=%GS']) {
-      expect(toolRefusal('readOnly', 'bash', { command }, config), command).toBeTruthy()
+      expect(toolRefusal('read-only', 'bash', { command }, config), command).toBeTruthy()
     }
   })
 
@@ -108,14 +108,14 @@ describe('DSH policy enforcement', () => {
 
 describe('DSH runs nobody watches', () => {
   it('runs commands only where the run started', () => {
-    const config = DshRuntimeConfig.parse({ workDirs: [], noEdit: [], unwatched: true, lock: 'readOnly', mode: 'readOnly' })
-    expect(toolRefusal('readOnly', 'bash', { command: 'git log -p', workdir: 'evil' }, config)).toMatch(/workdir/)
-    expect(toolRefusal('readOnly', 'set_working_directory', { path: 'evil' }, config)).toMatch(/nobody watches/)
-    expect(toolRefusal('readOnly', 'bash', { command: 'git log -p' }, config)).toBeUndefined()
-    expect(toolRefusal('readOnly', 'bash', { command: 'git log -p', workdir: '' }, config)).toBeUndefined()
+    const config = DshRuntimeConfig.parse({ workDirs: [], noEdit: [], unwatched: true, lock: 'read-only', mode: 'read-only' })
+    expect(toolRefusal('read-only', 'bash', { command: 'git log -p', workdir: 'evil' }, config)).toMatch(/workdir/)
+    expect(toolRefusal('read-only', 'set_working_directory', { path: 'evil' }, config)).toMatch(/nobody watches/)
+    expect(toolRefusal('read-only', 'bash', { command: 'git log -p' }, config)).toBeUndefined()
+    expect(toolRefusal('read-only', 'bash', { command: 'git log -p', workdir: '' }, config)).toBeUndefined()
     // Watched, the project is trusted: a folder of its own may be named.
-    const watched = DshRuntimeConfig.parse({ workDirs: [], noEdit: [], lock: 'readOnly', mode: 'readOnly' })
-    expect(toolRefusal('readOnly', 'bash', { command: 'git log -p', workdir: 'sub' }, watched)).toBeUndefined()
+    const watched = DshRuntimeConfig.parse({ workDirs: [], noEdit: [], lock: 'read-only', mode: 'read-only' })
+    expect(toolRefusal('read-only', 'bash', { command: 'git log -p', workdir: 'sub' }, watched)).toBeUndefined()
   })
 
   it('keeps the git config its environment gives, KEY names included', async () => {

@@ -12,11 +12,14 @@ const Job = z.object({
   model: z.string().nullable(), startedAt: z.number(), endedAt: z.number().nullable(),
   state: z.enum(['running', 'completed', 'failed', 'interrupted']), baseline: CostBaseline,
   prices: z.array(ModelPrice).default([]), metering: ModelMetering.nullable(),
-  totalTokens: z.number().nonnegative().nullable(), cost: SmallModelCost.nullable()
+  totalTokens: z.number().nonnegative().nullable(), cost: SmallModelCost.nullable(),
+  // The plugin that asked (model.ask), counted under its kind's bucket: clients read kinds as a
+  // closed list, so a plugin's use is labelled here rather than given a kind of its own.
+  plugin: z.string().optional()
 })
 export type SmallModelJob = z.infer<typeof Job>
 const JobWithoutPrices = Job.omit({ prices: true })
-const Summary = Job.pick({ kind: true, agent: true, model: true, endedAt: true, totalTokens: true }).extend({
+const Summary = Job.pick({ kind: true, agent: true, model: true, endedAt: true, totalTokens: true, plugin: true }).extend({
   cost: z.object({ costUsd: z.number().nullable(), savedUsd: z.number().nullable() }).nullable(),
   metering: z.object({ models: z.array(z.object({ model: z.string().nullable(), input: z.number(), output: z.number() })) }).nullable()
 })
@@ -41,7 +44,7 @@ function summaryData(job: SmallModelJob): string {
     models.set(usage.model, model)
   }
   return JSON.stringify({
-    kind: job.kind, agent: job.agent, model: job.model, endedAt: job.endedAt, totalTokens: job.totalTokens,
+    kind: job.kind, agent: job.agent, model: job.model, endedAt: job.endedAt, totalTokens: job.totalTokens, plugin: job.plugin,
     cost: job.cost ? { costUsd: job.cost.costUsd, savedUsd: job.cost.savedUsd } : null,
     metering: job.metering ? { models: [...models.values()] } : null
   })
@@ -89,7 +92,7 @@ export class SmallModelStore {
 
   // unpriced: a job on a model provider's plan, which neither the agent's prices nor the chat's
   // model as a baseline say anything of; its tokens are kept, never a cost or a saving.
-  begin({ unpriced = false, ...fields }: { kind: SmallModelKind; agent: AgentKind; model: string | null; conversationId: string | null; baseline: CostBaseline; id?: string; unpriced?: boolean }): string {
+  begin({ unpriced = false, ...fields }: { kind: SmallModelKind; agent: AgentKind; model: string | null; conversationId: string | null; baseline: CostBaseline; id?: string; unpriced?: boolean; plugin?: string }): string {
     const id = fields.id ?? randomUUID()
     const job: SmallModelJob = {
       ...fields, id, startedAt: this.now(), endedAt: null, state: 'running',

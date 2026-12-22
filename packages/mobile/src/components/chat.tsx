@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
+import { Fragment, createContext, memo, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
 import { useReducedMotion } from 'react-native-reanimated'
 import { ActivityIndicator, Animated, Image, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions, type ScrollViewProps } from 'react-native'
 import {
@@ -98,7 +98,7 @@ export function ChatFileCard({ file, width = 220 }: { file: UploadedFile; width?
 
 // What the user said, as they said it: a handoff's own note, the quotes it opens with as cards,
 // and the rest in the bubble. Results core brings back from delegations read as their own card.
-export function UserMessage({ item, agent }: { item: Extract<ChatItem, { kind: 'user' }>; agent: AgentKind }) {
+export const UserMessage = memo(function UserMessage({ item, agent }: { item: Extract<ChatItem, { kind: 'user' }>; agent: AgentKind }) {
   const theme = useTheme()
   if (agentResultCallIds(item).length > 0) return <DelegationResults item={item} />
   const files = uploadedFiles(item.references)
@@ -129,7 +129,7 @@ export function UserMessage({ item, agent }: { item: Extract<ChatItem, { kind: '
       ) : null}
     </View>
   )
-}
+})
 
 // What delegated agents sent back, folded to one line: each one's name, how it ended and its report.
 function DelegationResults({ item }: { item: Extract<ChatItem, { kind: 'user' }> }) {
@@ -298,7 +298,7 @@ function ToolLine({ tool }: { tool: Tool }) {
 
 // A run of tool calls: one line when it is one call, else folded behind what the run did ("读取 3 个
 // 文件，运行 2 个命令"), or what the running call says it does.
-export function ToolGroup({ tools }: { tools: readonly Tool[] }) {
+export const ToolGroup = memo(function ToolGroup({ tools }: { tools: readonly Tool[] }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
   if (tools.length === 1) return <ToolLine tool={tools[0]!} />
@@ -316,9 +316,9 @@ export function ToolGroup({ tools }: { tools: readonly Tool[] }) {
       {open ? tools.map((tool) => <ToolLine key={`${tool.stageId}/${tool.id}`} tool={tool} />) : null}
     </View>
   )
-}
+})
 
-export function ReasoningLine({ item }: { item: Extract<ChatItem, { kind: 'reasoning' }> }) {
+export const ReasoningLine = memo(function ReasoningLine({ item }: { item: Extract<ChatItem, { kind: 'reasoning' }> }) {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
   return (
@@ -331,7 +331,7 @@ export function ReasoningLine({ item }: { item: Extract<ChatItem, { kind: 'reaso
       {open ? <Text selectable style={[type.secondary, styles.indented, { color: theme.textMuted }]}>{item.text}</Text> : null}
     </Pressable>
   )
-}
+})
 
 function resolutionText(resolution: Approval['resolution'] | Question['resolution']): string {
   return resolution === 'allowed' ? t('allowed') : resolution === 'allowedForSession' ? t('allowForSession') : resolution === 'denied' ? t('denied') : resolution === 'answered' ? t('answered') : t('cancelled')
@@ -709,7 +709,7 @@ export function TurnEnd({ item, agent }: { item: Extract<ChatItem, { kind: 'turn
 }
 
 // The agent's steps for a turn, as it last reported them: progress, not to-dos.
-export function StepsCard({ item }: { item: Extract<ChatItem, { kind: 'todos' }> }) {
+export const StepsCard = memo(function StepsCard({ item }: { item: Extract<ChatItem, { kind: 'todos' }> }) {
   const theme = useTheme()
   const done = item.todos.filter((todo) => todo.status === 'completed').length
   return (
@@ -722,7 +722,7 @@ export function StepsCard({ item }: { item: Extract<ChatItem, { kind: 'todos' }>
       <ChecklistSteps todos={item.todos} />
     </View>
   )
-}
+})
 
 // The agent's steps, each with how far it is: done, under way or still to come.
 export function ChecklistSteps({ todos }: { todos: readonly ChatTodo[] }) {
@@ -738,9 +738,9 @@ export function ChecklistSteps({ todos }: { todos: readonly ChatTodo[] }) {
   ))
 }
 
-export function AssistantText({ text }: { text: string }) {
+export const AssistantText = memo(function AssistantText({ text }: { text: string }) {
   return <Markdown text={text} />
-}
+})
 
 // While the agent works and asks nothing: a pill of three breathing dots, what it is doing and for
 // how long the turn has run (when the core says when it began); still under reduced motion.

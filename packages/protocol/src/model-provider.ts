@@ -95,6 +95,7 @@ export const ProviderModel = z.object({
   maxOutput: z.number().int().positive().nullable(),
   efforts: z.array(z.string().min(1).max(40)).max(10),
   reasoningSummaries: z.boolean().optional(),
+  fast: z.boolean().optional(),
   images: z.boolean().optional()
 })
 export type ProviderModel = z.infer<typeof ProviderModel>
@@ -106,7 +107,7 @@ export function sameModels(models: readonly ProviderModel[], others: readonly Pr
     const other = others[index]
     return other !== undefined && model.id === other.id && model.label === other.label && model.contextWindow === other.contextWindow && model.maxOutput === other.maxOutput
       && model.efforts.join('\n') === other.efforts.join('\n') && (model.reasoningSummaries ?? false) === (other.reasoningSummaries ?? false)
-      && (model.images ?? false) === (other.images ?? false)
+      && (model.fast ?? false) === (other.fast ?? false) && (model.images ?? false) === (other.images ?? false)
   })
 }
 

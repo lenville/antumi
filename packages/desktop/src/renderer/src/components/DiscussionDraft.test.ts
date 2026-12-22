@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { Discussion, DiscussionPreset, createRpcClient, type RpcConnection } from '@antumi/protocol'
+import { Discussion, DiscussionPreset, MAX_DISCUSSION_TEXT, createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { openConversationDraft, openDiscussionDraftPreset, useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
@@ -58,6 +58,33 @@ beforeEach(() => {
   }, true)
   usePreferences.setState(DEFAULT_PREFERENCES, true)
   setLocale('zh-CN')
+})
+
+describe('DiscussionDraft topic length', () => {
+  it.each([true, false])('keeps an oversized carried topic and blocks starting (attachments supported: %s)', (supported) => {
+    const text = '文'.repeat(MAX_DISCUSSION_TEXT + 1)
+    useCore.setState({
+      rpc: connection(supported ? ['discussion-attachments'] : []),
+      conversationDraftCarry: { text, projects: [], agent: null, model: null }
+    })
+
+    const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: null, preset }))
+    expect(html).toContain(text)
+    expect(html).toContain('主题最多 20,000 字符')
+    expect(html).toContain('aria-invalid="true"')
+    expect(html).toMatch(/class="button primary discussion-draft-start"[^>]* disabled=""/)
+    expect(html.includes('全文转为附件')).toBe(supported)
+  })
+
+  it('allows starting at the protocol limit after trimming', () => {
+    useCore.setState({
+      conversationDraftCarry: { text: ` ${'文'.repeat(MAX_DISCUSSION_TEXT)}\n`, projects: [], agent: null, model: null }
+    })
+
+    const html = renderToStaticMarkup(createElement(DiscussionDraft, { from: null, preset }))
+    expect(html).not.toContain('aria-invalid')
+    expect(html).not.toMatch(/class="button primary discussion-draft-start"[^>]* disabled=""/)
+  })
 })
 
 describe('DiscussionDraft preset selection and prefill', () => {

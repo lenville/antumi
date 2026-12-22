@@ -36,6 +36,10 @@ button.chat-reference:focus-visible { outline: 2px solid var(--focus); outline-o
 .chat-mention-option-icon[data-reference-kind='project'] { color: var(--code-type); }
 .chat-reference-icon .file-tree-icon { flex-basis: 14px; height: 14px; margin: 0; }
 .chat-reference-icon .file-tree-icon img { width: 14px; height: 14px; }
+/* A plugin's item has a title worth more room than the usual chip gives. */
+.chat-reference[data-plugin-origin] { max-width: min(400px, 100%); }
+.chat-reference-plugin { flex-shrink: 0; max-width: 6em; overflow: hidden; color: var(--text-3); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.chat-reference-plugin::before { content: '·'; margin-right: 4px; }
 .chat-reference-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cm-reference { display: inline; }
 .cm-reference .chat-reference { user-select: none; }

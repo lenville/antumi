@@ -1,13 +1,14 @@
-import type { McpServer as UserMcpServer } from '@antumi/protocol'
+import type { AntumiToolGroup, McpServer as UserMcpServer } from '@antumi/protocol'
 import type { AgentMcpServer, McpServer } from './agent-command'
 import { mcpCommand } from './mcp-command'
 
 // The tools every conversation has (showing a file the agent wrote, the browser), acting for this
 // one conversation, whose tabs are the only ones it reaches; and the user's history, where allowed.
+// off: the groups of tools the user turned off, left out of the list.
 // sealed: an automatic fix's chat, whose agent reads nothing the user did not let it have: no
 // history, no to-dos (the analysis may have written them), no one's pull request comments.
-export function antumiChatMcpServer(home: string, conversationId: string, { history = false, todos = true, sealed = false }: { history?: boolean; todos?: boolean; sealed?: boolean } = {}): McpServer {
-  return mcpCommand('--home', home, '--conversation', conversationId, ...(history && !sealed ? ['--history'] : []), ...(todos && !sealed ? [] : ['--no-todos']), ...(sealed ? ['--sealed'] : []))
+export function antumiChatMcpServer(home: string, conversationId: string, { history = false, todos = true, fast = false, off = [], sealed = false }: { history?: boolean; todos?: boolean; fast?: boolean; off?: readonly AntumiToolGroup[]; sealed?: boolean } = {}): McpServer {
+  return mcpCommand('--home', home, '--conversation', conversationId, ...(history && !sealed ? ['--history'] : []), ...(todos && !sealed ? [] : ['--no-todos']), ...(fast ? ['--fast'] : []), ...(off.length ? ['--off', off.join(',')] : []), ...(sealed ? ['--sealed'] : []))
 }
 
 // For a conversation opened for a chat platform's asker: the tools it may read projects with, and

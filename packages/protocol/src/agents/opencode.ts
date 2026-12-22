@@ -26,6 +26,7 @@ export const opencode: AgentDescriptor = {
     bypass: { label: '全部放行', description: '什么都不问，不管你的 OpenCode 权限配置' }
   },
   startModes: ['ask', 'acceptEdits', 'plan', 'readOnly'],
+  partialStageCatalog: true,
   defaultStartMode: 'ask',
   discussionMode: 'readOnly',
   readOnlyMode: 'readOnly',

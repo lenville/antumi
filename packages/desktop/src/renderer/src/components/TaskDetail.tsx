@@ -1,7 +1,8 @@
+import { PluginOriginPill } from './PluginOriginPill'
 import { SourceUpdatesPanel } from './SourceUpdatesPanel'
 import { SourceWritebackPanel } from './SourceWritebackPanel'
 import { localized, t, tr } from '../i18n'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { checkChangePrimary, checkEditProjects, shortTaskId, type Task } from '@antumi/protocol'
 import { selectConversation, selectTask, updateTask, useCore, useTaskCancelSupported } from '../core-store'
 import { agentLabel, dayAndTime } from '../labels'
@@ -21,6 +22,7 @@ import { DependencyPicker, TaskDependents } from './DependencyPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { TaskStarts } from './TaskStarts'
 import { TaskAutoRun } from './TaskAutoRun'
+import { PluginBadges } from './PluginBadges'
 
 // Drafts are local and saved on blur so a remote update never clobbers typing.
 function useDraft(value: string, save: (next: string) => void) {
@@ -52,23 +54,28 @@ function SaveIndicator({ taskId }: { taskId: string }) {
 function Lineage({ task, tasks }: { task: Task; tasks: Record<string, Task> }) {
   const link = (other: Task) => (
     <button type="button" className="link-button" onClick={() => selectTask(other.id)}>
-      「{other.title}」
+      {t('labels.quoted', { text: other.title })}
     </button>
   )
   const reopenable = useTaskCancelSupported()
   if (task.status === 'abandoned') {
     const successor = Object.values(tasks).find((other) => other.derivedFrom === task.id)
-    return (
-      <p className="lineage" data-abandoned="true">{tr('TaskDetail.cancelled', { value1: task.abandonReason ? `：${task.abandonReason}` : '', value2: successor
-          ? <>{tr('TaskDetail.continuedByThisWorktreeRemainsOnDisk', { value1: link(successor) })}</>
-          : reopenable && <button type="button" className="link-button" onClick={() => void reopenTask(task)}>{t('TaskActions.reopen')}</button> })}</p>
-    )
+    const reason = task.abandonReason
+    if (!successor && reopenable) {
+      const reopen = (children: ReactNode) => <button type="button" className="link-button" onClick={() => void reopenTask(task)}>{children}</button>
+      return <p className="lineage" data-abandoned="true">{reason ? tr('TaskDetail.cancelledBecauseReopen', { reason, link: reopen }) : tr('TaskDetail.cancelledReopen', { link: reopen })}</p>
+    }
+    const next = successor && tr('TaskDetail.continuedByThisWorktreeRemainsOnDisk', { value1: link(successor) })
+    return <p className="lineage" data-abandoned="true">{reason ? tr('TaskDetail.cancelledBecause', { reason, next }) : tr('TaskDetail.cancelled', { next })}</p>
   }
   const last = task.attempts.at(-1)
   if (last) {
     const branches = task.attempts.flatMap((attempt) => attempt.branches.map((kept) => kept.branch))
+    const previous = branches.length > 0 && tr('TaskDetail.previousChangesAreOnBranch', { value1: <span className="mono">{branches.join(t('labels.listSeparator'))}</span> })
     return (
-      <p className="lineage">{tr('TaskDetail.redoneTimes', { value1: task.attempts.length, value2: last.reason ? t('TaskDetail.lastReason', { value1: last.reason }) : '', value3: branches.length > 0 && <>{tr('TaskDetail.previousChangesAreOnBranch', { value1: <span className="mono">{branches.join('、')}</span> })}</> })}</p>
+      <p className="lineage">{last.reason
+        ? tr('TaskDetail.redoneTimesBecause', { count: task.attempts.length, reason: last.reason, previous })
+        : tr('TaskDetail.redoneTimes', { count: task.attempts.length, previous })}</p>
     )
   }
   const predecessor = task.derivedFrom ? tasks[task.derivedFrom] : undefined
@@ -76,7 +83,9 @@ function Lineage({ task, tasks }: { task: Task; tasks: Record<string, Task> }) {
     return null
   }
   return (
-    <p className="lineage">{tr('TaskDetail.redoneFromAbandoned', { value1: link(predecessor), value2: predecessor.abandonReason ? `：${predecessor.abandonReason}` : '' })}</p>
+    <p className="lineage">{predecessor.abandonReason
+      ? tr('TaskDetail.redoneFromAbandonedBecause', { task: link(predecessor), reason: predecessor.abandonReason })
+      : tr('TaskDetail.redoneFromAbandoned', { task: link(predecessor) })}</p>
   )
 }
 
@@ -133,6 +142,8 @@ function TaskDetailBody({ task }: { task: Task }) {
         <span className="muted mono">{shortTaskId(task.id)}</span>
         <TaskAlerts task={task} />
         <SourceLink source={task.source} />
+        {task.plugin && <PluginOriginPill pluginId={task.plugin} />}
+        <PluginBadges kind="task" id={task.id} />
         <SaveIndicator taskId={task.id} />
         <TaskToolbar task={task} view="detail" />
       </header>

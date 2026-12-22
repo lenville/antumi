@@ -4,6 +4,7 @@ import { MAX_WRITEBACK_COMMENT, SOURCE_WRITE_QUESTION, type SourceTransitions, t
 import { perform, useCore } from '../core-store'
 import { t } from '../i18n'
 import { dayAndTime } from '../labels'
+import { parenthesized } from '../text-punctuation'
 
 const key = (target: SourceUpdateTarget) => `${target.kind}:${target.id}`
 
@@ -94,7 +95,7 @@ export function SourceWritebackPanel({ target }: { target: SourceUpdateTarget })
             : <>
               <label className="visually-hidden" htmlFor={`${ids}-status`}>{t('SourceWriteback.changeStatus')}</label>
               <select id={`${ids}-status`} className="input" value={choice} disabled={busy} onChange={(event) => setChoice(event.target.value)}>
-                {transitions.options.map((option) => <option key={option.id} value={option.id}>{option.action && option.action !== option.name ? `${option.name}（${option.action}）` : option.name}</option>)}
+                {transitions.options.map((option) => <option key={option.id} value={option.id}>{option.action && option.action !== option.name ? `${option.name}${parenthesized(option.action)}` : option.name}</option>)}
               </select>
               <button type="button" className="button" disabled={busy || !choice} onClick={() => void move()}>{t('SourceWriteback.apply')}</button>
               <button type="button" className="button ghost" disabled={busy} onClick={() => setTransitions(null)}>{t('SourceWriteback.cancel')}</button>

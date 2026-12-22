@@ -33,7 +33,14 @@ export const MarkdownThemeManifest = z.object({
 export type MarkdownThemeManifest = z.infer<typeof MarkdownThemeManifest>
 export const MarkdownThemePack = MarkdownThemeManifest.extend({ id: z.string().uuid(), communityId: MarkdownCommunityId.optional() })
 export type MarkdownThemePack = z.infer<typeof MarkdownThemePack>
-export const MarkdownThemeSelection = z.union([z.enum(MARKDOWN_THEMES), z.string().regex(/^user:[\da-f-]{36}$/)])
+// A theme a plugin ships: not the user's to edit, delete or count among their own, and not saved
+// with them; `plugin` says whose. Its id is the file's path in the plugin's package.
+export type MarkdownThemeChoice = Omit<MarkdownThemePack, 'id'> & { id: string; plugin?: { id: string; name: string } }
+// A saved choice of a plugin's theme (plugin:<plugin id>:<path>) reads back as the default once the
+// plugin is gone (plugin-looks.ts), as a deleted personal theme does.
+export const PLUGIN_THEME_SELECTION = /^plugin:[a-z][a-z0-9.-]*:[^\s]{1,240}$/
+export const MarkdownThemeSelection = z.union([z.enum(MARKDOWN_THEMES), z.string().regex(/^user:[\da-f-]{36}$/), z.string().regex(PLUGIN_THEME_SELECTION)])
+export const markdownThemeSelection = (pack: { id: string; plugin?: { id: string } }) => pack.plugin ? `plugin:${pack.plugin.id}:${pack.id}` : `user:${pack.id}`
 
 // A damaged imported item must not discard the rest of the library or other preferences.
 export const MarkdownThemeLibrary = z.array(z.unknown()).max(MAX_THEME_PACKS).transform((items) => {
@@ -45,14 +52,14 @@ export const MarkdownThemeLibrary = z.array(z.unknown()).max(MAX_THEME_PACKS).tr
   return packs
 }).catch([])
 
-export function resolveMarkdownTheme(selection: string, packs: readonly MarkdownThemePack[]) {
-  const pack = packs.find((each) => `user:${each.id}` === selection)
+export function resolveMarkdownTheme(selection: string, packs: readonly MarkdownThemeChoice[]) {
+  const pack = packs.find((each) => markdownThemeSelection(each) === selection)
   const base = pack?.base ?? MARKDOWN_THEMES.find((each) => each === selection) ?? 'default'
   return { base, pack, name: pack?.name ?? MARKDOWN_THEME_LABEL[base].name }
 }
 
 type ThemeStyle = CSSProperties & { '--accent'?: string; '--md-secondary'?: string }
-export function markdownThemeStyle(pack: MarkdownThemePack | undefined): ThemeStyle | undefined {
+export function markdownThemeStyle(pack: MarkdownThemeChoice | undefined): ThemeStyle | undefined {
   if (!pack) return undefined
   return {
     ...(pack.primary ? { '--accent': `light-dark(${pack.primary.light}, ${pack.primary.dark})` } : {}),

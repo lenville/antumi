@@ -50,6 +50,10 @@ describe('chat find start', () => {
     expect(targetFindIndex(ranges, chat, { entryKey: 'item:s/u:2', role: 'user' })).toBe(5)
   })
 
+  it('starts in the targeted background reply even when a later reply also matches', () => {
+    expect(targetFindIndex(ranges, chat, { entryKey: 'item:s/r1', role: 'assistant' })).toBe(1)
+  })
+
   it('starts in the last of the turn\'s replies that holds a match', () => {
     expect(targetFindIndex(ranges, chat, { entryKey: 'item:s/u:1', role: 'assistant' })).toBe(3)
     expect(targetFindIndex(ranges.filter((range) => range.startContainer !== 'd' && range.startContainer !== 'e'), chat, { entryKey: 'item:s/u:1', role: 'assistant' })).toBe(1)

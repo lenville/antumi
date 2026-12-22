@@ -155,7 +155,7 @@ export function FileEditor({ scope, updatedAt, editor }: { scope: FileScope; upd
               {state.tabs.some((other) => other.file.path !== tab.file.path && name(other) === name(tab)) && <span className="muted"> · {tab.file.relative ?? tab.file.path}</span>}
             </button>
           </FileMenu>
-          <button type="button" className="file-editor-tab-close" aria-label={t('FileEditor.closeFile', { value1: tab.file.path, value2: tab.dirty ? t('FileEditor.unsaved_948') : '' })} onClick={() => close(tab)}>
+          <button type="button" className="file-editor-tab-close" aria-label={t('FileEditor.closeFile', { value1: tab.file.path, unsaved: tab.dirty ? 'yes' : 'no' })} onClick={() => close(tab)}>
             <span className="file-editor-tab-dot" aria-hidden /><CloseIcon />
           </button>
         </div>)}

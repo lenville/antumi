@@ -274,6 +274,7 @@ export function decodeChatLink(text: string): MobileChatLink | null {
 
 // What a phone said of itself in the handshake's last message; shown, never trusted.
 export const MobileHello = z.object({
+  reads: z.array(z.string().max(100)).max(100).optional(),
   name: z.string().trim().min(1).max(100).catch('Phone'),
   platform: MobilePlatform,
   app: z.string().max(50).catch('')

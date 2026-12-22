@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { turnPerformance, type ChatItem } from '@antumi/protocol'
+import { turnAverageTps, turnPerformance, type ChatItem } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import type { ChatDriver, ChatRecord, ChatStageOptions } from './chat-driver'
 import { ChatHost, type ChatStage } from './chat-host'
@@ -125,6 +125,13 @@ describe('request-level TTFB and TPS collection and ChatLog replay', () => {
     expect(perf.ttfbMs).toBe(650)
     expect(perf.tps).toBe(40)
     expect(liveTurn?.usage).toEqual({ input: 220, output: 210 })
+    // Claude Code sees a tool's input arrive as it arrives, so the request that called one has a writing time
+    // of its own: 450ms from its first thought to its last word, tool input included.
+    expect(liveTurn?.requests?.[0]?.generationMs).toBe(450)
+    // The turn's average counts what it wrote, thinking included: 210 tokens over the 2.6s the two
+    // requests spent writing. The 5s spent waiting on an approval and the 3s a tool ran are no writing.
+    expect(turnAverageTps(liveTurn!)).toBeCloseTo(80.8, 1)
+    expect(turnAverageTps(replayedTurn!)).toBeCloseTo(80.8, 1)
   })
 
   it('ClaudeStream: takes visible tokens from message_delta as Claude Code sends it, not the snapshot on complete frames', () => {
@@ -146,7 +153,10 @@ describe('request-level TTFB and TPS collection and ChatLog replay', () => {
       { dir: 'in', at: 2600, frame: { type: 'result', subtype: 'success', is_error: false, duration_ms: 1600, num_turns: 1, result: 'notes.txt 里只有 hello。', usage: { input_tokens: 2, output_tokens: 92 } } }
     ]
     records.forEach((record) => driver.apply(record))
-    expect(driver.takeTurnRequests()).toEqual([{ turn: 'turn:ref-1', requests: [{ startedAt: 1019, firstTextAt: 2010, streamEndedAt: 2510, outputTokens: 21, reportedOutputTokens: 92 }] }])
+    expect(driver.takeTurnRequests()).toEqual([{
+      turn: 'turn:ref-1',
+      requests: [{ startedAt: 1019, firstTextAt: 2010, streamEndedAt: 2510, outputTokens: 21, reportedOutputTokens: 92, generationMs: 900 }]
+    }])
   })
 
   it('ClaudeStream: handles missing ttft_ms as TTFB=null, marks redacted_thinking without thinking_tokens as TPS=null, and leaves legacy logs without fabricated metrics', () => {
@@ -232,6 +242,10 @@ describe('request-level TTFB and TPS collection and ChatLog replay', () => {
     expect(perf.ttfbMs).toBeNull()
     expect(perf.tps).toBe(60)
     expect(perf.tpsCoverage).toEqual({ measured: 1, total: 3 })
+    // Only the request that thought and wrote text counts: 90 output tokens, 30 of them reasoning, over the
+    // 1200ms from its first thought to its last word. The two that called a tool have no writing time to
+    // divide that by, and no event told when a tool's input was being written.
+    expect(turnAverageTps(liveTurn!)).toBe(75)
   })
 
   it('PiRpc: tracks per-message streaming TPS with reasoning subtraction, keeps TTFB null without request-send events, and handles single-chunk TPS=null', () => {
@@ -278,6 +292,13 @@ describe('request-level TTFB and TPS collection and ChatLog replay', () => {
       tps: null,
       requests: [{ index: 1, ttfbMs: null, streamMs: null, outputTokens: 2, tps: null, reportedOutputTokens: 2, tpsUnavailable: 'no-stream-duration' }]
     })
+    // The turn that thought and wrote counts the thought as output: 50 tokens, 10 of them reasoning, over
+    // the 700ms from its first thought to its last word. Pi sees a tool's input arrive, so a turn that called
+    // one is measured on what it wrote all the same.
+    expect(turnAverageTps(liveTurns[0]!)).toBeCloseTo(71.4, 1)
+    // The turn that wrote in a single instant has no writing time of its own, and a turn's duration is no
+    // substitute for one: the time a model took to answer is not all of it writing.
+    expect(turnAverageTps(liveTurns[1]!)).toBeNull()
   })
 
   it('AcpDriver: keeps TTFB null without request-send events, handles missing usage (Cursor/Qoder), unsplit thought tokens (OpenCode), and TRAE multi-request last-call usage', () => {
@@ -332,9 +353,13 @@ describe('request-level TTFB and TPS collection and ChatLog replay', () => {
       tpsCoverage: { measured: 1, total: 2 },
       requests: [
         { index: 1, ttfbMs: null, streamMs: null, outputTokens: null, tps: null, tpsUnavailable: 'tool-only' },
-        { index: 2, ttfbMs: null, streamMs: 1000, outputTokens: 35, tps: 35, reportedOutputTokens: 35 }
+        { index: 2, ttfbMs: null, streamMs: 1000, outputTokens: 35, tps: 35, reportedOutputTokens: 40 }
       ]
     })
+    // A turn's average counts what it wrote, thought included: 40 tokens over the second the second request
+    // spent writing, and the first, which called a tool, recorded no writing time. The 40 is 35 said plus 5
+    // thought: ACP reports its last call's output with thinking in it, and a turn is measured the same way.
+    expect(turnAverageTps(turnsOf(trLive)[0]!)).toBe(40)
   })
 
   it('ZCodeAppServer: computes TPS on single-request turns and refuses unsplit cumulative token attribution on multi-request turns', () => {
@@ -383,6 +408,11 @@ describe('request-level TTFB and TPS collection and ChatLog replay', () => {
         { index: 2, ttfbMs: null, streamMs: 1000, outputTokens: null, tps: null, tpsUnavailable: 'no-text-tokens' }
       ]
     })
+    // Only the first turn wrote tokens at all: 25 of them over the 1020ms between its first word and its last.
+    // The second called a tool and wrote no text it counted, and no event told when a tool's input was being
+    // written, so it has no writing time to divide by and the turn has no average.
+    expect(turnAverageTps(liveTurns[0]!)).toBeCloseTo(24.5, 1)
+    expect(turnAverageTps(liveTurns[1]!)).toBeNull()
   })
 
   it('persists and replays partial streamed request metrics when an agent process exits unexpectedly mid-turn across all delta-stripping drivers', () => {

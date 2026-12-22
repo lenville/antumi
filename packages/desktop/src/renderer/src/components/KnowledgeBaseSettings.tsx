@@ -80,7 +80,7 @@ export function KnowledgeBaseSettings() {
             <p className="settings-note">{t('KnowledgeBaseSettings.installTheRecommendedObsidianSkillInSettingsSkills')}</p>
           )}
           {folder && folder.skillDirs.length > 0 && (
-            <p className="settings-note warning">{tr('KnowledgeBaseSettings.vaultContainsAgentLoadsTheseSkillsTooUsing', { value1: folder.skillDirs.join('、') })}</p>
+            <p className="settings-note warning">{tr('KnowledgeBaseSettings.vaultContainsAgentLoadsTheseSkillsTooUsing', { value1: folder.skillDirs.join(t('labels.listSeparator')) })}</p>
           )}
           <SettingsRow
             label={t('KnowledgeBaseSettings.allowWriting')}

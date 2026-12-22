@@ -10,7 +10,7 @@ import { ConversationService, type ConversationEvent } from './conversation-serv
 import { ConversationStore } from './conversation-store'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { ProjectRegistry } from './project-registry'
-import { SessionImports } from './session-imports'
+import { SessionImports, scratchRoots } from './session-imports'
 import { TaskStore } from './task-store'
 
 const SESSION = '0b6c1f9e-6a7d-4d0e-9f43-2a51c3e1b001'
@@ -367,4 +367,21 @@ describe('SessionImports', () => {
     expect(events.filter((event) => event.type === 'importedItems').at(-1)).toMatchObject({ replaceStage: stage.id })
   })
 
+})
+
+describe('scratch folders', () => {
+  // HarmonyOS PC sets TMPDIR to the user's home: treating it as scratch hides every project there.
+  it('does not call a temp folder scratch when the home sits inside it', () => {
+    expect(scratchRoots('/storage/Users/currentUser', '/storage/Users/currentUser', '/storage/Users/currentUser/.antumi'))
+      .toEqual(['/tmp', '/private/tmp'])
+  })
+
+  it('keeps an ordinary temp folder apart from the home', () => {
+    expect(scratchRoots('/var/folders/x/T', '/Users/me', '/Users/me/.antumi'))
+      .toEqual(['/var/folders/x/T', '/tmp', '/private/tmp'])
+  })
+
+  it('lists a root once even when the temp folder is that root', () => {
+    expect(scratchRoots('/tmp', '/Users/me', '/Users/me/.antumi')).toEqual(['/tmp', '/private/tmp'])
+  })
 })

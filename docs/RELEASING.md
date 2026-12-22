@@ -80,7 +80,7 @@ hdiutil verify dist/Antumi-<版本>-macos-arm64.dmg                             
 - `packages/desktop/package.json`
 - `packages/protocol/package.json`
 
-`packages/plugin-sdk/package.json` 的 SDK 版本独立，**不要跟随应用版本修改**。四个推荐来源插件在独立的 `antumi-plugin-*` 仓库维护与发布，应用只维护 `packages/core/src/plugins-recommended.json` 中的推荐信息；不要将插件 ZIP 放入应用分发包。`pnpm-lock.yaml` 不记录上述五个应用包的版本号，不用改，也不用重新 `pnpm install`。
+`packages/plugin-sdk/package.json` 的 SDK 版本独立，**不要跟随应用版本修改**。来源插件在 `flyhero/antumi-plugins` 仓库维护与发布，应用只带一份插件市场快照 `packages/core/src/plugins-market-snapshot.json`；不要将插件 ZIP 放入应用分发包。快照的刷新见「发版前：刷新插件市场快照」。`pnpm-lock.yaml` 不记录上述五个应用包的版本号，不用改，也不用重新 `pnpm install`。
 
 一条命令改完（把 `X.Y.Z` 换成新版本），再核对：
 
@@ -94,6 +94,10 @@ node -e 'for (const d of [".","packages/core","packages/daemon","packages/deskto
 ```bash
 sed -i '' 's#badge/version-.*-blue#badge/version-X.Y.Z-blue#' README.md README.en.md
 ```
+
+### 发版前：刷新插件市场快照
+
+离线时市场显示 `packages/core/src/plugins-market-snapshot.json`，所以发版前把它和 `flyhero/antumi-plugins` 里的 `market/plugins.json` 对一遍：索引里已经列出的插件，快照里的条目换成索引里的那一条（钉住的版本、ZIP 哈希和访问清单），保留快照原有的 `previousRepositories`；索引里还没有的，保持快照里未钉版本的旧条目。改完跑 `pnpm test`，快照格式有测试检查，之后快照随其他文件一起提交。快照过时不会出错，只是离线时列出的版本旧一些。
 
 ### 3. 改 `CHANGELOG.md`
 
@@ -121,7 +125,7 @@ git add package.json packages/core/package.json packages/daemon/package.json pac
 git commit -m "build: release X.Y.Z" -m "Align the application and workspace package versions at X.Y.Z and record the accumulated changes in the changelog."
 ```
 
-提交里只能有这六个文件。需要安装包时，再按[本地打包](#本地打包)执行 `pnpm dist:mac`，此时不需要 `extraMetadata`，产物名就是新版本。
+提交里只能有这六个文件（刷新了市场快照时，快照单独先提交）。需要安装包时，再按[本地打包](#本地打包)执行 `pnpm dist:mac`，此时不需要 `extraMetadata`，产物名就是新版本。
 
 ### 5. 推送并发布（对外，先确认）
 

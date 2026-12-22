@@ -66,7 +66,7 @@ export function targetFindIndex<N>(ranges: readonly { startContainer: N }[], ent
   const opening = entries[start]
   if (!opening) return -1
   const within = (entry: FindEntry<N>) => ranges.findIndex((range) => entry.contains(range.startContainer))
-  if (target.role === 'user') return within(opening)
+  if (target.role === 'user' || opening.dataset.itemKind === 'assistant') return within(opening)
   const next = entries.findIndex((entry, index) => index > start && entry.dataset.user !== undefined)
   const replies = entries.slice(start + 1, next < 0 ? undefined : next).filter((entry) => entry.dataset.itemKind === 'assistant')
   for (const reply of replies.reverse()) {

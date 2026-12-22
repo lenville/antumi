@@ -42,9 +42,11 @@ export function isAgentCommand(text: string, entries: readonly CommandEntry[]): 
 }
 
 // Drafts only complete names; skills always wait for the user's task before being sent.
-export function commandSelection(entry: CommandEntry, complete: boolean): { text: string; send: boolean } {
+export function commandSelection(entry: CommandEntry, complete: boolean, prefix: '/' | '$' = '/'): { text: string; send: boolean } {
+  // One that runs a plugin command is run as typed, as a lone agent command is sent; Tab leaves room for words.
+  if (entry.source === 'antumi' && entry.command.run && !complete) return { text: `/${entry.name}`, send: true }
   if (complete || (entry.source === 'antumi' && entry.argumentHint) || (entry.source === 'agent' && entry.kind === 'skill')) {
-    return { text: `/${entry.name} `, send: false }
+    return { text: `${prefix}${entry.name} `, send: false }
   }
   return entry.source === 'antumi'
     ? { text: expandPrompt(entry.command.prompt, ''), send: false }
@@ -55,9 +57,9 @@ export function takesArguments(command: Pick<SavedChatCommand, 'prompt'>): boole
   return command.prompt.includes(CHAT_COMMAND_ARGUMENTS)
 }
 
-export type CommandRange = { start: number; end: number; query: string; leading: boolean }
+export type CommandRange = { start: number; end: number; query: string; leadingSlash: boolean }
 
-// The /name the caret is in: at the start of the input or after whitespace, so URLs, paths like
+// The /name or $name the caret is in: at the start of the input or after whitespace, so URLs, paths like
 // /tmp/rev, @/path mentions and prose like 前端/后端 stay literal. Only up to the caret is replaced
 // so text to the right stays put.
 export function commandRange(
@@ -66,12 +68,12 @@ export function commandRange(
   mentions: readonly { start: number; end: number }[] = []
 ): CommandRange | null {
   const end = Math.max(0, Math.min(caret, text.length))
-  const match = /(?:^|\s)\/([^\s/]*)$/.exec(text.slice(0, end))
+  const match = /(?:^|\s)[/$]([^\s/$]*)$/.exec(text.slice(0, end))
   if (!match) return null
   const query = match[1] ?? ''
   const start = end - query.length - 1
   if (mentions.some((mention) => mention.start < end && mention.end > start)) return null
-  return { start, end, query, leading: start === 0 }
+  return { start, end, query, leadingSlash: start === 0 && text[0] === '/' }
 }
 
 export function commandQuery(
@@ -82,9 +84,9 @@ export function commandQuery(
   return commandRange(text, caret, mentions)?.query ?? null
 }
 
-// Mid-text slash queries only offer skills; leading queries offer saved and agent commands too.
+// Only a leading / offers commands. Other triggers complete a native $skill mention.
 export function offeredCommands(entries: readonly CommandEntry[], range: CommandRange): CommandEntry[] {
-  return range.leading ? [...entries] : entries.filter((entry) => entry.source === 'agent' && entry.kind === 'skill' && entry.inline === true)
+  return range.leadingSlash ? [...entries] : entries.filter((entry) => entry.source === 'agent' && entry.kind === 'skill' && entry.inline === true)
 }
 
 // Replace only the active /query, adding spaces around it where neighboring text would run into it,
@@ -139,4 +141,11 @@ export function typedAntumiCommand(text: string, entries: readonly CommandEntry[
   const name = input.name.toLowerCase()
   const entry = entries.find((each) => each.source === 'antumi' && each.name.toLowerCase() === name)
   return entry?.source === 'antumi' ? { command: entry.command, args: input.args } : null
+}
+
+// The slash command a message names when it runs a plugin command rather than expanding a prompt.
+export function typedRunCommand(text: string, entries: readonly CommandEntry[]): { pluginId: string; run: string; name: string; args: string } | null {
+  const typed = typedAntumiCommand(text, entries)
+  const { run, pluginId } = typed?.command ?? {}
+  return typed && run && pluginId ? { pluginId, run, name: typed.command.name, args: typed.args } : null
 }

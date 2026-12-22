@@ -69,6 +69,8 @@ export function isPrivateAddress(raw: string | undefined): boolean {
   return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80
 }
 
+type CloseReason = Extract<MobileControl, { type: 'closing' }>['reason']
+
 type Session = {
   socket: WebSocket
   link: MobileLink | null
@@ -76,7 +78,10 @@ type Session = {
   access: MobileAccess | null
   core: WebSocket | null
   pending: Set<number | string>
-  close(reason: Extract<MobileControl, { type: 'closing' }>['reason']): void
+  // Why this phone is on its way out; it goes once its last answer has been sent.
+  closing: CloseReason | null
+  close(reason: CloseReason): void
+  closeWhenIdle(reason: CloseReason): void
 }
 
 export class Gateway {
@@ -137,7 +142,7 @@ export class Gateway {
     for (const session of this.sessions) {
       if (!session.deviceId) continue
       const device = [...this.devices.values()].find((each) => each.id === session.deviceId)
-      if (!device) session.close('revoked')
+      if (!device) session.closeWhenIdle('revoked')
       else if (device.access !== session.access) session.close('replaced')
     }
   }
@@ -197,7 +202,7 @@ export class Gateway {
   }
 
   revoke(deviceId: string): void {
-    for (const session of this.sessions) if (session.deviceId === deviceId) session.close('revoked')
+    for (const session of this.sessions) if (session.deviceId === deviceId) session.closeWhenIdle('revoked')
   }
 
   armBridge(...args: Parameters<BridgeLink['arm']>): void {
@@ -241,6 +246,7 @@ export class Gateway {
       return
     }
     let closed = false
+    let forced: NodeJS.Timeout | null = null
     const session: Session = {
       socket,
       link: null,
@@ -248,9 +254,11 @@ export class Gateway {
       access: null,
       core: null,
       pending: new Set(),
+      closing: null,
       close: (reason) => {
         if (closed) return
         closed = true
+        if (forced) clearTimeout(forced)
         if (session.link) {
           try {
             session.link.send(JSON.stringify({ mobile: { type: 'closing', reason } }))
@@ -260,6 +268,13 @@ export class Gateway {
         }
         session.core?.close()
         socket.close()
+      },
+      // A revoked phone gets the answer to the call that revoked it before its link goes.
+      closeWhenIdle: (reason) => {
+        if (closed || session.closing) return
+        session.closing = reason
+        if (session.pending.size === 0) session.close(reason)
+        else forced = setTimeout(() => session.close(reason), 2_000).unref()
       }
     }
     this.sessions.add(session)
@@ -374,11 +389,11 @@ export class Gateway {
     }
     session.deviceId = device.id
     session.access = device.access
-    await this.bridge(session, link, device, early)
+    await this.bridge(session, link, device, early, hello.reads)
   }
 
   // One loopback connection to core per phone connection, declared as that device's.
-  private async bridge(session: Session, link: MobileLink, device: { id: string; access: MobileAccess }, early: Uint8Array[]): Promise<void> {
+  private async bridge(session: Session, link: MobileLink, device: { id: string; access: MobileAccess }, early: Uint8Array[], reads?: string[]): Promise<void> {
     const core = new WebSocket(this.options.coreUrl, { maxPayload: 16 * 1024 * 1024 })
     session.core = core
     await new Promise<void>((resolve, reject) => {
@@ -395,7 +410,7 @@ export class Gateway {
           reject(error)
         }
       })
-      core.send(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'system.hello', params: { protocolVersion: PROTOCOL_VERSION, client: { kind: 'mobile', deviceId: device.id } } }))
+      core.send(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'system.hello', params: { protocolVersion: PROTOCOL_VERSION, reads, client: { kind: 'mobile', deviceId: device.id } } }))
     })
     this.options.onSeen?.(device.id)
     link.send(JSON.stringify({
@@ -420,6 +435,8 @@ export class Gateway {
         session.close('error')
         return
       }
+      // The phone has its last answer; now the closing frame may follow.
+      if (session.closing && session.pending.size === 0) session.close(session.closing)
       // A phone that reads slowly holds core back rather than the gateway's memory.
       if (session.socket.bufferedAmount > SEND_HIGH_WATER) {
         core.pause()
@@ -452,6 +469,13 @@ export class Gateway {
         return
       }
       const id = frame.id
+      // A phone on its way out waits for its answers; it starts nothing new.
+      if (session.closing) {
+        if (typeof id === 'number' || typeof id === 'string') {
+          link.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'This phone is no longer paired', data: { reason: 'mobile-revoked' } } }))
+        }
+        return
+      }
       if (typeof id === 'number' || typeof id === 'string') {
         if (session.pending.size >= MAX_PENDING_REQUESTS) {
           link.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: 'too many requests at once', data: { reason: 'mobile-busy' } } }))

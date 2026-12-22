@@ -169,7 +169,7 @@ export function AnalysisStatus({ run, onContinued }: { run: AutoInvestigationRun
   const waiting = run.status === 'waiting-user' && (run.reason === SOURCE_RUN_STOPPED || run.reason === SOURCE_RUN_AWAITING_REPLY)
   const reason = !waiting && tone === 'attention' ? autoInvestigationReason(run.reason, run.message, run) : null
   // A reply nobody can be told the author of is on the user, so the state says so, not 「等回复」.
-  const state = tone === 'attention' && run.reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.waiting-user') : autoInvestigationStatus(run.status, run.reason)
+  const state = tone === 'attention' && run.reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.status.waiting-user') : autoInvestigationStatus(run.status, run.reason)
   return <AutomationStatus tone={tone} state={state}>
     <AnalysisStop run={run} onContinued={onContinued} />
     <AnalysisQuestion run={run} />

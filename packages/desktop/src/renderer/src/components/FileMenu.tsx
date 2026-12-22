@@ -6,6 +6,7 @@ import { copyFileText, FILE_MANAGER, openResolvedFile, revealResolvedFile, showR
 import type { FileScope } from '../file-tabs'
 import { fileQuoteText, quoteFileInChat, useFileQuoteTarget } from '../file-quotes'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
+import { PluginCommandMenuItems } from './PluginCommandMenuItems'
 import { ChatIcon, CopyIcon, ExternalIcon, FolderIcon, InspectorIcon } from './icons'
 
 // `inPanel`: the menu is in the side panel's files already, where a click opens the file and
@@ -22,6 +23,7 @@ export function FileMenuItems({ scope, file, line = null, inPanel = false, onClo
     {file.relative !== null && <MenuItem label={t('FileMenu.copyProjectRelativePath')} icon={<CopyIcon />} onSelect={() => act(() => copyFileText(file.relative ?? file.path))} />}
     {canRevealFile() && <MenuItem label={t('FileMenu.showIn', { FILE_MANAGER: FILE_MANAGER() })} icon={<FolderIcon />} onSelect={() => act(() => revealResolvedFile(file))} />}
     {canOpenFile() && <MenuItem label={t('FileMenu.openWithSystemDefaultApp')} icon={<ExternalIcon />} onSelect={() => act(() => openResolvedFile(file))} />}
+    <PluginCommandMenuItems place="file" target={{ kind: 'file', path: file.path }} onClose={onClose} />
   </>
 }
 

@@ -1,4 +1,4 @@
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useCallback, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
 import type { Terminal, TerminalCommand } from '@antumi/protocol'
 import { deleteTerminalCommand, saveTerminalCommand, showError, useCore } from '../core-store'
@@ -136,13 +136,13 @@ function TerminalCommandsMenu({ terminal, onClose }: { terminal: Terminal; onClo
   const commands = useCore((s) => s.terminalCommands)
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
-  const project = useMemo(() => terminalProject(terminal.cwd, Object.values(tasks)), [terminal.cwd, tasks, getLocale()])
+  const project = useMemo(() => terminalProject(terminal.cwd, Object.values(tasks)), [terminal.cwd, tasks, getLanguage()])
   // A shell opened outside any project (in home) offers no project to keep a command for.
   const knownProject = useMemo(
     () =>
       Object.values(tasks).some((task) => task.repos.some((repo) => repo.path === project)) ||
       Object.values(conversations).some((conversation) => conversation.projectPaths.includes(project)),
-    [tasks, conversations, project, getLocale()]
+    [tasks, conversations, project, getLanguage()]
   )
   const [query, setQuery] = useState('')
   const newDraft = (): Draft => ({ label: '', command: terminalSelection(terminal.sessionId).trim(), run: true, projectPath: null })

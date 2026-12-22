@@ -1,8 +1,9 @@
-import { useEffect, type ReactNode } from 'react'
+import { memo, useEffect, type ComponentType } from 'react'
 import { BackHandler, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
 import { TabBar } from '../components/tab-bar'
+import { TabTicking } from '../components/tab-screen'
 import { NoticeToast } from '../components/ui'
 import { NEEDS_YOU_HEIGHT, NeedsYouBar } from '../components/waiting'
 import { HOME_TABS, selectTab, useHomeTabs, type HomeTab } from '../home-tabs'
@@ -13,11 +14,13 @@ import { ConversationsScreen } from './ConversationsScreen'
 import { MeScreen } from './MeScreen'
 import { TasksScreen } from './TasksScreen'
 
-const SCREENS: Record<HomeTab, () => ReactNode> = {
-  conversations: () => <ConversationsScreen />,
-  tasks: () => <TasksScreen />,
-  agents: () => <AgentsScreen />,
-  me: () => <MeScreen />
+// Memoized so picking another tab does not render the tabs left behind: each follows the session
+// and the picked tab itself.
+const SCREENS: Record<HomeTab, ComponentType> = {
+  conversations: memo(ConversationsScreen),
+  tasks: memo(TasksScreen),
+  agents: memo(AgentsScreen),
+  me: memo(MeScreen)
 }
 
 // The bottom of the stack while a computer is picked: the four tabs over the tab bar. A tab stays
@@ -41,9 +44,19 @@ export function HomeScreen() {
   return (
     <View style={[styles.fill, { backgroundColor: theme.bg }]}>
       <View style={styles.fill}>
-        {HOME_TABS.filter((each) => visited.includes(each)).map((each) => (
-          <View key={each} style={[styles.fill, each !== tab && styles.hidden]}>{SCREENS[each]()}</View>
-        ))}
+        {HOME_TABS.filter((each) => visited.includes(each)).map((each) => {
+          const Screen = SCREENS[each]
+          const active = each === tab
+          return (
+            <View key={each}
+              accessibilityElementsHidden={!active}
+              importantForAccessibility={active ? 'auto' : 'no-hide-descendants'}
+              pointerEvents={active ? 'auto' : 'none'}
+              style={[styles.tabLayer, !active && styles.hidden, active && styles.activeTab]}>
+              <TabTicking tab={each}><Screen /></TabTicking>
+            </View>
+          )
+        })}
         {/* The conversation list puts what waits first on its own. */}
         {tab !== 'conversations' ? <NeedsYouBar bottom={space.sm} /> : null}
       </View>
@@ -55,5 +68,9 @@ export function HomeScreen() {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
-  hidden: { display: 'none' }
+  // Lay every visited tab over the same full-screen area. Switching only changes opacity and
+  // hit-testing, so a tab that was already mounted is not laid out again.
+  tabLayer: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  activeTab: { zIndex: 1 },
+  hidden: { opacity: 0 }
 })

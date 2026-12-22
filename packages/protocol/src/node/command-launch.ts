@@ -55,7 +55,9 @@ export function envValue(env: NodeJS.ProcessEnv, name: string, platform: NodeJS.
 const DEFAULT_PATHEXT = '.COM;.EXE;.BAT;.CMD'
 
 function pathExtensions(env: NodeJS.ProcessEnv): string[] {
-  return (envValue(env, 'PATHEXT', 'win32') || DEFAULT_PATHEXT).split(';').map((each) => each.trim().toLowerCase()).filter((each) => each.startsWith('.'))
+  return (envValue(env, 'PATHEXT', 'win32') || DEFAULT_PATHEXT)
+    .split(';').map((each) => each.trim().toLowerCase())
+    .filter((each) => each.startsWith('.') && each !== '.ps1')
 }
 
 // The file a command runs, or null. On Windows a bare name is tried with each PATHEXT extension,
@@ -96,7 +98,9 @@ export function planLaunch(command: string, args: readonly string[], cwd: string
 
 // The same for a file already found.
 export function launchFile(file: string, args: readonly string[], env: NodeJS.ProcessEnv, host: LaunchHost = nodeLaunchHost): Launch {
-  if (host.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file)) return { file, args: [...args], env }
+  if (host.platform !== 'win32') return { file, args: [...args], env }
+  if (/\.ps1$/i.test(file)) throw new Error('command-needs-shell')
+  if (!/\.(cmd|bat)$/i.test(file)) return { file, args: [...args], env }
   const launch = resolveWindowsShim(file, args, env, host)
   if (!launch) throw new Error('command-needs-shell')
   return launch
@@ -128,12 +132,50 @@ const NPM_DIRECT_SHIM = new RegExp(String.raw`^${ECHO_OFF}(?:${FIND_DP0})?${dp0P
 const PNPM_DIRECT_SHIM = new RegExp(String.raw`^(?:@SETLOCAL\n)?@?${dp0Path('target')} +%\*$`, 'i')
 // Volta's: its own launcher picks the project's node and runs the package by the shim's name.
 const VOLTA_SHIM = /^@echo off\nvolta run %~n0 %\*$/i
+// Pi's own installer (pi.dev): its launcher script, run by the node it installed if still there,
+// else the one on PATH. It deletes its .ps1 under PowerShell's default policy, leaving only this.
+const literal = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const lines = (each: string[]): string => each.map(literal).join(String.raw`\n`)
+const PI_NODE = String.raw`%LOCALAPPDATA%\pi-node\current\node.exe`
+const PI_MANAGED_SHIM = new RegExp([
+  '^', lines(['@ECHO off', 'SETLOCAL', 'SET "node=node"']), String.raw`\n`,
+  `(?<standalone>${literal(`IF EXIST "${PI_NODE}" SET "node=${PI_NODE}"`)}\\n)?`,
+  literal('"%node%" "%~dp0'), String.raw`(?<script>[^"\r\n]+)" %\*\n`,
+  lines([
+    'SET "pi_exit_code=%ERRORLEVEL%"', 'IF "%pi_exit_code%"=="9009" (', 'IF "%node%"=="node" (',
+    String.raw`"%SystemRoot%\System32\where.exe" /Q node`, 'IF ERRORLEVEL 1 GOTO node_missing',
+    ') ELSE IF NOT EXIST "%node%" GOTO node_missing', ')', 'EXIT /B %pi_exit_code%', ':node_missing'
+  ]),
+  String.raw`\nECHO [^\r\n%&|<>^]* 1>&2\n`, literal('EXIT /B %pi_exit_code%'), '$'
+].join(''), 'i')
 
 // `%` is an unexpanded variable and the rest are cmd operators: a path holding one was misread.
 // `:` also rules out `D:x`, which win32.resolve would take outside the shim's folder.
 const UNSAFE_SHIM_PATH = /[%^&|<>":\r\n]/
 
-export type WindowsShim = { kind: 'node'; script: string; nodePath?: string } | { kind: 'direct'; target: string } | { kind: 'volta' }
+// PenguinHarness writes its own penguin.cmd shim at every server start: it pins the data root in
+// PENGUIN_HOME, sets ELECTRON_RUN_AS_NODE and runs its Electron binary as Node on its CLI script.
+// Paths are absolute, as its installer laid them out; anything else on a line refuses the shim.
+const PENGUIN_HOME_LINE = /^if not defined PENGUIN_HOME set "PENGUIN_HOME=(?<home>[^"\r\n]+)"$/i
+const PENGUIN_RUN_LINE = /^"(?<executable>[^"\r\n]+\.exe)" "(?<script>[^"\r\n]+\.js)" %\*$/i
+const UNSAFE_ABSOLUTE_SHIM_PATH = /[%^&|<>"\r\n]/
+const absoluteShimPath = (spelled: string): boolean => path.win32.isAbsolute(spelled) && !UNSAFE_ABSOLUTE_SHIM_PATH.test(spelled)
+
+function parsePenguinShim(canonical: string): WindowsShim | null {
+  // Its rem lines are comments: drop them, then every remaining line must be one of its six.
+  const rows = canonical.split('\n').map((line) => line.trim()).filter((line) => line && !/^rem(\s|$)/i.test(line))
+  if (rows.length !== 6) return null
+  if (rows[0]?.toLowerCase() !== '@echo off' || rows[1]?.toLowerCase() !== 'setlocal') return null
+  if (rows[3]?.toLowerCase() !== 'set "electron_run_as_node=1"') return null
+  if (!/^exit \/b %errorlevel%$/i.test(rows[5] ?? '')) return null
+  const home = PENGUIN_HOME_LINE.exec(rows[2] ?? '')?.groups?.home
+  const run = PENGUIN_RUN_LINE.exec(rows[4] ?? '')?.groups
+  if (!home || !run?.executable || !run.script) return null
+  if (!absoluteShimPath(home) || !absoluteShimPath(run.executable) || !absoluteShimPath(run.script)) return null
+  return { kind: 'penguin', executable: run.executable, script: run.script, home }
+}
+
+export type WindowsShim = { kind: 'node'; script: string; nodePath?: string } | { kind: 'direct'; target: string } | { kind: 'volta' } | { kind: 'pi'; script: string; standaloneNode: boolean } | { kind: 'penguin'; executable: string; script: string; home: string }
 
 const plainRelative = (spelled: string) => !UNSAFE_SHIM_PATH.test(spelled) && !path.win32.isAbsolute(spelled)
 
@@ -142,6 +184,10 @@ const plainRelative = (spelled: string) => !UNSAFE_SHIM_PATH.test(spelled) && !p
 export function parseWindowsShim(contents: string): WindowsShim | null {
   const canonical = contents.replace(/^\uFEFF/, '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join('\n')
   if (VOLTA_SHIM.test(canonical)) return { kind: 'volta' }
+  const penguin = parsePenguinShim(canonical)
+  if (penguin) return penguin
+  const pi = PI_MANAGED_SHIM.exec(canonical)?.groups
+  if (pi?.script) return plainRelative(pi.script) ? { kind: 'pi', script: pi.script, standaloneNode: pi.standalone !== undefined } : null
   const prog = NPM_PROG_NODE_SHIM.exec(canonical)?.groups
   if (prog?.script) return plainRelative(prog.script) ? { kind: 'node', script: prog.script } : null
   const branched = BRANCHED_NODE_SHIM.exec(canonical)?.groups
@@ -202,6 +248,22 @@ function resolveWindowsShim(file: string, args: readonly string[], env: NodeJS.P
   if (shim?.kind === 'volta') {
     const volta = shimProgram('volta', env, host)
     return volta ? { file: volta, args: ['run', path.win32.parse(file).name, ...args], env } : null
+  }
+  if (shim?.kind === 'pi') {
+    const script = path.win32.resolve(dir, shim.script)
+    const local = envValue(env, 'LOCALAPPDATA', 'win32')
+    const standalone = shim.standaloneNode && local && path.win32.isAbsolute(local) ? path.win32.join(local, 'pi-node', 'current', 'node.exe') : null
+    const node = !host.isFile(script) ? null : standalone && host.isFile(standalone) ? standalone : shimProgram('node', env, host)
+    return node ? { file: node, args: [script, ...args], env } : null
+  }
+  if (shim?.kind === 'penguin') {
+    if (!host.isFile(shim.executable) || !host.isFile(shim.script)) return null
+    const nextEnv: NodeJS.ProcessEnv = { ...env }
+    const asNode = Object.keys(env).find((each) => each.toLowerCase() === 'electron_run_as_node') ?? 'ELECTRON_RUN_AS_NODE'
+    nextEnv[asNode] = '1'
+    // The shim sets PENGUIN_HOME only when it is not defined already.
+    if (envValue(env, 'PENGUIN_HOME', 'win32') === undefined) nextEnv.PENGUIN_HOME = shim.home
+    return { file: shim.executable, args: [shim.script, ...args], env: nextEnv }
   }
   if (shim?.kind === 'node') {
     const script = path.win32.resolve(dir, shim.script)

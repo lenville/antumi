@@ -2,11 +2,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { createRpcClient, type ModelProvider, type RpcConnection } from '@antumi/protocol'
+import { createRpcClient, MODEL_PROVIDER_PRESETS, type ModelProvider, type ModelProviderProbe, type RpcConnection } from '@antumi/protocol'
 import { refreshModelProviderQuota, useCore } from '../core-store'
+import { useProviderProbes } from '../provider-probes'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
-import { canRefreshProviderQuota, draftOf, draftOfPreset, ModelProviderSettings, ProviderForm } from './ModelProviderSettings'
+import { canRefreshProviderQuota, draftOf, draftOfPreset, inputOf, ModelProviderSettings, ProviderForm, providerStatus } from './ModelProviderSettings'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -133,6 +134,106 @@ describe('ModelProviderSettings Gemini support', () => {
   })
 })
 
+describe('ProviderForm layout', () => {
+  beforeEach(() => connect(['model-providers', 'model-provider-models', 'model-provider-headers', 'provider-model-images', 'model-provider-gemini', 'new-api-quota']))
+  const form = (initial: ReturnType<typeof draftOfPreset>, choosing = false) => renderToStaticMarkup(createElement(ProviderForm, { initial, choosing, onDone() {} }))
+  const count = (html: string, text: string) => html.split(text).length - 1
+
+  it('lets a Responses provider opt individual models into Codex Fast on a supporting core', () => {
+    const draft = draftOfPreset('custom')
+    draft.responsesUrl = 'https://example.org/v1/responses'
+    draft.rows[0]!.id = 'gpt-6.3-astra'
+    expect(form(draft)).not.toContain('gpt-6.3-astra Fast')
+    connect(['model-providers', 'provider-model-images', 'provider-codex-fast'])
+    expect(form(draft)).toContain('gpt-6.3-astra Fast')
+    draft.rows[0]!.fast = true
+    expect(inputOf(draft, true, true, true, true).models[0]?.fast).toBe(true)
+    draft.rows[0]!.fast = false
+    expect(inputOf(draft, true, true, true, true).models[0]?.fast).toBeUndefined()
+  })
+
+  it('opens the plan picker only while the plan is still to be chosen', () => {
+    const choosing = form(draftOfPreset('volcengine-agent-plan'), true)
+    expect(choosing).toMatch(/aria-expanded="true"[^>]*>收起</)
+    expect(choosing).toMatch(/class="provider-plan-picker">/)
+    // From a plan card, or once one is picked, the plan is one line with 更换.
+    const chosen = form(draftOfPreset('volcengine-agent-plan'))
+    expect(chosen).toMatch(/aria-expanded="false"[^>]*>更换</)
+    expect(chosen).toContain('class="provider-plan-picker" hidden=""')
+    expect(chosen).toContain('<span class="provider-plan-name">火山方舟 Agent Plan</span>')
+    // A saved provider keeps its plan: shown, never offered to change.
+    const editing = form(draftOf(presetProvider()), true)
+    expect(editing).toContain('<span class="provider-plan-name">智谱 GLM Coding Plan</span>')
+    expect(editing).not.toContain('provider-plan-picker')
+    expect(editing).not.toContain('更换')
+  })
+
+  it('puts name and key before the sections, the plan notes said once', () => {
+    const html = form(draftOfPreset('volcengine-agent-plan'))
+    expect(count(html, '要用 Agent Plan 专属的 API Key')).toBe(1)
+    expect(count(html, 'ark-code-latest 实际用哪个模型')).toBe(1)
+    expect(html).not.toContain('默认模型：')
+    const order = ['provider-plan-chosen', '>名称<', '>API Key<', '去控制台获取', '要用 Agent Plan 专属', '>模型<', '>适用 Agent<', '>高级<', 'provider-form-actions']
+    const at = order.map((text) => html.indexOf(text))
+    expect(at.every((index) => index >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+  })
+
+  it('lists only the agents that can use it and counts the rest', () => {
+    const html = form(draftOfPreset('volcengine-agent-plan'))
+    expect(html).toContain('<input type="checkbox" checked=""/>Claude Code')
+    expect(html).not.toMatch(/<input type="checkbox"[^>]*\/>Cursor</)
+    expect(html).toMatch(/其余 \d+ 个 Agent 只能用自己的账号/)
+    expect(html).toContain('Cursor、')
+  })
+
+  it('keeps an agent still ticked in view after it can no longer use the provider', () => {
+    // Cursor takes no provider at all: ticked from an older save, it shows rather than vanish unseen.
+    const html = form({ ...draftOf(presetProvider()), agents: ['claude', 'cursor'] })
+    expect(html).toMatch(/<input type="checkbox" disabled=""\/>Cursor</)
+  })
+
+  it('folds advanced for a plan, and shows a custom provider its addresses', () => {
+    const preset = form(draftOfPreset('volcengine-agent-plan'))
+    expect(preset).toContain('<details class="settings-disclosure provider-advanced">')
+    expect(preset.indexOf('ark.cn-beijing.volces.com/api/plan/v3')).toBeGreaterThan(preset.indexOf('provider-advanced'))
+    const custom = form(draftOfPreset('custom'))
+    expect(custom).toContain('>连接地址</h4>')
+    expect(custom.indexOf('Anthropic 协议地址')).toBeLessThan(custom.indexOf('>模型<'))
+    expect(custom).toContain('<details class="settings-disclosure provider-advanced">')
+    // What was set there shows open.
+    expect(form({ ...draftOf(customProvider()), headers: 'X-Team: a' })).toContain('<details open="" class="settings-disclosure provider-advanced">')
+  })
+
+  it('folds a long model list, never a row to fix', () => {
+    const draft = draftOfPreset('volcengine-agent-plan')
+    expect(draft.rows.length).toBeGreaterThan(10)
+    const folded = form(draft)
+    expect(count(folded, 'aria-label="模型 ID"')).toBe(8)
+    expect(folded).toContain(`展开其余 ${draft.rows.length - 8} 个`)
+    const last = draft.rows.at(-1)
+    if (!last) throw new Error('no rows')
+    const broken = form({ ...draft, rows: draft.rows.map((row) => (row.key === last.key ? { ...row, context: 'lots' } : row)) })
+    expect(count(broken, 'aria-label="模型 ID"')).toBe(9)
+    expect(broken).toContain(`value="${last.id}"`)
+    expect(broken).toContain('标红的格子要改')
+  })
+
+  it('keeps the save bar at the foot of the form', () => {
+    const html = form(draftOfPreset('volcengine-agent-plan'))
+    expect(html).toContain('<div class="chat-command-actions provider-form-actions"><button type="button" class="button ghost">取消</button><button type="submit" class="button primary" disabled="">保存并测试</button></div></form>')
+  })
+
+  it('saves what it saved before', () => {
+    const draft = { ...draftOfPreset('volcengine-agent-plan'), apiKey: ' sk-1 ', agents: ['claude', 'cursor'] as const }
+    expect(inputOf({ ...draft, agents: [...draft.agents] }, true, true, true, true)).toEqual({
+      headers: {}, smallJobs: 'provider', id: null, name: '火山方舟 Agent Plan', preset: 'volcengine-agent-plan',
+      models: [...MODEL_PROVIDER_PRESETS['volcengine-agent-plan'].models],
+      defaultModel: 'ark-code-latest', smallModel: MODEL_PROVIDER_PRESETS['volcengine-agent-plan'].smallModel, agents: ['claude'], apiKey: 'sk-1'
+    })
+  })
+})
+
 describe('ModelProviderSettings quota refresh', () => {
   beforeEach(() => {
     useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc: makeRpc(['new-api-quota', 'new-api-quota-refresh']) }, true)
@@ -227,5 +328,105 @@ describe('ModelProviderSettings quota refresh', () => {
     await refreshModelProviderQuota(provider.id)
     expect(useCore.getState().error).toBe('没有这个服务商')
     expect(useCore.getState().refreshingProviderQuotas).toEqual([])
+  })
+})
+
+describe('ModelProviderSettings rows', () => {
+  beforeEach(() => {
+    useCore.setState({ ...useCore.getInitialState(), connection: 'connected', rpc: makeRpc(['model-providers', 'cc-switch-import']) }, true)
+    useProviderProbes.setState({ probes: {} }, true)
+  })
+
+  // A row's always-visible part, and the part its chevron folds.
+  const parts = (html: string) => ({
+    main: html.slice(html.indexOf('agent-item-main'), html.indexOf('agent-item-body')),
+    body: html.slice(html.indexOf('agent-item-body'))
+  })
+  type Check = ModelProviderProbe['checks'][number]
+  const check = (changes: Partial<Check> = {}): Check => ({ wire: 'anthropic', model: 'glm-5', ok: true, status: 200, message: null, latencyMs: 320, ...changes })
+
+  it('says each test state on the row', () => {
+    const provider = presetProvider()
+    expect(providerStatus(provider, undefined)).toEqual({ text: '未测试', level: 'muted' })
+    expect(providerStatus(provider, 'running')).toEqual({ text: '测试中…', level: 'progress' })
+    expect(providerStatus(provider, { ok: true, checks: [check(), check({ wire: 'openai-chat', latencyMs: 540 })], at: 1 })).toEqual({ text: '已连通 · 540 ms', level: 'ok' })
+    expect(providerStatus(provider, { ok: false, checks: [check({ ok: false, status: 401, message: 'invalid key', latencyMs: null })], at: 1 })).toEqual({ text: '连接失败', level: 'danger' })
+    expect(providerStatus(provider, { ok: false, checks: [check(), check({ wire: 'openai-chat', ok: false, status: 404, latencyMs: null })], at: 1 })).toEqual({ text: '1/2 项失败', level: 'danger' })
+    expect(providerStatus({ hasKey: false }, 'running')).toEqual({ text: '还没有 API Key', level: 'warning' })
+
+    useCore.setState({ modelProviders: [provider] })
+    const { main } = parts(renderSettings())
+    expect(main).toContain('data-level="muted"')
+    expect(main).toContain('未测试')
+    expect(main).toContain('claude-sonnet-4-5')
+  })
+
+  it('offers one action on the row, and keeps delete in the folded part', () => {
+    useCore.setState({ modelProviders: [presetProvider()] })
+    const { main, body } = parts(renderSettings())
+    expect(main.match(/class="button"/g)).toHaveLength(1)
+    expect(main).toContain('测试连接')
+    expect(main).toContain('aria-label="编辑 智谱 GLM"')
+    expect(main).toMatch(/aria-expanded="false" aria-controls="[^"]+"/)
+    expect(main).not.toContain('删除')
+    expect(body.startsWith('agent-item-body" hidden=""')).toBe(true)
+    expect(body).toContain('删除服务商')
+  })
+
+  it('opens a failed row on what the provider answered and names the retry', () => {
+    const provider = presetProvider()
+    useCore.setState({ modelProviders: [provider] })
+    useProviderProbes.setState({ probes: { [provider.id]: { revision: provider.revision, result: { ok: false, checks: [check({ ok: false, status: 401, message: 'invalid key', latencyMs: null })], at: 1 } } } })
+    const { main, body } = parts(renderSettings())
+    expect(main).toContain('重新测试')
+    expect(main).toContain('data-level="danger"')
+    expect(main).toContain('aria-expanded="true"')
+    expect(body).not.toContain('hidden=""')
+    expect(body).toContain('invalid key')
+  })
+
+  it('asks for a key where there is none instead of a test', () => {
+    useCore.setState({ modelProviders: [presetProvider({ hasKey: false })] })
+    const { main } = parts(renderSettings())
+    expect(main).toContain('填写 Key')
+    expect(main).not.toContain('测试连接')
+    expect(main).toContain('data-level="warning"')
+  })
+
+  it('names few agents and counts many, every one kept in the title and folded part', () => {
+    useCore.setState({ modelProviders: [presetProvider({ agents: ['claude', 'codex', 'opencode'] })] })
+    const { main, body } = parts(renderSettings())
+    expect(main).toContain('3 个 Agent')
+    expect(main).toContain('title="Claude Code、Codex、OpenCode"')
+    expect(body).toContain('给 Claude Code、Codex、OpenCode 用')
+  })
+
+  it('keeps the preset note and console link in the folded part', () => {
+    useCore.setState({ modelProviders: [presetProvider()] })
+    const { body } = parts(renderSettings())
+    expect(body).toContain('控制台看用量 ↗')
+    expect(body).toContain('class="provider-link"')
+  })
+
+  it('puts adding and importing in the list heading', () => {
+    useCore.setState({ modelProviders: [presetProvider(), customProvider()] })
+    const html = renderSettings()
+    const head = html.slice(html.indexOf('agent-list-head'), html.indexOf('agent-item'))
+    expect(head).toContain('已添加')
+    expect(head).toContain('<span class="agent-list-count">2</span>')
+    expect(head).toContain('class="button primary"')
+    expect(head).toContain('添加服务商')
+    expect(head).toContain('从 CC Switch 导入')
+    expect(head).toContain('本机配置')
+    expect(html.match(/class="button primary"/g)).toHaveLength(1)
+  })
+
+  it('starts from plan cards when there is none', () => {
+    useCore.setState({ modelProviders: [] })
+    const html = renderSettings()
+    expect(html).toContain('选择要配置的套餐')
+    expect(html).toContain('agent-install-card provider-start-card')
+    expect(html).toContain('从 CC Switch 导入')
+    expect(html).not.toContain('agent-item')
   })
 })

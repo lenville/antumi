@@ -120,7 +120,16 @@ export const daemonMethods = {
   },
   awakeStatus: { params: z.object({}), result: AwakeBackendStatus },
   // The daemon's own build, for an app updated in place to tell an old one from its own.
-  info: { params: z.object({}), result: z.object({ version: z.string(), pid: z.number().int(), features: z.array(z.string()).optional() }) },
+  // executable, bundle and inode: the file this process actually maps. Same version strings can
+  // still be different builds after a local overlay; an older daemon leaves them out.
+  info: { params: z.object({}), result: z.object({
+    version: z.string(),
+    pid: z.number().int(),
+    features: z.array(z.string()).optional(),
+    executable: z.string().optional(),
+    bundle: z.string().optional(),
+    inode: z.string().optional()
+  }) },
   // Leaves, but only when nothing it hosts still runs (a browser host aside, which core starts
   // again when it needs one): an app updated in place replaces it then. live: what kept it.
   // blockers: the sessions still alive when it refuses; older daemons give only the count.

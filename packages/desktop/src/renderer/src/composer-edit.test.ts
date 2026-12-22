@@ -88,3 +88,19 @@ it.each([false, true])('recovers an edit after the reply is lost, dispatched=%s'
   else expect(composerDraft(id)).toMatchObject({ text: 'old draft\n\na.ts', images: [image(2), image(16)], mentions: [{ start: 11, end: 15, target: entry.references[0]?.target }] })
   expect(takeComposerInsertions(id)).toHaveLength(dispatched ? 0 : 1)
 })
+
+it('puts a queued message back without what plugins added to it', async () => {
+  vi.stubGlobal('localStorage', { setItem: vi.fn() })
+  const id = '8c17166a-1d32-4008-91d4-cbb3f4d09b85'
+  const own = 'look at TK-1'
+  const text = `${own}\n\n（插件「A」补充的上下文：\nbody\n补充的上下文到此为止。）`
+  const added = { start: own.length + 2, end: text.length, target: { kind: 'file' as const, path: '/p/1.txt', relative: null, pasted: { lines: 3, origin: { plugin: 'a.b', title: 'TK-1', context: true as const } } } }
+  const entry = { ref: 'queued-context', text, images: [], held: false, references: [added] }
+  const client = createRpcClient((raw) => {
+    const frame = JSON.parse(raw)
+    client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: { ok: true } }))
+  })
+  useCore.setState({ rpc: { ...client, features: ['chat-queue-edit-receipt'], close() {}, closed: Promise.resolve() } })
+  expect(await beginQueuedEdit(id, entry)).toBe(true)
+  expect(composerDraft(id)).toMatchObject({ text: own, mentions: [] })
+})

@@ -22,6 +22,8 @@ export type AgentAuthentication = z.infer<typeof AgentAuthentication>
 
 export const EnvironmentCheck = AgentAuthentication.extend({
   tool: EnvironmentTool,
+  // The desktop may be connected to a different OS. Only core knows its package manager.
+  gitInstaller: z.object({ manager: z.string(), sudo: z.boolean() }).optional(),
   // Active and available backends for an agent with more than one. Older cores omit it.
   runtime: z.object({ active: z.string(), available: z.array(z.string()) }).optional(),
   status: EnvironmentCheckStatus,

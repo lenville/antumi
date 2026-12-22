@@ -1,6 +1,7 @@
 import { localized, t } from './i18n'
 import type { ApprovalChoice, ApprovalGrant, ApprovalScope, ChatItem } from '@antumi/protocol'
 import { modeLabel } from './components/ChatOptionsBar'
+import { joinClauses, joinSemicolons } from './text-punctuation'
 
 type ApprovalItem = Extract<ChatItem, { kind: 'approval' }>
 
@@ -23,7 +24,7 @@ const SCOPE_NOTE: Record<ApprovalScope, string> = localized(() => ({
 const SHOWN = 3
 
 function listed(values: readonly string[]): string {
-  const shown = values.slice(0, SHOWN).join('、')
+  const shown = values.slice(0, SHOWN).join(t('labels.listSeparator'))
   return values.length > SHOWN ? t('approvalChoiceText.andItemsInTotal', { shown: shown, value2: values.length }) : shown
 }
 
@@ -57,19 +58,19 @@ function grantAction(grant: ApprovalGrant): string {
 // What a choice remembers, scope by scope in the order the agent gave them.
 function grantsText(grants: readonly ApprovalGrant[]): string {
   const scopes = [...new Set(grants.map((grant) => grant.scope))]
-  return scopes.map((scope) => {
-    const actions = grants.filter((grant) => grant.scope === scope).map(grantAction).join('，')
+  return joinSemicolons(scopes.map((scope) => {
+    const actions = joinClauses(grants.filter((grant) => grant.scope === scope).map(grantAction))
     // A space between Chinese and a rule or path that follows it.
     return `${SCOPE_LEAD[scope]}${/^[!-~]/.test(actions) ? ' ' : ''}${actions}`
-  }).join('；')
+  }))
 }
 
 // A choice's row: what it does, and where what it remembers is kept. A plain deny has its own row.
 export function choiceText(choice: ApprovalChoice): { label: string; note: string | null } {
-  if (choice.label) return { label: choice.label, note: choice.grants.length ? [...new Set(choice.grants.map((grant) => SCOPE_NOTE[grant.scope]))].join('；') : null }
+  if (choice.label) return { label: choice.label, note: choice.grants.length ? joinSemicolons([...new Set(choice.grants.map((grant) => SCOPE_NOTE[grant.scope]))]) : null }
   if (choice.grants.length === 0) return { label: choice.decision === 'deny' ? t('approvalChoiceText.deny') : t('approvalChoiceText.allowOnce'), note: null }
   const notes = [...new Set(choice.grants.map((grant) => SCOPE_NOTE[grant.scope]))]
-  return { label: `${choice.decision === 'deny' ? t('approvalChoiceText.deny') : t('approvalChoiceText.allow')}，${grantsText(choice.grants)}`, note: notes.join('；') }
+  return { label: joinClauses([choice.decision === 'deny' ? t('approvalChoiceText.deny') : t('approvalChoiceText.allow'), grantsText(choice.grants)]), note: joinSemicolons(notes) }
 }
 
 // The submit button's words for a choice: short, the row above says the rest.
@@ -89,5 +90,5 @@ export function chosenText(item: ApprovalItem): string | null {
   if (!choice) return null
   if (choice.label) return `${choice.decision === 'deny' ? t('approvalChoiceText.denied') : t('approvalChoiceText.allowed')} · ${choice.label}`
   if (choice.grants.length === 0) return null
-  return `${choice.decision === 'deny' ? t('approvalChoiceText.denied') : t('approvalChoiceText.allowed')}，${grantsText(choice.grants)}`
+  return joinClauses([choice.decision === 'deny' ? t('approvalChoiceText.denied') : t('approvalChoiceText.allowed'), grantsText(choice.grants)])
 }

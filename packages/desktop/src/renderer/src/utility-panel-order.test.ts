@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { openUtilityPanel, updateUtilityPanelOrder, visibleUtilityPanelOrder, type UtilityPanelsOpen } from './utility-panel-order'
+import { isPluginPanel, normalizeUtilityPanelOrder, openUtilityPanel, parsePluginPanelKind, pluginPanelKind, updateUtilityPanelOrder, utilityPanelName, visibleUtilityPanelOrder, type UtilityPanelsOpen } from './utility-panel-order'
 
 const none: UtilityPanelsOpen = { browser: false, terminal: false, ports: false, files: false, git: false }
 
@@ -38,5 +38,46 @@ describe('openUtilityPanel', () => {
 
   it('leaves a panel already open where it is', () => {
     expect(openUtilityPanel(['browser', 'terminal'], { ...none, browser: true, terminal: true }, 'browser')).toEqual(['browser', 'terminal'])
+  })
+})
+
+const ci = pluginPanelKind('acme.ci', 'status')
+
+describe('a plugin\'s panel in the dock', () => {
+  it('is keyed by the plugin and the view, and reads back', () => {
+    expect(ci).toBe('plugin:acme.ci:status')
+    expect(parsePluginPanelKind(ci)).toEqual({ plugin: 'acme.ci', view: 'status' })
+    expect(parsePluginPanelKind('terminal')).toBeNull()
+    expect(parsePluginPanelKind('plugin:acme.ci')).toBeNull()
+    expect(isPluginPanel(ci)).toBe(true)
+    expect(isPluginPanel('git')).toBe(false)
+  })
+
+  it('is open while it is in the order, and joins the stack as a built-in panel does', () => {
+    expect(visibleUtilityPanelOrder([ci, 'terminal'], { ...none, terminal: true })).toEqual([ci, 'terminal'])
+    expect(visibleUtilityPanelOrder([ci], none)).toEqual([ci])
+    expect(openUtilityPanel(['browser'], { ...none, browser: true }, ci)).toEqual(['browser', ci])
+    expect(openUtilityPanel(['browser', 'terminal'], { ...none, browser: true, terminal: true }, ci)).toEqual(['terminal', ci])
+    expect(openUtilityPanel([ci, 'terminal'], { ...none, terminal: true }, ci)).toEqual([ci, 'terminal'])
+  })
+
+  it('is named by its view\'s title, or by the view\'s id until the plugin list knows it', () => {
+    expect(utilityPanelName(ci, () => 'CI status')).toBe('CI status')
+    expect(utilityPanelName(ci)).toBe('status')
+    expect(utilityPanelName('git')).toBe('Git')
+  })
+})
+
+describe('an order saved by another version', () => {
+  it('keeps what is a panel here, once, and no more than the dock holds', () => {
+    expect(normalizeUtilityPanelOrder(['browser', 'terminal'])).toEqual(['browser', 'terminal'])
+    expect(normalizeUtilityPanelOrder(['browser', 'hologram', 7, null, 'browser', ci])).toEqual(['browser', ci])
+    expect(normalizeUtilityPanelOrder(['ports', 'files', ci])).toEqual(['files', ci])
+  })
+
+  it('reads anything else as empty', () => {
+    expect(normalizeUtilityPanelOrder(undefined)).toEqual([])
+    expect(normalizeUtilityPanelOrder('browser')).toEqual([])
+    expect(normalizeUtilityPanelOrder({ 0: 'browser' })).toEqual([])
   })
 })

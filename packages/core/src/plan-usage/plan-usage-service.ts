@@ -106,8 +106,8 @@ export class PlanUsageService {
     const previous = slot.usage
     const next: ProviderPlanUsage = reading instanceof UsageFetchError
       // The numbers last read stay, marked stale, with when they really were read.
-      ? { status: 'error', windows: previous?.windows ?? [], plan: previous?.plan ?? null, error: reading.code, updatedAt: previous?.updatedAt ?? this.now() }
-      : { status: 'ok', windows: reading.windows, plan: reading.plan, error: null, updatedAt: this.now() }
+      ? { ...(previous ?? { windows: [], plan: null, updatedAt: this.now() }), status: 'error', error: reading.code }
+      : { status: 'ok', ...reading, error: null, updatedAt: this.now() }
     slot.usage = next
     if (JSON.stringify(previous) !== JSON.stringify(next)) this.onChange(id, target.identity, next)
   }

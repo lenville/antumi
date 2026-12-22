@@ -1,10 +1,11 @@
 import { Session } from '../session/session';
 import { ModeNote, StartModeChoice, StartModel, defaultModel, modeNote, resolveStartMode, startModes } from '../model/start';
-import { ModelProvider, agentTakesProviders, effortName } from '../model/usage';
+import { ModelProvider, agentTakesProviders, effortDetail, effortName } from '../model/usage';
 import { providerChoiceShown, servingProviders } from '../model/conversation-options';
 import { agentName } from '../model/conversation';
 import { modeDescription, modeName } from '../model/chat-text';
 import { say } from '../model/words';
+import { ServiceTierChoice, keptStartTier, serviceTierChoices, serviceTierName } from '../model/service-tier';
 import { PALETTE_KEY, Radius, Space, Type, currentColors } from './Theme';
 import { PaletteColors } from '../model/palettes';
 import { agentMark, markTint, hasAgentMark } from './Ui';
@@ -22,12 +23,16 @@ export class StartPick {
   loading: boolean = false;
   model: string | null = null;
   effort: string | null = null;
+  // The agent's speed tier picked here, null for its own default (a new conversation only).
+  serviceTier: string | null = null;
   // The mode the user picked here, null for none.
   mode: string | null = null;
   // A handed-off chat's mode, which the new agent takes over in where it offers it.
   from: string | null = null;
   // The computer's default mode for a new conversation; null for none, and for a task.
   defaultMode: string | null = null;
+  nativeModes: boolean = false;
+  nativeDshPresets: boolean = false;
 
   shownModel(): StartModel | null {
     const models = this.models ?? [];
@@ -35,7 +40,8 @@ export class StartPick {
   }
 
   modes(): string[] {
-    return this.agent === null ? [] : startModes(this.agent, this.shownModel());
+    return this.agent === null ? [] : startModes(this.agent, this.shownModel(), this.nativeDshPresets)
+      .filter((mode: string) => this.nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess'));
   }
 
   modeChoice(): StartModeChoice {
@@ -64,6 +70,24 @@ export class StartPick {
 
   pickedEffort(): string | null {
     return this.effort !== null && this.efforts().indexOf(this.effort) >= 0 ? this.effort : null;
+  }
+
+  // Standard first, then the model's tiers; null where none is offered (see serviceTierChoices).
+  serviceTierChoices(supported: boolean): ServiceTierChoice[] | null {
+    const model = this.shownModel();
+    return this.agent === null ? null : serviceTierChoices(supported, this.agent, this.provider !== null, model === null ? null : model.serviceTiers);
+  }
+
+  pickedServiceTier(): string | null {
+    const model = this.shownModel();
+    return keptStartTier(model === null ? null : model.serviceTiers, this.serviceTier);
+  }
+
+  // A tier the new model does not offer goes with the old one, as on the computer.
+  pickModel(id: string): void {
+    const model = (this.models ?? []).find((each: StartModel) => each.id === id);
+    this.model = id;
+    this.serviceTier = keptStartTier(model === undefined ? null : model.serviceTiers, this.serviceTier);
   }
 }
 
@@ -100,6 +124,7 @@ export function pickProvider(session: Session | null, pick: StartPick, provider:
   pick.provider = provider;
   pick.model = null;
   pick.effort = null;
+  pick.serviceTier = null;
   pick.models = null;
   if (session !== null) loadModels(session, pick);
 }
@@ -114,11 +139,18 @@ export function effortLabel(pick: StartPick): string {
   return effort !== null ? effortName(effort) : say('agent_default');
 }
 
+export function serviceTierLabel(pick: StartPick): string {
+  const tier = pick.pickedServiceTier();
+  const model = pick.shownModel();
+  return tier !== null ? serviceTierName(model === null ? null : model.serviceTiers, tier) : say('follow_default');
+}
+
 // The title of a start option's sheet: provider, mode, model or effort.
 export function startOptionTitle(kind: string): string {
   if (kind === 'provider') return say('provider');
   if (kind === 'mode') return say('permission_mode');
   if (kind === 'model') return say('model');
+  if (kind === 'service_tier') return say('service_tier');
   return say('effort');
 }
 
@@ -146,8 +178,13 @@ export struct StartOptionSheet {
       }
     } else if (this.picking === 'model') {
       for (const model of this.pick.models ?? []) out.push({ value: model.id, label: model.label, detail: model.description ?? '' });
+    } else if (this.picking === 'service_tier') {
+      out.push({ value: '', label: say('follow_default'), detail: '' });
+      for (const tier of this.pick.serviceTierChoices(this.session !== null && this.session.serviceTiersSupported()) ?? []) {
+        out.push({ value: tier.value, label: tier.label, detail: tier.detail });
+      }
     } else {
-      for (const effort of this.pick.efforts()) out.push({ value: effort, label: effortName(effort), detail: '' });
+      for (const effort of this.pick.efforts()) out.push({ value: effort, label: effortName(effort), detail: effortDetail(effort) ?? '' });
     }
     return out;
   }
@@ -159,6 +196,7 @@ export struct StartOptionSheet {
       const model = this.pick.shownModel();
       return model !== null ? [model.id] : [];
     }
+    if (this.picking === 'service_tier') return [this.pick.pickedServiceTier() ?? ''];
     const effort = this.pick.pickedEffort();
     return effort !== null ? [effort] : [];
   }
@@ -166,7 +204,8 @@ export struct StartOptionSheet {
   private choose(value: string): void {
     if (this.picking === 'provider') pickProvider(this.session, this.pick, value.length > 0 ? value : null);
     else if (this.picking === 'mode') this.pick.mode = value;
-    else if (this.picking === 'model') this.pick.model = value;
+    else if (this.picking === 'model') this.pick.pickModel(value);
+    else if (this.picking === 'service_tier') this.pick.serviceTier = value.length > 0 ? value : null;
     else this.pick.effort = value;
     this.onClose();
   }
@@ -268,7 +307,7 @@ export struct StartOptionsGroup {
   OptionRows() {
     ListRow({
       icon: $r('sys.symbol.checkmark_shield'), title: say('permission_mode'), subtitle: this.pick.note().text, subtitleTone: this.pick.note().tone,
-      subtitleLines: 3, value: modeName(this.pick.agent ?? '', this.pick.shownMode()), tone: this.pick.shownMode() === 'bypass' ? 'danger' : '', first: true,
+      subtitleLines: 3, value: modeName(this.pick.agent ?? '', this.pick.shownMode()), tone: this.pick.note().tone === 'danger' ? 'danger' : '', first: true,
       onTap: () => {
         this.picking = 'mode';
       }

@@ -47,6 +47,33 @@ export function evaluateModelRequest(request: ChatModelRequest, index = 1): Requ
   }
 }
 
+// Tokens per second over a span: the live speed so far while a turn runs, and the turn's average
+// once it ends. Null when either side is missing or not positive.
+export function outputTps(outputTokens: number | null | undefined, durationMs: number | null | undefined): number | null {
+  if (outputTokens === null || outputTokens === undefined || durationMs === null || durationMs === undefined) return null
+  if (!Number.isFinite(outputTokens) || outputTokens <= 0) return null
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return null
+  const tps = outputTokens / (durationMs / 1000)
+  return Number.isFinite(tps) && tps > 0 ? tps : null
+}
+
+// Average output speed of a finished turn: its output tokens over the time it spent writing them.
+// Only a request that recorded both a token count and a writing time counts, and so the turn has an
+// average only where its requests did. A whole turn's duration is no substitute: waiting on a first
+// token, running a tool and waiting on an approval are all of it, and so is a turn whose output was
+// written while it sat idle.
+export function turnAverageTps(
+  turn: Pick<Extract<ChatItem, { kind: 'turn' }>, 'requests'>
+): number | null {
+  const written = (turn.requests ?? []).flatMap((request) => {
+    const { reportedOutputTokens: tokens, generationMs: ms } = request
+    return tokens !== undefined && tokens > 0 && ms !== undefined && ms > 0 ? [{ tokens, ms }] : []
+  })
+  const total = written.reduce((sum, request) => sum + request.tokens, 0)
+  const span = written.reduce((sum, request) => sum + request.ms, 0)
+  return total > 0 && span > 0 ? outputTps(total, span) : null
+}
+
 export function turnPerformance(turn: Pick<Extract<ChatItem, { kind: 'turn' }>, 'requests'>): TurnPerformance {
   const requests = (turn.requests ?? []).map((request, index) => evaluateModelRequest(request, index + 1))
   const ttfbMs = requests.find((request) => request.ttfbMs !== null)?.ttfbMs ?? null
@@ -76,9 +103,9 @@ export type TurnPerformanceVisibility = {
   showTps: boolean
 }
 
-export function hasRequestPerformanceDetails(requests: readonly RequestPerformance[], showTps: boolean): boolean {
-  return requests.length > 1 || requests.some((request) =>
-    request.reportedOutputTokens !== undefined || (showTps && request.tpsUnavailable !== undefined))
+// A request lists only what was measured; why a value is missing is not shown.
+export function hasRequestPerformanceDetails(requests: readonly RequestPerformance[]): boolean {
+  return requests.length > 1 || requests.some((request) => request.reportedOutputTokens !== undefined)
 }
 
 export function turnPerformanceVisibility(
@@ -97,7 +124,7 @@ export function turnPerformanceVisibility(
   const perf = evaluated ?? turnPerformance(turn)
   if (turn.state !== 'completed' && (!showTtfb || perf.ttfbMs === null)
     && (!showTps || perf.tps === null)
-    && !hasRequestPerformanceDetails(perf.requests, showTps)) {
+    && !hasRequestPerformanceDetails(perf.requests)) {
     return { visible: false, showTtfb: false, showTps: false }
   }
   return { visible: true, showTtfb, showTps }

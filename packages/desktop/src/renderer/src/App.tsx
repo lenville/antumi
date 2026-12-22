@@ -1,7 +1,7 @@
 import { AgentsView } from './components/AgentProfiles'
 import { t, useLocale } from './i18n'
 import { useEffect } from 'react'
-import { conversationDraftKey, selectTask, setSettingsOpen, useCore, useSplitPanes } from './core-store'
+import { conversationDraftKey, maximizedUtilityPanel, selectTask, setSettingsOpen, useCore, useSplitPanes } from './core-store'
 import { NewTaskDialog } from './components/NewTaskDialog'
 import { SettingsPage } from './components/SettingsPage'
 import { SourceInboxView } from './components/SourceInboxView'
@@ -23,8 +23,11 @@ import { ConversationSplit } from './components/ConversationSplit'
 import { ConversationDraft } from './components/ConversationDraft'
 import { EnvironmentNotice } from './components/EnvironmentNotice'
 import { BackendLocationNotice } from './components/BackendLocationNotice'
+import { StaleDaemonNotice } from './components/StaleDaemonNotice'
+import { BackendLocationOverlay } from './components/BackendLocationOverlay'
 import { StatusBar } from './components/StatusBar'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
+import { isPluginPanel } from './utility-panel-order'
 import { SearchPalette } from './components/SearchPalette'
 import { WorktreeManager } from './components/WorktreeManager'
 import { RoutinesView } from './components/RoutinesView'
@@ -42,6 +45,7 @@ import { SetupGuide } from './components/SetupGuide'
 import { useFirstRunSetup } from './setup-controller'
 import { WindowBrand } from './components/WindowBrand'
 import { ErrorToast } from './components/ErrorToast'
+import { PluginCommandNotice } from './components/PluginCommandNotice'
 import { TaskLaunchDialog } from './components/TaskLaunchDialog'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
@@ -49,6 +53,7 @@ import { useUpdateFeed } from './update-state'
 import { useMaintenancePolling } from './maintenance-updates'
 import { ReleaseNotesDialog } from './components/ReleaseNotesDialog'
 import { useBackendLocationFeed } from './backend-location-state'
+import { useStaleDaemonFeed } from './stale-daemon-state'
 import { AppPet } from './components/AppPet'
 import { AppDanmaku } from './components/AppDanmaku'
 import { closesSettings, modalOverlayOpen, recordingPanelShortcut, usePanelShortcuts } from './panel-shortcuts'
@@ -65,13 +70,14 @@ function leavesTask(event: KeyboardEvent): boolean {
 
 export function App() {
   usePanelShortcuts()
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   // projectName reads them outside React, as t reads the language.
   usePreferences((state) => state.projectNames)
   usePortPolling()
   useUpdateFeed()
   useMaintenancePolling()
   useBackendLocationFeed()
+  useStaleDaemonFeed()
   const selectedId = useCore((s) => s.selectedId)
   const section = useCore((s) => s.section)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
@@ -91,7 +97,6 @@ export function App() {
   const taskLaunchId = useCore((s) => s.taskLaunchId)
   const settingsOpen = useCore((s) => s.settingsOpen)
   const gitPanelOpen = useCore((s) => s.gitPanelOpen)
-  const gitMaximized = useCore((s) => s.gitMaximized)
   const worktreesOpen = useCore((s) => s.worktreesOpen)
   const routinesOpen = useCore((s) => s.routinesOpen)
   const overviewOpen = useCore((s) => s.overviewOpen)
@@ -100,27 +105,13 @@ export function App() {
   const inboxOpen = useCore((s) => s.inboxOpen)
   const loginOpen = useCore((s) => s.login !== null)
   const terminalPanelOpen = useCore((s) => s.terminalPanelOpen)
-  const terminalMaximized = useCore((s) => s.terminalMaximized)
   const browserPanelOpen = useCore((s) => s.browserPanelOpen)
-  const browserMaximized = useCore((s) => s.browserMaximized)
   const portsPanelOpen = useCore((s) => s.portsPanelOpen)
-  const portsMaximized = useCore((s) => s.portsMaximized)
   const filesPanelOpen = useCore((s) => s.filesPanelOpen)
-  const filesMaximized = useCore((s) => s.filesMaximized)
   const search = useCore((s) => s.search)
   const utilityPanelOrder = useCore((s) => s.utilityPanelOrder)
   const menuCollapsed = usePreferences((s) => s.sidebarMenuCollapsed)
-  const maximizedUtility = browserPanelOpen && browserMaximized
-    ? 'browser'
-    : terminalPanelOpen && terminalMaximized
-      ? 'terminal'
-      : portsPanelOpen && portsMaximized
-        ? 'ports'
-        : filesPanelOpen && filesMaximized
-          ? 'files'
-          : gitPanelOpen && gitMaximized
-            ? 'git'
-            : undefined
+  const maximizedUtility = useCore(maximizedUtilityPanel)
 
   // With the menu collapsed to icons, the title bar, the icons and the status bar frame the pages,
   // which sit on a card below the title bar.
@@ -173,6 +164,7 @@ export function App() {
               </>}
               <EnvironmentNotice />
               <BackendLocationNotice />
+              <StaleDaemonNotice />
               {!menuCollapsed && <SidebarTasks />}
               <ConversationList />
             </Sidebar>
@@ -215,7 +207,7 @@ export function App() {
           </>
         )}
         <PluginPageStack open={!settingsOpen && !overviewOpen && !inboxOpen && !worktreesOpen && !routinesOpen && section === 'plugin' ? pluginPage : null} />
-        {(portsPanelOpen || browserPanelOpen || terminalPanelOpen || filesPanelOpen || gitPanelOpen) && (
+        {(portsPanelOpen || browserPanelOpen || terminalPanelOpen || filesPanelOpen || gitPanelOpen || utilityPanelOrder.some(isPluginPanel)) && (
           <UtilityPanelDock
             open={{ browser: browserPanelOpen, terminal: terminalPanelOpen, ports: portsPanelOpen, files: filesPanelOpen, git: gitPanelOpen }}
             maximized={maximizedUtility}
@@ -237,6 +229,8 @@ export function App() {
       {loginOpen && <SourceLoginDialog />}
       <ProjectTrustDialog />
       {error && !newTaskOpen && !taskLaunchId && !saveDiscussionPresetTarget && <ErrorToast message={error} />}
+      <PluginCommandNotice />
+      <BackendLocationOverlay />
       <AppPet />
       <AppDanmaku />
     </div>

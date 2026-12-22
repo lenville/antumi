@@ -1,6 +1,6 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ChatItem } from '@antumi/protocol'
 import { ChatWorking } from './ChatWorking'
 import { StopBackground } from '../background-work'
@@ -55,5 +55,47 @@ describe('the working line\'s background work', () => {
     const html = render([command('server')], 'thinking')
     expect(html).toContain('后台：')
     expect(html).toContain('Run server')
+  })
+})
+
+// How fast a reply is being written is read off the samples the component takes while it runs, which a
+// static markup render never takes (see output-speed.ts). What a render shows is the count and the time.
+describe('the working line’s output count', () => {
+  const at = (tokens: number | null, since: number | null, streamedTokens?: number | null) => renderToStaticMarkup(createElement(ChatWorking, {
+    phase: 'thinking', tokens, streamedTokens, background: [], since, onReveal: () => {}
+  }))
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('shows how long the turn has taken and how much it has written so far', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    const html = at(480, 996_000)
+    expect(html).toContain('chat-working-tick">480</span>')
+    expect(html).toContain('4 秒')
+  })
+
+  it('counts the larger of what the agent reported and what the text on screen has come to', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    // The 1 920 letters on screen are 480 tokens, and the screen counts them all, thinking included.
+    expect(at(25, 996_000, 480)).toContain('chat-working-tick">480</span>')
+    // Where an agent reports more than the screen has shown, such as tool input it wrote and did not display,
+    // what it reported is the larger, and that is what a turn is measured by.
+    expect(at(900, 996_000, 480)).toContain('chat-working-tick">900</span>')
+    // An agent that reports usage only when its turn ends has nothing to compare, and is measured on screen.
+    expect(at(null, 996_000, 480)).toContain('chat-working-tick">480</span>')
+  })
+
+  it('says nothing about tokens while the turn has written none, or has no known start', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    expect(at(null, 996_000)).not.toContain('chat-working-tick')
+    expect(at(0, 996_000)).not.toContain('chat-working-tick')
+    expect(at(null, 996_000, null)).not.toContain('chat-working-tick')
+    expect(at(0, 996_000, 0)).not.toContain('chat-working-tick')
+    expect(at(480, null)).toContain('chat-working-tick">480</span>')
   })
 })

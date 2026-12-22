@@ -24,6 +24,7 @@ export const SHORTCUTS = {
   'toggle-split': { label: 'KeyboardShortcuts.toggleSplit', group: 'conversations', scope: 'app', defaults: primary('\\') },
   'focus-left': { label: 'KeyboardShortcuts.focusLeft', group: 'conversations', scope: 'app', defaults: primary('1') },
   'focus-right': { label: 'KeyboardShortcuts.focusRight', group: 'conversations', scope: 'app', defaults: primary('2') },
+  'toggle-helper': { label: 'KeyboardShortcuts.toggleHelper', group: 'conversations', scope: 'app', defaults: primary('i') },
   'send-message': { label: 'KeyboardShortcuts.sendMessage', group: 'chat', scope: 'composer', defaults: plain('Enter') },
   'steer-message': { label: 'KeyboardShortcuts.steerMessage', group: 'chat', scope: 'composer', defaults: primary('Enter') },
   'send-new-conversation': { label: 'KeyboardShortcuts.sendNewConversation', group: 'chat', scope: 'composer', defaults: primary('Enter', true) },

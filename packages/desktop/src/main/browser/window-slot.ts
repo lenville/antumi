@@ -8,6 +8,8 @@ import type { ShortcutSettings } from '../../shared/keyboard-shortcuts'
 interface HostView {
   setBounds(bounds: Rectangle): void
   setVisible(visible: boolean): void
+  // Only the browser's own view carries a webContents; the fake views a test builds may not.
+  webContents?: { capturePage(): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }
 }
 export interface SlotWindow {
   isDestroyed(): boolean
@@ -31,7 +33,12 @@ export interface SlotWindow {
 // hidden page's are: a view out of every window counts as on show and runs them at full rate. One
 // the agent works in leaves the window for that while, since its clicks wait on a page that paints;
 // so does the tab on show while a menu or dialog covers the panel, which it must not paint over.
+// That is macOS only. Elsewhere a view out of every window has nothing to paint with and never
+// acknowledges a mouse event (#442), so the agent's tab stays hidden in the window, unthrottled,
+// which paints there but only when asked: on macOS that makes every action wait a second or so.
 export class WindowSlot {
+  constructor(private readonly paintsOutOfWindow = process.platform === 'darwin') {}
+
   private main: SlotWindow | null = null
   private host: SlotWindow | null = null
   private shown: { tabId: string; view: HostView; viewport: BrowserViewport | null } | null = null
@@ -104,6 +111,21 @@ export class WindowSlot {
     else this.place()
   }
 
+  // A still picture of the tab on show, for the app to keep behind a dialog that hides the native
+  // view. Null when this slot is not showing that view, or the view cannot be captured.
+  async snapshot(owner: SlotWindow): Promise<{ tabId: string; image: string } | null> {
+    if (this.host !== owner || !this.shown) return null
+    const { tabId, view } = this.shown
+    if (!view.webContents) return null
+    try {
+      const image = await view.webContents.capturePage()
+      if (image.isEmpty()) return null
+      return { tabId, image: `data:image/jpeg;base64,${image.toJPEG(80).toString('base64')}` }
+    } catch {
+      return null
+    }
+  }
+
   rest(view: HostView): void {
     this.views.add(view)
     this.awake.delete(view)
@@ -113,7 +135,7 @@ export class WindowSlot {
 
   wake(view: HostView): void {
     this.awake.add(view)
-    if (this.shown?.view !== view || this.occluded) this.free(view)
+    if (this.freed(view) && (this.shown?.view !== view || this.occluded)) this.free(view)
   }
 
   // Its tab went: the view is no window's to hold.
@@ -164,15 +186,19 @@ export class WindowSlot {
     if (!host || host.isDestroyed() || !shown) return
     shown.view.setVisible(false)
     if (host.contentView.children.includes(shown.view)) host.contentView.removeChildView(shown.view)
-    if (this.awake.has(shown.view)) this.free(shown.view)
+    if (this.freed(shown.view)) this.free(shown.view)
     else this.park(shown.view)
   }
 
   private park(view: HostView): void {
     const { main } = this
-    if (!main || main.isDestroyed() || !this.views.has(view) || this.awake.has(view)) return
+    if (!main || main.isDestroyed() || !this.views.has(view) || this.freed(view)) return
     view.setVisible(false)
     if (!main.contentView.children.includes(view)) main.contentView.addChildView(view)
+  }
+
+  private freed(view: HostView): boolean {
+    return this.paintsOutOfWindow && this.awake.has(view)
   }
 
   private free(view: HostView): void {

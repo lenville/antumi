@@ -329,3 +329,26 @@ describe('companion preferences', () => {
     setItemSpy.mockRestore()
   })
 })
+
+describe('a palette or theme a plugin ships, in the saved preferences', () => {
+  it('loads an appearance saved before plugins shipped any exactly as it was', async () => {
+    storage.set('antumi.preferences', JSON.stringify({ palette: 'nord', theme: 'dark', markdownTheme: 'quiet', markdownThemePacks: [] }))
+    const { usePreferences } = await import('./preferences')
+    expect(usePreferences.getState()).toMatchObject({ palette: 'nord', theme: 'dark', markdownTheme: 'quiet', pluginPalette: null })
+    expect(storage.get('antumi.preferences')).not.toContain('pluginPalette')
+  })
+
+  it('keeps a saved plugin palette and theme, and reads a damaged one as none', async () => {
+    storage.set('antumi.preferences', JSON.stringify({ palette: 'indigo', pluginPalette: 'plugin:acme.look:sea', markdownTheme: 'plugin:acme.look:themes/calm.json' }))
+    const first = (await import('./preferences')).usePreferences.getState()
+    expect(first).toMatchObject({ palette: 'indigo', pluginPalette: 'plugin:acme.look:sea', markdownTheme: 'plugin:acme.look:themes/calm.json' })
+    vi.resetModules()
+    storage.set('antumi.preferences', JSON.stringify({ palette: 'indigo', pluginPalette: 'sea; color: red', markdownTheme: 'plugin: bad' }))
+    expect((await import('./preferences')).usePreferences.getState()).toMatchObject({ palette: 'indigo', pluginPalette: null, markdownTheme: 'default' })
+  })
+
+  it('has the closed list of built-in palettes unchanged', async () => {
+    const { PALETTES } = await import('./palettes')
+    expect(PALETTES).toEqual(['terracotta', 'indigo', 'nord', 'paper', 'catppuccin'])
+  })
+})

@@ -5,7 +5,7 @@ import { launchDir, launchRoot, privateDir, writePrivateFile } from '../../stage
 import type { AgentAdapter } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { mcpReadyWithin } from '../mcp-ready-file'
-import { detectOmp, ompCatalog, ompInstallation, requireOmp } from './omp-cli'
+import { detectOmp, ompCatalog, ompCatalogConfigFiles, ompInstallation, requireOmp } from './omp-cli'
 import { OMP_OFFLINE_ENV, OMP_UNTRUSTED_ENV, ompCommand, ompConfigOverlay, ompExtensionConfig, ompSystemNote } from './omp-command'
 import { ompDialect, ompMcpToolName } from './omp-dialect'
 import { OMP_CONFIG_ENV, ompReadyFile, writeOmpExtension } from './omp-extension'
@@ -44,6 +44,7 @@ export const omp: AgentAdapter = {
   mcpApproval: 'antumi',
   mcpToolName: (tool) => ompMcpToolName(RESERVED_MCP_SERVER_NAME, tool),
   catalog: ompCatalog,
+  catalogConfigFiles: ompCatalogConfigFiles,
   detect: detectOmp,
   installation: ompInstallation,
   installWithoutApplication: true,

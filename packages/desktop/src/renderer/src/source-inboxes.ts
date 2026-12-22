@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { agentDescriptor, DEFAULT_INSTANCE, type AgentKind, type ChatPermissionMode, type SourceDescriptor, type SourceInbox } from '@antumi/protocol'
+import { agentDescriptor, DEFAULT_INSTANCE, type AgentKind, type ChatPermissionMode, type SourceDescriptor, type SourceInbox, type SourceIssue } from '@antumi/protocol'
 
 export const inboxKey = (inbox: Pick<SourceInbox, 'provider' | 'instance'>) => `${inbox.provider}/${inbox.instance}`
 
@@ -57,4 +57,20 @@ export function investigationMode(agent: AgentKind, offered: readonly ChatPermis
   if (remembered && offered.includes(remembered)) return remembered
   const reading = agentDescriptor(agent).discussionMode
   return offered.includes(reading) ? reading : null
+}
+
+// The kinds of issue an inbox holds (a pull request or an issue, a bug or a task, as the tracker
+// names them), in the order they first appear, with how many wait of each.
+export function issueTypes(issues: readonly SourceIssue[]): { type: string; count: number }[] {
+  const counts = new Map<string, number>()
+  for (const issue of issues) counts.set(issue.type, (counts.get(issue.type) ?? 0) + 1)
+  return [...counts].map(([type, count]) => ({ type, count }))
+}
+
+// The type each inbox is narrowed to, kept for the session so switching tabs does not lose it.
+const typeFilters = new Map<string, string>()
+export const inboxTypeFilter = (key: string): string | null => typeFilters.get(key) ?? null
+export function setInboxTypeFilter(key: string, type: string | null): void {
+  if (type === null) typeFilters.delete(key)
+  else typeFilters.set(key, type)
 }

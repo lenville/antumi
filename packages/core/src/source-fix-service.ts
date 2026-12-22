@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { checkAcceptOnMerge, withoutInvisible, type Conversation, type PullRequestLink, type RepoChanges, type SourceComment, type SourceFixApproval, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
+import { checkAcceptOnMerge, withoutInvisible, type Conversation, type PullRequestLink, type RepoChanges, type SourceComment, type SourceFixApproval, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type SquadRun, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import { handoffDigest } from './pull-request-service'
 import type { InvestigationRun } from './source-investigation-store'
@@ -22,6 +22,7 @@ type Deps = {
   allowed(run: InvestigationRun): boolean | null
   task(id: string): Task | null
   conversation(task: Task): Conversation | null
+  squadState?(task: Task): SquadRun['state'] | undefined
   capacity(proposal: SourceTaskProposal, conversationId?: string | null): boolean
   canClaim?(run: InvestigationRun): boolean
   reservedTask?(id: string): Task | null
@@ -113,11 +114,11 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 // own words and plan and the issue copied in with its comments.
 // What a start's go-ahead names: the task as the user reads it, the projects and branches it starts
 // in, the tasks whose work it starts from, and who runs it: agent, saved agent, model and provider.
-export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot' | 'plan' | 'repos' | 'dependsOn' | 'agent' | 'profileId' | 'launch'>) =>
+export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | 'sourceSnapshot' | 'plan' | 'repos' | 'dependsOn' | 'agent' | 'profileId' | 'squadId' | 'launch'>) =>
   digest([task.title, task.details, task.images.map((image) => image.id), task.plan ?? null, task.sourceSnapshot?.markdown ?? null, (task.sourceSnapshot?.images ?? []).map((image) => image.id),
     (task.sourceSnapshot?.commentState?.comments ?? []).map((comment) => [comment.id, comment.updatedAt, comment.markdown, (comment.images ?? []).map((image) => image.id)]),
     task.repos.map((repo) => [repo.path, repo.startRef ?? null, repo.reference ?? false]), task.dependsOn,
-    [task.agent, task.profileId ?? null, task.launch?.model ?? null, task.launch?.effort ?? null, task.launch?.modelProvider ?? null, task.launch?.permissionMode ?? null]])
+    [task.agent, task.profileId ?? null, task.launch?.model ?? null, task.launch?.effort ?? null, task.launch?.modelProvider ?? null, task.launch?.permissionMode ?? null], ...(task.squadId ? [task.squadId] : [])])
 export const CHANGED_SINCE_SEEN = '任务内容或事项评论和你查看时不一样了，请重新查看'
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -145,7 +146,7 @@ export const OBSERVE_LIMIT_MS = 30 * DAY_MS
 // How long after each failed try at sending what core owes the agent after the handover the next is
 // made; one more failing hands it to the user. An agent at capacity or starting is waited out uncounted.
 const REOPEN_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000]
-const REOPEN_WAITS = new Set(['agent-capacity', 'run-in-progress', 'chat-starting', 'chat-busy'])
+const REOPEN_WAITS = new Set(['agent-capacity', 'run-in-progress', 'chat-starting', 'chat-busy', 'provider-route-busy'])
 const NO_HANDBACKS: PullHandbacks = { counts: {}, checks: [], reviews: [] }
 export const REWORKING = '事项被打回，正在返工'
 // A pull request is reviewed in the investigation itself: a task would open a second one beside it.
@@ -305,6 +306,7 @@ export class SourceFixService {
       const task = record.taskId ? this.deps.task(record.taskId) : null
       const conversation = task ? this.deps.conversation(task) : null
       if (!run || this.deps.allowed(run) !== true || !conversation || conversation.chat?.turn === 'awaiting' || conversation.chat?.request) continue
+      if (task?.squadId && this.deps.squadState?.(task) === 'paused') continue
       this.update(record, { state: 'working', awaitsAnswer: false, message: null })
     }
     const records = this.store.list()
@@ -332,6 +334,9 @@ export class SourceFixService {
     const record = this.store.get(id)
     if (!record || record.state === 'handed-over' || stopped(record) || this.closed) throw new Rejection('source-fix-taken-over')
     return record
+  }
+  private idle(task: Task): boolean {
+    return task.squadId ? this.deps.squadState?.(task) === 'review' : this.deps.conversation(task)?.chat?.turn === 'idle'
   }
   private async advance(id: string, run: InvestigationRun): Promise<void> {
     try {
@@ -384,10 +389,15 @@ export class SourceFixService {
       if (record.reopen && typeof record.startApproved !== 'string') { this.askRework(record, REWORK_APPROVAL_MESSAGE); return }
       if (record.reopen) { await this.reopen(record, task); return }
       const chat = this.deps.conversation(task)
-      if (!chat || chat.sessionId === null) { this.update(record, { state: 'waiting-user', message: '任务会话已退出，请打开任务继续' }); return }
+      const squad = task.squadId && this.deps.squadState?.(task)
+      // A leader releases its session while members work and stops again after submitting.
+      if (squad === 'running' && chat?.sessionId === null) return
+      if (squad === 'paused') { this.update(record, { state: 'waiting-user', awaitsAnswer: true, message: '团队已暂停，请打开任务继续' }); return }
+      if (squad === 'cancelled') { this.update(record, { state: 'handed-over', message: '团队运行已取消' }); return }
+      if (!chat || (chat.sessionId === null && squad !== 'review')) { this.update(record, { state: 'waiting-user', message: '任务会话已退出，请打开任务继续' }); return }
       if (record.continueRef && this.deps.sent && !this.deps.sent(task, record.continueRef)) { await this.deps.repair(task, CONTINUE_INSTRUCTION, record.continueRef); return }
       if (chat.chat?.turn === 'running' || chat.starting) return
-      if (chat.chat?.turn !== 'idle') { this.update(record, { state: 'waiting-user', awaitsAnswer: true, message: '任务需要你回答或批准' }); return }
+      if (squad !== 'review' && chat.chat?.turn !== 'idle') { this.update(record, { state: 'waiting-user', awaitsAnswer: true, message: '任务需要你回答或批准' }); return }
       if (task.status !== 'running') { this.update(record, { state: 'handed-over', message: '用户已改变任务阶段' }); return }
       const report = this.deps.taskReport(task)
       const fresh = !!report && (record.reportAt === undefined || report.updatedAt > record.reportAt)
@@ -400,6 +410,7 @@ export class SourceFixService {
       }
       // Stuck, or feedback handed back that is not the branch's to fix: the user hears why.
       if (fresh && report.outcome === 'blocked') { this.update(record, { state: 'waiting-user', reportAt: report.updatedAt, message: blockedMessage(report.blocker ?? report.text) }); return }
+      if (task.squadId && squad !== 'review') return
       if (report?.outcome !== 'delivered' || (record.reportAt !== undefined && report.updatedAt <= record.reportAt)) { this.update(record, { state: 'waiting-user', message: 'Agent 没有交付可验证的改动，请查看任务总结' }); return }
       const revision = await this.deps.revision(task)
       record = this.live(id)
@@ -411,10 +422,16 @@ export class SourceFixService {
         if (failures.length) {
           const attempts = record.attempts + 1
           record = this.update(record, { attempts, reportAt: report.updatedAt, state: attempts >= 3 ? 'failed' : 'working', message: '交付检查未通过' })
-          if (attempts < 3) await this.deps.repair(task, `交付检查失败，请修复、重新检查并提交。\n${failures.join('\n')}`, `source-fix-check:${id}:${attempts}`)
+          if (attempts < 3) {
+            if (task.squadId) {
+              await this.deps.resume?.(task)
+              this.live(id)
+            }
+            await this.deps.repair(task, `交付检查失败，请修复、重新检查并提交。\n${failures.join('\n')}`, `source-fix-check:${id}:${attempts}`)
+          }
           return
         }
-        if ((await this.deps.revision(task)) !== revision || this.deps.conversation(task)?.chat?.turn !== 'idle') throw new Rejection('source-fix-changed', '检查期间代码或会话发生变化，请人工确认')
+        if ((await this.deps.revision(task)) !== revision || !this.idle(task)) throw new Rejection('source-fix-changed', '检查期间代码或会话发生变化，请人工确认')
         record = this.update(this.live(id), { state: 'opening-pr', revision, message: null })
       }
       // Recheck the source just before pushing, the issue against where the task started included:
@@ -440,7 +457,7 @@ export class SourceFixService {
           this.update(record, { state: 'waiting-user', message: back.kind === 'escalate' ? back.message : `事项被打回到「${statusName(back.to)}」，未自动推送，请查看` }); return
         }
       }
-      if ((await this.deps.revision(task)) !== record.revision || this.deps.conversation(task)?.chat?.turn !== 'idle') throw new Rejection('source-fix-changed', '交付前代码或会话发生变化，请人工确认')
+      if ((await this.deps.revision(task)) !== record.revision || !this.idle(task)) throw new Rejection('source-fix-changed', '交付前代码或会话发生变化，请人工确认')
       // Only the code and the summary the user let go: either changed since, it is asked about again.
       const key = `${record.revision}@${report.updatedAt}`
       if (!record.revision || record.deliverApproved !== key) { this.update(record, { state: 'waiting-user', approval: 'deliver', deliverKey: key, message: DELIVER_APPROVAL_MESSAGE }); return }
@@ -454,7 +471,7 @@ export class SourceFixService {
         // A pull request whose state cannot be read just now: the push is tried again next pass.
         const state = error instanceof Rejection && error.reason === 'source-fix-taken-over' ? 'handed-over'
           : error instanceof Rejection && error.reason === 'source-already-imported' ? 'skipped'
-          : error instanceof Rejection && ['agent-capacity', 'dependencies-unfinished', 'source-investigation-busy', 'run-in-progress'].includes(error.reason) ? 'preparing'
+          : error instanceof Rejection && ['agent-capacity', 'dependencies-unfinished', 'source-investigation-busy', 'run-in-progress', 'provider-route-busy'].includes(error.reason) ? 'preparing'
           : error instanceof Rejection && error.reason === 'pull-request-status-unknown' && record.state === 'opening-pr' ? 'opening-pr'
             : error instanceof Rejection && ['delivery-uncertain', 'chat-stop-timeout', 'source-setup-interrupted', 'pull-request-merged', 'pull-request-not-open'].includes(error.reason) ? 'waiting-user' : 'failed'
         this.update(record, { state, message: error instanceof Error ? error.message : String(error) })
@@ -483,7 +500,7 @@ export class SourceFixService {
   private halt(record: FixRecord, verdict: Extract<RunVerdict, { stop: true }>, facts: SourceTransitions): Promise<void> {
     const task = record.taskId ? this.deps.task(record.taskId) : null
     const chat = task ? this.deps.conversation(task) : null
-    const interrupted = !!chat && chat.sessionId !== null && (chat.chat?.turn !== 'idle' || !!chat.starting)
+    const interrupted = task?.squadId ? this.deps.squadState?.(task) === 'running' : !!chat && chat.sessionId !== null && (chat.chat?.turn !== 'idle' || !!chat.starting)
     const at = Date.now()
     this.update(record, { state: 'waiting-user', awaitsAnswer: false, awaitsReply: undefined, ...(record.reply ? { approval: undefined, reply: undefined } : {}), message: verdict.message, interrupted,
       stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at } })
@@ -496,7 +513,8 @@ export class SourceFixService {
     if (this.stopping.has(record.id) || this.resuming.has(record.id)) return
     const task = record.taskId ? this.deps.task(record.taskId) : null
     const chat = task ? this.deps.conversation(task) : null
-    if (!task || !chat || chat.sessionId === null || (chat.chat?.turn !== 'running' && !chat.starting)) return
+    if (!task || !chat) return
+    if (task.squadId ? this.deps.squadState?.(task) !== 'running' : chat.sessionId === null || (chat.chat?.turn !== 'running' && !chat.starting)) return
     if (!record.interrupted) this.update(record, { interrupted: true })
     void this.stopTask(record.id, task)
   }
@@ -971,7 +989,7 @@ export class SourceFixService {
     // Going on into a stop still under way would be cut short with it, or held in its queue.
     await this.stopping.get(id)
     const chat = this.deps.conversation(task)
-    if (!chat || chat.sessionId === null) {
+    if (!chat || (chat.sessionId === null && !(task.squadId && this.idle(task)))) {
       if (!this.deps.resume) throw new Rejection('agent-exited', '任务会话已退出，请打开任务继续')
       this.resuming.add(id)
       try { await this.deps.resume(task) }

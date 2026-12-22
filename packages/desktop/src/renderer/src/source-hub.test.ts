@@ -27,6 +27,15 @@ describe('withCoordinator', () => {
   })
 })
 
+it('switches a team to and from a profile or the same bare agent without keeping overrides', () => {
+  const first = AutoInvestigationConfig.parse({ agent: 'claude', profileId: id(1), modelProvider: 'old', permissionMode: 'bypass', note: 'Review' })
+  const team = withCoordinator(first, { agent: 'claude', squadId: id(2), profileId: null })
+  expect(team).toMatchObject({ agent: 'claude', squadId: id(2), profileId: null, note: 'Review' })
+  expect(team.modelProvider).toBeUndefined()
+  expect(team.permissionMode).toBeUndefined()
+  expect(withCoordinator(team, { agent: 'claude', squadId: null, profileId: null }).squadId).toBeNull()
+})
+
 describe('hubRunMode', () => {
   it('names the mode the hub runs in: the one picked, else the agent\'s own, else none because it only reads', () => {
     const bare = profile(1, 'Bare')

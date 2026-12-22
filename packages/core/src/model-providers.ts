@@ -12,6 +12,7 @@ import type { QuotaAlerts } from './quota-alerts'
 import { readNewApiQuota } from './new-api-quota'
 import type { PlanUsageTarget } from './plan-usage'
 import { Rejection } from './rejection'
+import type { Connection } from './rpc-server'
 
 // A provider as the file keeps it. A preset's endpoints aren't kept: they come from the preset
 // table at each use, so a release that fixes one fixes every provider made from it. Nor are its
@@ -47,6 +48,14 @@ const CREDENTIALS = 'model-provider'
 
 export type ResolvedModelProvider = { provider: ModelProvider; apiKey: string }
 
+export function modelProvidersFor(connection: Pick<Connection, 'mobile'>, providers: ModelProvider[]): ModelProvider[] {
+  if (!connection.mobile) return providers
+  // Phone quota cards handle plan windows. DeepSeek reports a desktop wallet.
+  return providers.map((provider) => provider.preset === 'deepseek' && provider.planUsage
+    ? { ...provider, planUsage: undefined }
+    : provider)
+}
+
 const URL_PROBLEM: Record<'invalid' | 'credentials' | 'query', string> = {
   invalid: '地址要用有效的 http:// 或 https:// URL',
   credentials: '地址里不能带用户名或密码',
@@ -70,7 +79,8 @@ export class ModelProviderStore {
     private readonly file: string,
     private readonly credentials: CredentialStore,
     private readonly changed: (providers: ModelProvider[]) => void = () => {},
-    private readonly newId: (preset: string) => string = (preset) => `${preset}-${randomBytes(3).toString('hex')}`
+    private readonly newId: (preset: string) => string = (preset) => `${preset}-${randomBytes(3).toString('hex')}`,
+    private readonly credentialsChanged: (id: string) => Promise<void> = async () => {}
   ) {}
 
   async load(): Promise<void> {
@@ -204,14 +214,17 @@ export class ModelProviderStore {
     return fetchProviderModels(endpoints, apiKey, { headers: query.headers ?? saved?.headers ?? {} })
   }
 
-  save(input: ModelProviderInput): Promise<ModelProvider> {
+  // allowMissingKey: an import brings a provider without the key it had elsewhere, for the user to
+  // fill in here; id: the target id an import creates it under.
+  save(input: ModelProviderInput, options: { allowMissingKey?: boolean; id?: string } = {}): Promise<ModelProvider> {
     return this.serially(async () => {
       // Saving would write the file over with what was read of it, nothing: the providers in it, and their keys, gone.
       if (this.unreadable) throw new Rejection('model-providers-unreadable', `读不了服务商配置文件 ${this.file}，为了不覆盖里面的服务商，暂时不能保存。修好或删除这个文件后重启 Antumi 再试`)
       const previous = input.id === null ? null : this.require(input.id)
       const endpoints = endpointsOf(input)
       checkEndpoints(endpoints)
-      if (input.apiKey === null && previous) this.keptKey(previous.id, endpoints)
+      if (input.apiKey === null && previous && !options.allowMissingKey) this.keptKey(previous.id, endpoints)
+      const keyKept = input.apiKey === null && previous !== null && this.keyOf(previous) !== null && addresses(this.shown(previous)) === addresses(endpoints)
       const ids = input.models.map((model) => model.id)
       if (new Set(ids).size !== ids.length) throw new Rejection('model-provider-model-missing', '模型列表里有重复的名字')
       for (const model of [input.defaultModel, input.smallModel]) {
@@ -221,11 +234,11 @@ export class ModelProviderStore {
       for (const agent of agents) {
         if (!providerWireFor(endpoints, agent)) throw new Rejection('model-provider-agent-unsupported', `${agentDescriptor(agent).label} 用不了这个服务商的接口`)
       }
-      if (input.apiKey === null && !(previous && this.keyOf(previous))) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
+      if (input.apiKey === null && !keyKept && !options.allowMissingKey) throw new Rejection('model-provider-key-missing', '还没有填 API Key')
       const now = Date.now()
-      const id = previous?.id ?? this.newId(input.preset)
+      const id = previous?.id ?? (options.id ? ModelProviderId.parse(options.id) : this.newId(input.preset))
       const revision = (previous?.revision ?? 0) + 1
-      const keyRef = input.apiKey === null ? previous?.keyRef ?? null : `${id}.${revision}`
+      const keyRef = input.apiKey === null ? (keyKept ? previous?.keyRef ?? null : null) : `${id}.${revision}`
       if (input.apiKey !== null && keyRef !== null) {
         await this.credentials.set(CREDENTIALS, keyRef, { kind: 'model-provider', payload: { apiKey: input.apiKey }, account: null, updatedAt: now })
       }
@@ -249,6 +262,8 @@ export class ModelProviderStore {
       }
       await this.write(previous ? this.providers.map((each) => (each.id === id ? saved : each)) : [...this.providers, saved])
       if (previous?.keyRef && previous.keyRef !== keyRef) await this.credentials.delete(CREDENTIALS, previous.keyRef).catch(() => {})
+      // An edit that left the key alone changes no key, so nothing has to be stopped.
+      if (keyRef !== (previous?.keyRef ?? null)) await this.keyChanged(id)
       return this.shown(saved)
     })
   }
@@ -258,7 +273,19 @@ export class ModelProviderStore {
       const saved = this.require(id)
       await this.write(this.providers.filter((each) => each.id !== id))
       if (saved.keyRef) await this.credentials.delete(CREDENTIALS, saved.keyRef).catch(() => {})
+      await this.keyChanged(id)
     })
+  }
+
+  // The key this provider ran on is another one now, or none: what the conversations started on the old
+  // one has to go, so the next start opens on the key saved just now. A failure here is a log line, never a
+  // save that reads as failed after its file is already written.
+  private async keyChanged(id: string): Promise<void> {
+    try {
+      await this.credentialsChanged(id)
+    } catch (error) {
+      console.error(`[antumi-core] stopping what ran on ${id}'s old key failed:`, error instanceof Error ? error.message : error)
+    }
   }
 
   private shown(saved: Saved): ModelProvider {

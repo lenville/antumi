@@ -4,7 +4,7 @@ import nativeZh from '../../../../../../docs/branding/pets/creating-your-pet.md?
 import nativeEn from '../../../../../../docs/branding/pets/creating-your-pet.en.md?raw'
 import codexZh from '../../../../../../docs/branding/pets/codex-pet-guide.md?raw'
 import codexEn from '../../../../../../docs/branding/pets/codex-pet-guide.en.md?raw'
-import { t, useLocale } from '../i18n'
+import { contentText, t, useLocale } from '../i18n'
 import { remarkPlugins } from '../markdown-syntax'
 import { CopyButton } from './CopyButton'
 import { ChevronRightIcon } from './icons'
@@ -14,11 +14,11 @@ const components: Components = {
 }
 
 export function PetCreationGuide() {
-  const locale = useLocale((s) => s.locale)
+  useLocale((s) => s.language)
   const [guideTab, setGuideTab] = useState<'native' | 'codex'>('native')
   const guide = guideTab === 'codex'
-    ? (locale === 'en' ? codexEn : codexZh)
-    : (locale === 'en' ? nativeEn : nativeZh)
+    ? contentText({ zh: codexZh, en: codexEn })
+    : contentText({ zh: nativeZh, en: nativeEn })
 
   return (
     <details className="pet-creation-guide">

@@ -3,27 +3,26 @@ import { AnalysisQuestion } from './SourceQuestion'
 import { SupportActions } from './ContactAuthor'
 import { AutoInvestigationSummary, AutoInvestigationHistory, autoInvestigationStatus, autoInvestigationReason } from './AutoInvestigationSettings'
 import { SourceCommentBadge } from './SourceUpdatesPanel'
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { SourceInbox, SourceIssue, Task } from '@antumi/protocol'
 import { openConversationDraft, perform, selectConversation, selectTask, setInboxOpen, setInboxTab, setSettingsOpen, useCore, useSourceInvestigateSupported } from '../core-store'
 import { defaultAgent } from '../default-agent'
 import { sourceProblemText } from '../labels'
-import { activeInboxes, inboxKey, inboxTab, investigationProjects, type ActiveInbox } from '../source-inboxes'
+import { activeInboxes, inboxKey, inboxTab, inboxTypeFilter, investigationProjects, issueTypes, setInboxTypeFilter, type ActiveInbox } from '../source-inboxes'
+import { settingsSectionOf } from '../source-settings-route'
 import { CloseIcon, GearIcon, InboxIcon, RefreshIcon } from './icons'
 import { InboxIssueDetail } from './InboxIssueDetail'
 import { SourceAutomationView } from './SourceAutomationView'
 
 const clock = (ms: number) =>
-  new Date(ms).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  new Date(ms).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit', hour12: false })
 
 function updatedOn(ms: number): string {
   const date = new Date(ms)
   const day = t('SourceInboxView.monthAndDay', { value1: date.getMonth() + 1, value2: date.getDate() })
   return date.getFullYear() === new Date().getFullYear() ? day : t('SourceInboxView._1782', { value1: date.getFullYear(), day: day })
 }
-
-export const settingsSectionOf = (provider: string) => `source-${provider}`
 
 function IssueRow({ issue, name, busy, investigating = false, selected = false, panelId, onView, children }: { issue: SourceIssue; name: string; busy: boolean; investigating?: boolean; selected?: boolean; panelId?: string; onView?: (trigger: HTMLButtonElement) => void; children: ReactNode }) {
   const automation = issue.autoInvestigation
@@ -76,6 +75,22 @@ function InboxTabs({ active, selected }: { active: readonly ActiveInbox[]; selec
   )
 }
 
+// Narrows a long inbox to one kind of issue, as its tracker names them: pull requests or issues,
+// bugs or tasks. Only where there are two kinds to tell apart.
+function InboxTypeFilter({ types, total, selected, onSelect }: { types: readonly { type: string; count: number }[]; total: number; selected: string | null; onSelect: (type: string | null) => void }) {
+  const option = (type: string | null, label: string, count: number) => (
+    <button key={type ?? ''} type="button" role="radio" aria-checked={selected === type} onClick={() => onSelect(type)}>
+      {label}<span className="count">{count}</span>
+    </button>
+  )
+  return (
+    <div className="segmented inbox-type-filter" role="radiogroup" aria-label={t('SourceInboxView.typeFilter')}>
+      {option(null, t('SourceInboxView.allTypes'), total)}
+      {types.map(({ type, count }) => option(type, type || t('SourceInboxView.otherType'), count))}
+    </div>
+  )
+}
+
 // One source instance's share of the inbox; each issue becomes a task, is looked into in a
 // conversation first, or is set aside. Under tabs, the tabs take the place of its name.
 function InboxSection({
@@ -97,11 +112,19 @@ function InboxSection({
   const [history, setHistory] = useState(false)
   const [showDismissed, setShowDismissed] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [wantedType, setWantedType] = useState(() => inboxTypeFilter(inboxKey(inbox)))
+  const types = issueTypes(inbox.items)
+  // A type with nothing left waiting falls back to everything, so a filter never hides the inbox.
+  const typeFilter = types.length > 1 && types.some(({ type }) => type === wantedType) ? wantedType : null
+  const ofType = (issues: readonly SourceIssue[]) => typeFilter === null ? issues : issues.filter((issue) => issue.type === typeFilter)
+  const items = ofType(inbox.items)
+  const dismissed = ofType(inbox.dismissed)
+  const chooseType = (type: string | null) => { setInboxTypeFilter(inboxKey(inbox), type); setWantedType(type) }
   const [modal, setModal] = useState(false)
   const layout = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const panelId = useId()
-  const visibleIssues = [...inbox.items, ...(showDismissed ? inbox.dismissed : [])]
+  const visibleIssues = [...items, ...(showDismissed ? dismissed : [])]
   const selectedIndex = visibleIssues.findIndex((issue) => issue.key === selectedKey)
   const selectedIssue = visibleIssues[selectedIndex]
   useEffect(() => {
@@ -173,12 +196,13 @@ function InboxSection({
           <div className="inbox-section-body" role={tabs ? 'tabpanel' : undefined}>
             {inbox.autoInvestigation?.config.enabled && <div className="inbox-auto-summary"><AutoInvestigationSummary info={inbox.autoInvestigation} /><button type="button" className="link-button" onClick={() => setHistory(true)}>{t('AutoInvestigation.history')}</button></div>}
             {inbox.problem && (
-              <p className="inbox-error" role="alert">{tr('SourceInboxView.syncFailed_1794', { value1: sourceProblemText(inbox.problem), value2: <button type="button" className="link-button" onClick={openSettings}>{t('SourceInboxView.checkSettings')}</button> })}<SupportActions error={sourceProblemText(inbox.problem)} /></p>
+              <p className="inbox-error" role="alert">{tr('SourceInboxView.syncFailed_1794', { reason: sourceProblemText(inbox.problem), link: (children) => <button type="button" className="link-button" onClick={openSettings}>{children}</button> })}<SupportActions error={sourceProblemText(inbox.problem)} /></p>
             )}
 
-            {inbox.items.length > 0 ? (
+            {types.length > 1 && <InboxTypeFilter types={types} total={inbox.items.length} selected={typeFilter} onSelect={chooseType} />}
+            {items.length > 0 ? (
               <ul className="inbox-list">
-                {inbox.items.map((issue) => {
+                {items.map((issue) => {
                   const conversationId = lookedInto(issue)
                   return (
                     <IssueRow key={issue.key} issue={issue} name={name} busy={busyKey === issue.key} investigating={conversationId !== null} selected={selectedKey === issue.key} panelId={panelId} onView={previewSupported ? (button) => view(issue, button) : undefined}>
@@ -204,12 +228,12 @@ function InboxSection({
               </p>
             )}
 
-            {inbox.dismissed.length > 0 && (
+            {dismissed.length > 0 && (
               <div className="inbox-dismissed">
-                <button type="button" className="link-button" aria-expanded={showDismissed} onClick={() => setShowDismissed(!showDismissed)}>{tr('SourceInboxView.dismissed', { value1: showDismissed ? t('ChatPlan.collapse') : t('EnvironmentNotice.view'), value2: inbox.dismissed.length })}</button>
+                <button type="button" className="link-button" aria-expanded={showDismissed} onClick={() => setShowDismissed(!showDismissed)}>{t(showDismissed ? 'SourceInboxView.collapseDismissed' : 'SourceInboxView.viewDismissed', { count: dismissed.length })}</button>
                 {showDismissed && (
                   <ul className="inbox-list">
-                    {inbox.dismissed.map((issue) => (
+                    {dismissed.map((issue) => (
                       <IssueRow key={issue.key} issue={issue} name={name} busy={busyKey === issue.key} selected={selectedKey === issue.key} panelId={panelId} onView={previewSupported ? (button) => view(issue, button) : undefined}>
                         <button type="button" className="button" disabled={busyKey !== null} onClick={() => void restore(issue.key)}>{t('SourceInboxView.restore')}</button>
                       </IssueRow>
@@ -306,7 +330,7 @@ export function SourceInboxView() {
       )}
       {shown === 'automation' && <SourceAutomationView inboxes={active} />}
       {shown === 'issues' && imported && (
-        <p className="restore-bar" role="status">{tr('SourceInboxView.importedAsTaskChooseItsProjectsNext', { value1: imported.title, value2: <button type="button" className="link-button" onClick={() => selectTask(imported.id)}>{t('SourceInboxView.openTask')}</button> })}</p>
+        <p className="restore-bar" role="status">{tr('SourceInboxView.importedAsTaskChooseItsProjectsNext', { title: imported.title, link: (children) => <button type="button" className="link-button" onClick={() => selectTask(imported.id)}>{children}</button> })}</p>
       )}
       {shown === 'issues' && active
         .filter((entry) => !tabbed || entry.key === selected)

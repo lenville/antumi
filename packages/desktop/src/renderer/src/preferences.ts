@@ -1,9 +1,10 @@
-import { ModelProviderId, AgentKind, ChatPermissionMode, LanguagePreference, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
+import { ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { BACKDROPS, BACKDROP_MODES, BACKDROP_SCOPES, BACKDROP_FITS } from './backdrops'
 import { WallpaperAsset } from '../../shared/wallpaper'
 import { PALETTES } from './palettes'
+import { PLUGIN_PALETTE_SELECTION } from './plugin-palettes'
 import { MarkdownThemeLibrary, MarkdownThemeSelection } from './markdown-theme-packs'
 import { PetLevelPreference, PetSizePreference, PetStylePreference, PetModePreference, PetOpacityPreference, PetSavedPositionPreference, PetMiniEdgePreference } from './pet-preferences'
 import { DanmakuPreferences } from './danmaku-preferences'
@@ -11,6 +12,7 @@ import { VoicePreferences } from './voice/voice-preferences'
 import { COLLAPSED_NAVIGATION_WIDTH, DEFAULT_CONVERSATION_LIST_WIDTH, DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from './sidebar-width'
 import { SetupProgress } from './setup-progress'
 import { ShortcutSettings } from '../../shared/keyboard-shortcuts'
+import { LanguagePreference } from '../../shared/ui-languages'
 
 export const MAX_PROJECT_NAME = 100
 export const MIN_FILE_TREE_WIDTH = 120
@@ -40,6 +42,9 @@ const Preferences = z.object({
   theme: z.enum(['system', 'light', 'dark']).catch('system'),
   // The set of colours the interface is drawn in; each has a light and a dark side.
   palette: z.enum(PALETTES).catch('terracotta'),
+  // A palette a plugin ships (plugin:<plugin id>:<palette id>), worn instead of `palette` while its
+  // plugin is on. Null, and in storage from before plugins shipped any, the palette above shows.
+  pluginPalette: z.string().regex(PLUGIN_PALETTE_SELECTION).nullable().catch(null),
   projectColors: z.record(z.string(), z.enum(PROJECT_COLORS)).catch({}),
   // The letters each project was given when it first showed up, by projectColorKey.
   projectMarks: z.record(z.string(), ProjectMark).catch({}),
@@ -106,6 +111,7 @@ const Preferences = z.object({
   hiddenUsageProviders: z.array(z.string()).catch([]),
   // Off, nothing is said when the window is not in front; the dock count stays.
   notifications: z.boolean().catch(true),
+  pauseBackgroundAnimations: z.boolean().catch(true),
   // Ask before switching a runtime location; the dialog's「不再提醒」turns this off.
   backendSwitchConfirm: z.boolean().catch(true),
   // Where an agent held up on the user shows outside the window: on a card at the top of the
@@ -138,6 +144,9 @@ const Preferences = z.object({
   // Agents the user turned off: found here, but not offered for new tasks and conversations.
   // Every agent found is on until turned off.
   disabledAgents: z.array(AgentKind).catch([]),
+  // The order the user dragged the agents into in settings; wherever agents are listed, they
+  // follow it, and those not listed here keep Antumi's own order after them.
+  agentOrder: z.array(AgentKind).catch([]),
   // On, the browser panel appears with the agent's first tab; off, the page's card in the chat
   // offers to open it and the browser works in the background.
   openBrowserOnTab: z.boolean().catch(false),
@@ -168,6 +177,7 @@ const Preferences = z.object({
   showAbandonedTasks: z.boolean().catch(false),
   // Creation order preserves the task list's original behavior.
   taskSort: z.enum(TASK_SORTS).catch('created'),
+  taskBoardView: z.enum(['board', 'list', 'table', 'swimlanes']).catch('board'),
   // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
   gitLastProject: z.string().catch(''),
   gitBranchWidth: z.number().min(160).max(480).catch(240),
@@ -203,6 +213,9 @@ const Preferences = z.object({
   conversationKinds: z.enum(CONVERSATION_KINDS).catch('all'),
   // Off, archived conversations and group chats stay out of the sidebar, found only by a search.
   showArchivedConversations: z.boolean().catch(false),
+  // Follow the list's sort until a separate order is chosen for the archive.
+  archivedConversationSort: ConversationSort.nullable().catch(null),
+  archivedConversationsOpen: z.boolean().catch(true),
   // On, a group chat's first round shows its independent answers side by side, for comparing them.
   discussionSideBySide: z.boolean().catch(false),
   // What an agent's reply in another language is translated into, and whether that happens as it
@@ -211,7 +224,9 @@ const Preferences = z.object({
   autoTranslate: z.boolean().catch(false),
   // The model each agent does small jobs with (helpers, translation, commit messages), where
   // the user picked one; otherwise its cheapest.
-  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({})
+  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),
+  // Whether a new helper is given the main conversation's latest messages: as last chosen.
+  helperContext: z.boolean().catch(false)
 })
 export type Preferences = z.infer<typeof Preferences>
 

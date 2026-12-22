@@ -117,12 +117,15 @@ export const AgentUsage = z.object({
 })
 export type AgentUsage = z.infer<typeof AgentUsage>
 
-// A model provider's coding or token plan, read with the key saved for it: the same windows an
-// agent's account has, with nothing of an account's extras.
+// A provider reports plan windows or a pay-as-you-go balance with the key saved for it.
 export const ProviderPlanUsage = z.object({
   status: UsageStatus,
   windows: z.array(UsageWindow),
   plan: z.string().nullable(),
+  wallet: UsageWallet.extend({
+    toppedUp: z.string().optional(),
+    granted: z.string().optional()
+  }).optional(),
   // Stable code the UI can localize: 'auth-expired' is the key being refused.
   error: z.string().nullable(),
   updatedAt: z.number()

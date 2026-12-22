@@ -14,8 +14,10 @@ import {
   routineProfileRun,
   Routine,
   RoutineConversationMode,
+  RoutineHandoff,
   RoutineSchedule,
   RoutineTarget,
+  takesWork,
   type AgentKind,
   type AgentProfile,
   type RoutineProfileBlocker,
@@ -26,15 +28,19 @@ import {
   CRON_PREVIEW_COUNT,
   type CronPreview,
   type RoutineSummary,
-  type ScheduledRun
+  type ScheduledRun,
+  type Squad,
+  type Task,
+  type UnattendedMode
 } from '@antumi/protocol'
 import { adapterOf, checkUnattended } from './agents'
 import { turnReply } from './chat-items'
 import type { ConversationService } from './conversation-service'
 import { Rejection } from './rejection'
 import type { ScheduleService } from './schedule-service'
+import type { TaskCreationLink } from './task-store'
 
-const SELECT = `SELECT id, title, enabled, schedule, target, next_run_at AS nextRunAt, last_fired_at AS lastFiredAt,
+const SELECT = `SELECT id, title, enabled, schedule, target, handoff, next_run_at AS nextRunAt, last_fired_at AS lastFiredAt,
   conversation_mode AS conversationMode, conversation_id AS conversationId, paused_reason AS pausedReason, patrol, created_at AS createdAt, updated_at AS updatedAt FROM routines`
 // How far back a routine's history is read for failures in a row: far more than pausing takes.
 const FAILURE_HISTORY = 50
@@ -53,12 +59,21 @@ const PROFILE_BLOCKED: Record<RoutineProfileBlocker, string> = {
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,
     'insertRoutineRun' | 'recordSkippedRun' | 'hasBlockingRun' | 'unfinishedRoutineRuns' | 'runsFor' | 'lastRunFor' | 'unreadCount'
-    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting'>
+    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting' | 'registerHandoff' | 'unregisterHandoff' | 'handoffLink' | 'pendingHandoffs'>
   conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine' | 'listAll' | 'agentIdle' | 'turnReply' | 'activeTurnRef'>
   usage: { list(): AgentUsage[] }
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
   // home: whether an agent has a home conversation a run can be sent into.
   profiles?: { saved(id: string): AgentProfile | null; home?: boolean }
+  // Where a completed run is handed on to (Routine.handoff): the task its result makes and the mode
+  // an unattended start of it goes in, and the teams it may name. Without them a handoff is skipped
+  // and its target is not checked as it is saved.
+  tasks?: {
+    create(fields: { title: string; details: string; repos: string[]; agent?: AgentKind; squadId?: string; profileId?: string }, link?: TaskCreationLink): Task
+    start(id: string, unattended: UnattendedMode): Promise<Task>
+  }
+  unattendedMode?: () => UnattendedMode
+  squads?: { get(id: string): Squad | null }
   // The tasks and teams a conversation handed out: which one a task's or a team's conversation
   // works for, and whether any of a conversation's waits on the user. A run waits on them as on its members.
   handedOut?: { by(conversation: Conversation): string | null; ownerWaits(callerId: string): boolean }
@@ -108,6 +123,8 @@ const RESULT_CHARS = 4000
 export class RoutineService {
   private readonly db: DatabaseSync
   private pending: ReturnType<typeof setTimeout> | null = null
+  // Runs whose handoff has already said why it could not go through (warnHandoff).
+  private readonly handoffWarned = new Set<string>()
 
   constructor(
     file: string,
@@ -144,13 +161,14 @@ export class RoutineService {
 
   create(fields: RoutineFields): Routine {
     const { title, schedule, target } = this.check(fields)
+    const handoff = this.checkHandoff(fields.handoff) ?? null
     const enabled = fields.enabled ?? true
     const conversationMode = fields.conversationMode ?? 'new'
     const id = randomUUID()
     const at = this.now()
-    this.db.prepare(`INSERT INTO routines (id, title, enabled, schedule, target, conversation_mode, conversation_id, next_run_at, last_fired_at, patrol, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
-      .run(id, title, Number(enabled), JSON.stringify(schedule), JSON.stringify(target), conversationMode,
+    this.db.prepare(`INSERT INTO routines (id, title, enabled, schedule, target, handoff, conversation_mode, conversation_id, next_run_at, last_fired_at, patrol, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
+      .run(id, title, Number(enabled), JSON.stringify(schedule), JSON.stringify(target), handoff === null ? null : JSON.stringify(handoff), conversationMode,
         conversationMode === 'reuse' ? randomUUID() : null, enabled ? nextOccurrence(schedule, at) : null, Number(patrols(fields.patrol, target)), at, at)
     this.announce()
     return this.found(id)
@@ -162,13 +180,16 @@ export class RoutineService {
     const current = this.found(id)
     const conversationMode = patch.conversationMode ?? current.conversationMode ?? 'new'
     const { title, schedule, target } = this.check({ title: current.title, schedule: current.schedule, target: current.target, ...patch })
+    // A handoff only when the patch names one; the one kept is left as it was, even if its target
+    // has since gone, for the run to find that out and skip the handoff.
+    const handoff = patch.handoff !== undefined ? this.checkHandoff(patch.handoff) ?? null : current.handoff ?? null
     const enabled = patch.enabled ?? current.enabled
     const before = current.target
     // A tracked conversation was launched with these settings; edits to the prompt or time
     // can keep its context. A different workspace or agent configuration starts a new history.
     const conversationId = conversationMode === 'reuse' ? (sameLaunch(before, target) && current.conversationId) || randomUUID() : null
     const values: Record<string, SQLInputValue> = {
-      title, schedule: JSON.stringify(schedule), target: JSON.stringify(target), enabled: Number(enabled),
+      title, schedule: JSON.stringify(schedule), target: JSON.stringify(target), handoff: handoff === null ? null : JSON.stringify(handoff), enabled: Number(enabled),
       conversation_mode: conversationMode, conversation_id: conversationId
     }
     if (patch.schedule !== undefined || patch.enabled !== undefined) values.next_run_at = enabled ? nextOccurrence(schedule, this.now()) : null
@@ -261,6 +282,7 @@ export class RoutineService {
   // makes a run for every routine that has come due.
   async pass(): Promise<void> {
     this.reconcile()
+    this.retryHandoffs()
     const now = this.now()
     const due = this.rows('WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? ORDER BY next_run_at', now)
     for (const routine of due) {
@@ -294,7 +316,7 @@ export class RoutineService {
   observe(conversationId: string, items: readonly ChatItem[]): void {
     for (const item of items) {
       if (item.kind !== 'turn' || !item.id.startsWith('turn:schedule:')) continue
-      const limited = items.some((each) => each.kind === 'usageLimit' && each.id === item.id.replace(/^turn:/, 'limit:'))
+      const limited = items.some((each) => each.kind === 'usageLimit' && !each.rateLimited && each.id === item.id.replace(/^turn:/, 'limit:'))
       if (limited) continue
       const run = this.deps.schedules.routineRunForTurn(conversationId, item.id)
       if (!run || (run.finishedAt != null && run.outcome !== 'awaiting')) continue
@@ -412,7 +434,89 @@ export class RoutineService {
   }
 
   private finishTurn(id: string, turn: Extract<ChatItem, { kind: 'turn' }>, reply: string): void {
-    this.deps.schedules.markFinished(id, turn.state, turn.at, turn.state === 'completed' ? null : turn.error, reply.slice(0, RESULT_CHARS) || null)
+    const changed = this.deps.schedules.markFinished(id, turn.state, turn.at, turn.state === 'completed' ? null : turn.error, reply.slice(0, RESULT_CHARS) || null)
+    if (!changed || turn.state !== 'completed') return
+    // Register at the moment the run settles well, and only if the routine names a handoff now.
+    // A handoff turned on later must not pick this run up from history (feature routine-handoff).
+    const run = this.deps.schedules.find(id)
+    if (!run?.routineId || !this.get(run.routineId)?.handoff) return
+    // Only a fresh registration hands on now. A run settled again after a member waited on it is
+    // already registered (1) or done (2); retryHandoffs handles the former, the link guards both.
+    if (this.deps.schedules.registerHandoff(id)) this.handoff(id)
+  }
+
+  // A completed run's result becomes a task for the named agent or team: the run's reply is the
+  // task's details, in the projects the run actually used, with the handoff's instruction above
+  // them. Once per run: the mark to 2 shares the task's transaction, so a run settled again after a
+  // member waited on makes no second task. A team's task is left pending: teams do not run unattended
+  // (squad-schedule-unsupported), so the user starts it.
+  private handoff(runId: string): void {
+    const tasks = this.deps.tasks
+    const mode = this.deps.unattendedMode?.()
+    if (!tasks || !mode) return
+    const run = this.deps.schedules.find(runId)
+    if (!run?.routineId) return
+    const routine = this.get(run.routineId)
+    const handoff = routine?.handoff
+    // The handoff was turned off (or the routine went) before this run's task was made: the run is
+    // let go, so turning a handoff on again later does not hand on an old result.
+    if (!handoff) {
+      this.deps.schedules.unregisterHandoff(run.id)
+      return
+    }
+    const repos = this.handoffRepos(run, routine)
+    if (repos.length === 0) {
+      this.warnHandoff(run.id, `[antumi-core] routine ${routine.id} cannot hand its run on: no projects to work in`)
+      return
+    }
+    try {
+      // TaskTitle caps a task title at 200 chars and a routine title can be that long on its own, so
+      // cut the name to keep the suffix — the handoff task title stays within the protocol's limit.
+      const suffix = ' · 移交处理'
+      const name = routine.title.length > 200 - suffix.length ? routine.title.slice(0, 200 - suffix.length) : routine.title
+      const task = tasks.create({
+        title: `${name}${suffix}`,
+        details: [handoff.instruction?.trim(), run.result ?? '', `—— 来自定时任务「${routine.title}」的运行结果`]
+          .filter((part) => part !== undefined && part !== '').join('\n\n'),
+        repos,
+        ...(handoff.kind === 'agent' ? { agent: handoff.agent } : handoff.kind === 'profile' ? { profileId: handoff.profileId } : { squadId: handoff.squadId })
+      }, this.deps.schedules.handoffLink(run.id))
+      if (handoff.kind !== 'squad' && handoff.autoStart !== false) {
+        void tasks.start(task.id, mode).catch((error) => {
+          console.warn(`[antumi-core] handoff task ${task.id} of routine ${routine.id} did not start:`, error)
+        })
+      }
+    } catch (error) {
+      // No task was committed: the run stays registered (1) for a later pass to try again, once
+      // whatever broke the create is fixed. The mark to 2 lives in the create's transaction, so a
+      // failure here rolls it back with the task rather than losing the run's result for good.
+      this.warnHandoff(run.id, `[antumi-core] routine ${routine.id} could not hand its run on:`, error)
+    }
+  }
+
+  // A handoff that cannot go through is tried every pass; say so once per run, not every minute.
+  private warnHandoff(runId: string, ...message: unknown[]): void {
+    if (this.handoffWarned.has(runId)) return
+    this.handoffWarned.add(runId)
+    console.warn(...message)
+  }
+
+  // The projects a handoff task works in: the ones the run itself used (its conversation), so a
+  // result from project A is never sent to a project B the routine was edited to since. A run with
+  // no projects of its own falls back to what the routine names now, then to its saved agent's home.
+  private handoffRepos(run: ScheduledRun, routine: Routine): string[] {
+    const used = run.conversationId ? this.conversation(run.conversationId)?.projectPaths ?? [] : []
+    if (used.length) return [...used]
+    const { target } = routine
+    if (target.kind === 'new') return target.projectPaths
+    return target.projectPaths.length ? target.projectPaths : this.profile(target.profileId)?.projectPaths ?? []
+  }
+
+  // Handoffs that did not go through are tried again every pass: a run registered at settle time
+  // whose task could not be made — the target was archived, or core stopped in between — is handed
+  // on once the way is clear, instead of its result being lost for good.
+  private retryHandoffs(): void {
+    for (const run of this.deps.schedules.pendingHandoffs()) this.handoff(run.id)
   }
 
   private previousRunning(routine: Routine): boolean {
@@ -459,6 +563,29 @@ export class RoutineService {
     return { title, schedule: fields.schedule, target: cleaned }
   }
 
+  // A handoff names an agent, a saved agent or a team, as it is now: it must still be able to take
+  // the work on, and one started at once must be an agent unattended runs are allowed on. Without
+  // the deps to ask, a team or saved agent is taken at its word and found out at the run.
+  private checkHandoff(handoff: RoutineHandoff | null | undefined): RoutineHandoff | null | undefined {
+    if (handoff === undefined || handoff === null) return handoff ?? null
+    if (handoff.kind === 'agent') {
+      if (handoff.autoStart !== false) checkUnattended(handoff.agent)
+      return handoff
+    }
+    if (handoff.kind === 'profile') {
+      const profile = this.profile(handoff.profileId)
+      if (!profile || profile.archivedAt !== null) throw new Rejection('profile-not-found', '要移交的智能体已经不存在')
+      if (!takesWork(profile)) throw new Rejection('profile-coordinator', '只协调的智能体不能接收移交')
+      if (handoff.autoStart !== false) checkUnattended(profile.agent)
+      return handoff
+    }
+    if (this.deps.squads) {
+      const squad = this.deps.squads.get(handoff.squadId)
+      if (!squad || squad.archivedAt !== null) throw new Rejection('squad-not-found', '要移交的团队已经不存在')
+    }
+    return handoff
+  }
+
   private describe(row: Row): Routine {
     return { ...row, unread: this.deps.schedules.unreadCount(row.id), lastRun: this.deps.schedules.lastRunFor(row.id) }
   }
@@ -501,8 +628,19 @@ export class RoutineService {
         console.error(`[antumi-core] routine ${String(raw.id)} cannot be read; skipping it`)
         return []
       }
+      // A handoff this core cannot read is left out rather than taking the routine with it.
+      let handoff: RoutineHandoff | null = null
+      if (raw.handoff !== null && raw.handoff !== undefined) {
+        const unread = () => console.error(`[antumi-core] routine ${String(raw.id)} has a handoff that cannot be read; running it without one`)
+        try {
+          const parsed = RoutineHandoff.safeParse(JSON.parse(String(raw.handoff)))
+          if (parsed.success) handoff = parsed.data
+          else unread()
+        } catch { unread() }
+      }
       return [{
         id: String(raw.id), title: String(raw.title), enabled: Boolean(raw.enabled), schedule: schedule.data, target: target.data,
+        ...(handoff ? { handoff } : {}),
         conversationMode: RoutineConversationMode.parse(raw.conversationMode),
         conversationId: raw.conversationId === null ? null : String(raw.conversationId),
         nextRunAt: raw.nextRunAt === null ? null : Number(raw.nextRunAt), lastFiredAt: raw.lastFiredAt === null ? null : Number(raw.lastFiredAt),

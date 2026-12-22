@@ -32,6 +32,7 @@ import { CONTINUE_TEXT } from './agent-prompt'
 import { checkUnattended } from './agents'
 import type { ConversationService } from './conversation-service'
 import { Rejection } from './rejection'
+import type { TaskCreationLink } from './task-store'
 
 const TICK_MS = 60_000
 // The quota's clock and the provider's may disagree by a moment.
@@ -54,20 +55,21 @@ const KEEP_SETTLED = 50
 // A resume that went out this recently and hit the limit again: the quota reading that let it go
 // was wrong, so the next waits a while rather than trying every minute.
 const RELIMIT_MS = 2 * 60_000
-// Refusals that another try may get past: the agent is busy, or the daemon is not back yet.
-const TRANSIENT = new Set(['chat-busy', 'branch-switch-busy', 'conversation-running', 'daemon-unavailable'])
+// Refusals that another try may get past: the agent is busy, a route is still shutting down, or the
+// daemon is not back yet.
+const TRANSIENT = new Set(['chat-busy', 'branch-switch-busy', 'conversation-running', 'daemon-unavailable', 'provider-route-busy'])
 
 const SELECT = `SELECT id, target, title, agent, not_before AS notBefore, check_at AS checkAt, resets_at AS resetsAt,
   held_by AS heldBy, position, status, conversation_id AS conversationId, attempts, error, created_at AS createdAt, settled_at AS settledAt,
-  routine_id AS routineId, due_at AS dueAt, finished_at AS finishedAt, outcome, seen_at AS seenAt, result
+  routine_id AS routineId, due_at AS dueAt, finished_at AS finishedAt, outcome, seen_at AS seenAt, result, limit_retired
   FROM scheduled_runs`
 const OPEN = "status IN ('waiting', 'starting')"
 // A routine run the user has yet to look at: its turn ended, or it never got to start.
 const UNREAD = "seen_at IS NULL AND (finished_at IS NOT NULL OR status = 'failed')"
 
-type Row = ScheduledRun & { checkAt: number | null; position: number }
+type Row = LimitRun & { position: number }
 // A run as the usage-limit card reads it: with when core looks at it next.
-export type LimitRun = ScheduledRun & { checkAt: number | null }
+export type LimitRun = ScheduledRun & { checkAt: number | null; limitRetired: boolean }
 
 function row(raw: Record<string, unknown>): Row {
   const target = ScheduledTarget.safeParse(JSON.parse(String(raw.target)))
@@ -76,10 +78,10 @@ function row(raw: Record<string, unknown>): Row {
     target: target.success ? target.data : { kind: 'task', taskId: '' },
     status: target.success ? raw.status : 'cancelled'
   })
-  return { ...run, checkAt: raw.checkAt === null ? null : Number(raw.checkAt), position: Number(raw.position) }
+  return { ...run, checkAt: raw.checkAt === null ? null : Number(raw.checkAt), position: Number(raw.position), limitRetired: raw.limit_retired === 1 }
 }
 
-function publicRun({ checkAt: _checkAt, position: _position, ...run }: Row): ScheduledRun {
+function publicRun({ checkAt: _checkAt, position: _position, limitRetired: _limitRetired, ...run }: Row): ScheduledRun {
   return run
 }
 
@@ -103,7 +105,7 @@ export type ScheduleDeps = {
     autoRuns?(): Task[]
     disableAutoRun?(id: string): void
   }
-  conversations: Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'runScheduled' | 'sentRef' | 'capacityAvailable' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'waitingPlanRequest'>> & Partial<Pick<ConversationService, 'leaveSpentAccount'>>
+  conversations: Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'runScheduled' | 'sentRef' | 'capacityAvailable' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'waitingPlanRequest' | 'leaveSpentAccount' | 'chatItem'>>
   usage: { list(): AgentUsage[]; refresh(): Promise<AgentUsage[]> }
   beforeQuotaWait?(agent: AgentKind): Promise<void>
   // The mode runs start in, as the user last set it.
@@ -155,6 +157,7 @@ export class ScheduleService {
     for (const run of this.rows("WHERE status = 'starting'")) {
       const conversationId = this.startedIn(run)
       if (conversationId !== undefined) this.settle(run, { status: 'started', conversation_id: conversationId, settled_at: this.now() })
+      else if (run.target.kind === 'resume' && run.limitRetired) this.settle(run, { status: 'cancelled', settled_at: this.now() })
       else this.settle(run, { status: 'waiting', check_at: null })
     }
     this.timer = setInterval(() => void this.tick(), TICK_MS)
@@ -240,20 +243,21 @@ export class ScheduleService {
   // limit lifts; without it the next pass asks the usage reading. switchedTo: the account the agent
   // was moved to, which has quota, so the run goes on at once.
   // switchedTo: the account it goes on on; stopped: why core will not send it itself, kept settled
-  // for the card to say so; held: left for the caller to start with runNow.
+  // for the card to say so; held: a standalone resume left for the caller to start with runNow,
+  // never folded into a conversation run the user scheduled separately.
   createResume(conversationId: string, limit: LimitRef, resetsAt: number | null, { switchedTo, stopped, held = false }: { switchedTo?: string; stopped?: string; held?: boolean } = {}): ScheduledRun {
     const target: ScheduledTarget = { kind: 'resume', conversationId, ...limit, ...(switchedTo ? { switchedTo } : {}) }
     const { title, agent } = this.describe(target)
     checkUnattended(agent)
-    const open = this.openFor(conversationId)
-    const user = open.find((run) => run.target.kind === 'conversation')
-    if (user) {
-      this.settle(user, { target: JSON.stringify({ ...user.target, resumes: limit }) })
-      this.limitChanged(user)
-      return publicRun(this.found(user.id))
+    if (!held) {
+      this.retireLimitCards(conversationId, 'superseded')
+      const user = this.openFor(conversationId).find((run) => run.target.kind === 'conversation')
+      if (user) {
+        this.settle(user, { target: JSON.stringify({ ...user.target, resumes: limit }), limit_retired: 0 })
+        this.limitChanged(user)
+        return publicRun(this.found(user.id))
+      }
     }
-    // A newer limit is the conversation's limit now.
-    for (const earlier of open) if (earlier.status === 'waiting') this.settle(earlier, { status: 'cancelled', error: 'superseded', settled_at: this.now() }, false)
     // The limit may land before the resume that ran into it has even been marked started.
     const relimited = this.rows("WHERE status = 'starting' OR (status = 'started' AND settled_at > ?)", this.now() - RELIMIT_MS)
       .some((run) => run.target.kind === 'resume' && run.target.conversationId === conversationId)
@@ -420,6 +424,40 @@ export class ScheduleService {
     return changed
   }
 
+  // Registers that a routine run is to be handed on, at the moment it settles well (RoutineService).
+  // Only a run whose routine named a handoff then is registered, so turning a handoff on later never
+  // picks up older runs. 0 = not registered, 1 = registered and awaiting its task, 2 = handed on.
+  registerHandoff(id: string): boolean {
+    return this.db.prepare('UPDATE scheduled_runs SET handed_off = 1, updated_at = ? WHERE id = ? AND handed_off = 0')
+      .run(this.now(), id).changes === 1
+  }
+
+  // Lets a registered run go (RoutineService): its routine no longer hands runs on, so it is never
+  // picked up again, even if a handoff is turned on later.
+  unregisterHandoff(id: string): boolean {
+    return this.db.prepare('UPDATE scheduled_runs SET handed_off = 0, updated_at = ? WHERE id = ? AND handed_off = 1')
+      .run(this.now(), id).changes === 1
+  }
+
+  // A task-creation link that marks the handoff done in the very transaction that stores the task
+  // (RoutineService passes it to tasks.create). The task row and handed_off = 2 commit together, so
+  // core stopping on either side of the create leaves either both or neither — never a task without
+  // the mark (which would make a second task) or the mark without a task (which would lose the result).
+  handoffLink(id: string): TaskCreationLink {
+    return { id: randomUUID(), write: (db) => {
+      const changed = db.prepare('UPDATE scheduled_runs SET handed_off = 2, updated_at = ? WHERE id = ? AND handed_off = 1')
+        .run(this.now(), id)
+      if (changed.changes !== 1) throw new Rejection('handoff-taken', '这次运行已移交')
+    } }
+  }
+
+  // Runs registered for a handoff whose task has not been made yet. Only runs registered when they
+  // settled are here; a run from before a handoff was turned on stays at 0 and is never picked up.
+  pendingHandoffs(): ScheduledRun[] {
+    return this.rows(`WHERE routine_id IS NOT NULL AND status = 'started' AND finished_at IS NOT NULL
+      AND outcome = 'completed' AND handed_off = 1`).map(publicRun)
+  }
+
   // Looking at a run sent into an agent's home conversation is looking at every run that ended
   // there: they are read in the one conversation.
   markSeen(id: string): boolean {
@@ -502,10 +540,27 @@ export class ScheduleService {
   // ran into comes after `since`, and stays.
   // A run that started there before no longer holds its agent: the turns now are the user's.
   userActed(conversationId: string, since: number): void {
-    this.cancelFor((run) => run.target.kind === 'resume' && run.target.conversationId === conversationId && run.createdAt < since, 'user-continued')
+    this.retireLimitCards(conversationId, 'user-continued', since)
     const released = this.db.prepare(`UPDATE scheduled_runs SET released_at = ?, updated_at = ?
       WHERE status = 'started' AND released_at IS NULL AND conversation_id = ? AND settled_at < ?`).run(since, this.now(), conversationId, since).changes
     if (released > 0) void this.tick()
+  }
+
+  // A card stops offering to continue once the conversation moves past it. Keep the outcome
+  // of settled attempts and any message the user scheduled independently.
+  private retireLimitCards(conversationId: string, reason: 'superseded' | 'user-continued', before = Number.MAX_SAFE_INTEGER): void {
+    const runs = this.rows(`WHERE json_extract(target, '$.conversationId') = ? AND created_at < ?
+      AND limit_retired = 0 AND status <> 'started'
+      AND (json_extract(target, '$.kind') = 'resume' OR json_type(target, '$.resumes') = 'object')`, conversationId, before)
+    let cancelled = false
+    for (const run of runs) {
+      if (run.target.kind === 'resume' && run.status === 'waiting') {
+        this.settle(run, { limit_retired: 1, status: 'cancelled', error: reason, settled_at: this.now() }, false)
+        cancelled = true
+      } else this.settle(run, { limit_retired: 1 }, false)
+      this.limitChanged(run)
+    }
+    if (cancelled) this.announce()
   }
 
   // Handing off changes who answers; the old agent's limit is no longer the conversation's.
@@ -652,6 +707,11 @@ export class ScheduleService {
     } catch (thrown) {
       const error = thrown instanceof Error ? thrown : new Error(String(thrown))
       const reason = error instanceof Rejection ? error.reason : error.message
+      if (run.target.kind === 'resume' && this.found(run.id).limitRetired) {
+        this.settle(run, { status: 'cancelled', error: reason, settled_at: this.now() })
+        this.limitChanged(run)
+        return error
+      }
       if (run.target.kind === 'routine' && reason === 'previous-running') {
         this.settle(run, { status: 'cancelled', error: reason, settled_at: this.now() })
         return error
@@ -701,11 +761,17 @@ export class ScheduleService {
     const conversation = this.deps.conversations.get(target.conversationId)
     const { taskId } = conversation
     if (target.kind === 'resume') {
+      if (conversation.squadRunId) throw new Rejection('squad-managed')
+      if (run.agent === 'workbuddy') {
+        const item = this.deps.conversations.chatItem?.(conversation.id, target.stageId, target.itemId)
+        if (item?.kind === 'usageLimit' && item.rateLimited) throw new Rejection('usage-limit-settled')
+      }
       // As the user would: the agent readied as it was, then told to go on, on the account its
       // agent is on now where the limit moved it.
       await this.deps.conversations.leaveSpentAccount?.(conversation.id)
       if (taskId) await this.deps.tasks.resumeChat(taskId)
       else await this.deps.conversations.continue(conversation.id)
+      if (this.found(run.id).limitRetired) throw new Rejection('usage-limit-settled', 'this usage limit is no longer waiting')
       await this.deps.conversations.send(conversation.id, CONTINUE_TEXT, [], false, false, scheduleRef(run))
       return conversation.id
     }

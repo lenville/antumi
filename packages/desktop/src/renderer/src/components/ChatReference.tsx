@@ -1,10 +1,12 @@
 import type { ChatReferenceTarget } from '@antumi/protocol'
-import { useSyncExternalStore, type MouseEventHandler, type ReactNode } from 'react'
+import { useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from 'react'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { isHeldPaste, mentionLabel } from '../chat-mentions'
 import { shortLink } from '../text-links'
 import { selectConversation, selectSquad, useCore } from '../core-store'
 import { revealFile } from '../desktop-bridge'
+import { openWebPage } from '../browser-state'
+import { pluginName } from '../plugin-name'
 import { showChatFile } from '../file-actions'
 import { t } from '../i18n'
 import { useChatFiles } from './ChatContextMenu'
@@ -12,6 +14,7 @@ import { openAgentProfile } from './AgentProfiles'
 import { AgentAvatar } from './AgentAvatar'
 import { FileTypeIcon } from './FileTypeIcon'
 import { AgentIcon, ChatIcon, FolderIcon, GlobeIcon, SquadIcon } from './icons'
+import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import './chat-reference.css'
 
 // The icon the mention menu showed for it: an agent's own mark, a file's type.
@@ -26,6 +29,19 @@ export function ReferenceIcon({ target }: { target: ChatReferenceTarget }) {
   return <FileTypeIcon path={target.path} directory={target.kind === 'directory'} dark={dark} />
 }
 
+// What a plugin gave a message as pasted text (a picked `@` item, or context it added), as the chip
+// says it: the item's title with the plugin's name; added context worded as such.
+function useOriginText(target: ChatReferenceTarget): { label: string; plugin: string; hint: string } | null {
+  const origin = target.kind === 'file' ? target.pasted?.origin : undefined
+  const name = useCore((state) => {
+    const plugin = origin ? state.plugins?.find((each) => each.id === origin.plugin) : undefined
+    return plugin ? pluginName(plugin) : origin?.plugin ?? ''
+  })
+  if (!origin) return null
+  const label = origin.context ? t('PluginMention.contextChip', { plugin: name, title: origin.title }) : origin.title
+  return { label, plugin: name, hint: origin.context ? label : t('PluginMention.chipHint', { plugin: name, title: origin.title }) }
+}
+
 export function ReferenceMark({ target, children, title, disabled, onClick, onMouseDown, tabIndex }: {
   target: ChatReferenceTarget
   children?: ReactNode
@@ -35,16 +51,27 @@ export function ReferenceMark({ target, children, title, disabled, onClick, onMo
   onMouseDown?: MouseEventHandler<HTMLButtonElement>
   tabIndex?: number
 }) {
-  const label = children ?? mentionLabel(target)
-  const content = <><span className="chat-reference-icon" aria-hidden="true"><ReferenceIcon target={target} /></span><span className="chat-reference-name">{label}</span></>
-  const hint = title ?? (target.kind === 'conversation' ? target.title : target.kind === 'agent' || target.kind === 'squad' ? target.name
+  const origin = useOriginText(target)
+  const url = target.kind === 'file' ? target.pasted?.origin?.url : undefined
+  const [menu, setMenu] = useState<MenuPoint | null>(null)
+  const label = children ?? origin?.label ?? mentionLabel(target)
+  const content = <><span className="chat-reference-icon" aria-hidden="true"><ReferenceIcon target={target} /></span><span className="chat-reference-name">{label}</span>{origin && !(target.kind === 'file' && target.pasted?.origin?.context) && <span className="chat-reference-plugin">{origin.plugin}</span>}</>
+  const hint = title ?? origin?.hint ?? (target.kind === 'conversation' ? target.title : target.kind === 'agent' || target.kind === 'squad' ? target.name
     : isHeldPaste(target) || (target.kind === 'file' && target.uploaded) ? mentionLabel(target) : target.path)
-  return onClick ? <button type="button" className="chat-reference" data-reference-kind={target.kind}
+  // A link the plugin gave goes in the chip's menu, where the chip itself opens the text.
+  const onContextMenu = url ? (event: React.MouseEvent<HTMLElement>) => { event.preventDefault(); event.stopPropagation(); setMenu(menuPoint(event)) } : undefined
+  const mark = onClick ? <button type="button" className="chat-reference" data-reference-kind={target.kind} data-plugin-origin={origin ? '' : undefined}
     data-file-path={target.kind === 'file' || target.kind === 'directory' || target.kind === 'project' ? target.path : undefined}
     data-conversation-id={target.kind === 'conversation' ? target.id : undefined}
     data-profile-id={target.kind === 'agent' ? target.id : undefined}
-    disabled={disabled} title={hint} tabIndex={tabIndex} onMouseDown={onMouseDown} onClick={onClick}>{content}</button>
-    : <span className="chat-reference" data-reference-kind={target.kind} title={hint}>{content}</span>
+    disabled={disabled} title={hint} tabIndex={tabIndex} onMouseDown={onMouseDown} onClick={onClick} onContextMenu={onContextMenu}>{content}</button>
+    : <span className="chat-reference" data-reference-kind={target.kind} data-plugin-origin={origin ? '' : undefined} title={hint} onContextMenu={onContextMenu}>{content}</span>
+  return <>
+    {mark}
+    {menu && url && <ContextMenu at={menu} label={t('PluginMention.chipMenu')} onClose={() => setMenu(null)}>
+      <MenuItem label={t('PluginMention.openInBrowser')} icon={<GlobeIcon />} onSelect={() => { setMenu(null); void openWebPage(url) }} />
+    </ContextMenu>}
+  </>
 }
 
 export function useOpenReference(): (target: ChatReferenceTarget) => void {

@@ -31,6 +31,7 @@
 .agent-channel-projects .agent-profile-check { min-width: 0; }
 .agent-channel-projects input[type="checkbox"] { flex-shrink: 0; }
 .agent-channel-project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-channel-project-note { flex-shrink: 0; margin-left: auto; color: var(--warning); font-size: 12px; }
 /* Stretched by the column, so the indent above does not push it past the edge. */
 .agent-channel-step > .input { width: auto; }
 .agent-channel-step-count { margin-left: 8px; color: var(--text-muted); font-weight: 400; }

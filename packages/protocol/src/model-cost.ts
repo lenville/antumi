@@ -69,7 +69,10 @@ export type SmallModelTotals = z.infer<typeof SmallModelTotals>
 export const SmallModelStats = z.object({
   current: SmallModelTotals,
   previous: SmallModelTotals,
-  kinds: z.array(SmallModelTotals.extend({ kind: SmallModelKind }))
+  kinds: z.array(SmallModelTotals.extend({ kind: SmallModelKind })),
+  // What plugins asked, by plugin id; their use is also inside the translation row, which clients
+  // that know this field take it back out of.
+  plugins: z.array(SmallModelTotals.extend({ plugin: z.string() })).optional()
 })
 export type SmallModelStats = z.infer<typeof SmallModelStats>
 

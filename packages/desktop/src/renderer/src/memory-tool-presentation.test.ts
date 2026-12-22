@@ -129,7 +129,7 @@ describe('memory tool presentation', () => {
     // What is still running or was refused is not counted as anything kept.
     expect(memoryRunSummary([call('antumi.memory_save', { text: 'x' }, 'running'), call('antumi.memory_save', { text: 'x' }, 'failed'), saved('saved', 'pending')])).toEqual({ text: '', waiting: 1 })
     setLocale('en')
-    expect(memoryRunSummary([saved('saved'), dropped]).text).toBe('Remembered 1，forgot 1')
+    expect(memoryRunSummary([saved('saved'), dropped]).text).toBe('Remembered 1, forgot 1')
   })
 
   it('keeps the driver title when the arguments were cut off, and leaves other tools alone', () => {

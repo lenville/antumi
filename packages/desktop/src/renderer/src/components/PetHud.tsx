@@ -47,7 +47,7 @@ export function PetHud({
   onOpenSettings(): void
   onClose(): void
 }) {
-  useLocale((s) => s.locale)
+  useLocale((s) => s.language)
   return (
     <section className="pet-hud" data-pet-interactive aria-label={t('Pet.hudTitle')}>
       <header className="pet-hud-header">

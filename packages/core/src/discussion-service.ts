@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import type { z } from 'zod'
 import {
-  agentDescriptor,
+  agentDescriptor, agentBypassMode, restorePermissionMode,
   checkAddDiscussionMember,
   checkDiscussionProfile,
   checkArchiveDiscussion,
@@ -41,7 +41,7 @@ import type { AttachmentStore } from './attachment-store'
 import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
 import type { ConversationService } from './conversation-service'
 import { draftPrompt, freeIntro, freePrompt, holdsPosition, openingPrompt, replyPrompt, reportPrompt, researchPrompt, reviewPrompt, reviewVerdict, speakerName, revisePrompt, roundPrompt, skipsTurn, splitPrompt, summaryPrompt, topicPrompt } from './discussion-prompt'
-import { nextResearchStep, researchAssignments } from './discussion-research'
+import { nextResearchStep, researchAssignments, listedResearchers } from './discussion-research'
 import { nextReviewStep, reviewLastRound } from './discussion-review'
 import { Rejection } from './rejection'
 
@@ -252,11 +252,17 @@ export class DiscussionService {
     const { conversations } = this.deps
     const { agent, model, effort } = member
     const provider = member.modelProvider ?? undefined
-    if (member.permissionMode) {
-      await conversations.validateStartOptions(agent, { permissionMode: member.permissionMode, model, effort, requirePermissionMode: true }, provider)
-      return member.permissionMode
+    // Group chats always pass a protected attachment directory.
+    const bypass = agentDescriptor(agent).bypassWithReferences !== false
+    const picked = member.permissionMode && restorePermissionMode(agent, member.permissionMode)
+    if (!bypass && member.permissionMode === agentBypassMode(agent) && member.permissionMode !== 'bypass') {
+      throw new Rejection('chat-option-invalid', '群聊需要保护附件，不能使用此权限模式')
     }
-    for (const wanted of ['bypass', 'acceptEdits'] as const) {
+    if (picked && (bypass || picked !== agentBypassMode(agent))) {
+      await conversations.validateStartOptions(agent, { permissionMode: picked, model, effort, requirePermissionMode: true }, provider)
+      return picked
+    }
+    for (const wanted of bypass ? ['bypass', 'acceptEdits'] as const : ['acceptEdits'] as const) {
       const mode = await conversations.unattendedStartMode(agent, wanted, model, provider).catch(() => null)
       if (!mode) continue
       try {
@@ -945,7 +951,7 @@ export class DiscussionService {
       const posts = this.storedPosts(id)
       const stage = researchRound(round)
       const split = posts.findLast((post) => post.stage === 'split' && post.state === 'done')
-      const parts = split ? researchAssignments(split.text, discussion.members, discussion.chairId) : new Map<string, string>()
+      const parts = split ? researchAssignments(split.text, listedResearchers(discussion)) : new Map<string, string>()
       return memberIds.flatMap((memberId) => {
         const member = discussion.members.find((each) => each.id === memberId)
         if (!member) return []

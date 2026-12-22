@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -42,6 +42,20 @@ describe('the directories a delegated member may edit', () => {
     expect(overlapping(['C:\\work\\01\\项目A'], ['C:\\work\\01\\项目B'], path.win32)).toBe(false)
     expect(overlapping(['C:\\work\\01'], ['D:\\work\\01'], path.win32)).toBe(false)
     expect(overlapping(['/work/app-sim'], ['/work/app'])).toBe(false)
+  })
+
+  it('keeps a linked worktree under the project apart from it, but not a submodule', () => {
+    const worktree = path.join(repo, '.claude', 'worktrees', 'feature')
+    mkdirSync(path.join(worktree, 'src'), { recursive: true })
+    writeFileSync(path.join(worktree, '.git'), `gitdir: ${path.join(repo, '.git', 'worktrees', 'feature')}\n`)
+    expect(overlapping([worktree], [repo])).toBe(false)
+    expect(overlapping([repo], [path.join(worktree, 'src')])).toBe(false)
+    expect(overlapping([worktree], [path.join(worktree, 'src')])).toBe(true)
+    expect(overlapping([repo], [path.join(repo, 'sim')])).toBe(true)
+    const submodule = path.join(repo, 'vendor')
+    mkdirSync(submodule)
+    writeFileSync(path.join(submodule, '.git'), 'gitdir: ../.git/modules/vendor\n')
+    expect(overlapping([submodule], [repo])).toBe(true)
   })
 
   it('shows the member its directories from where it starts, and compares scopes whole', () => {

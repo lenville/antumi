@@ -80,6 +80,14 @@ describe('conversation list items', () => {
     expect(itemMatches(imported, 'ww-one')).toBe(true)
   })
 
+  it('shows a project group only while a conversation stands under it', () => {
+    expect(arrangeItems([chat(1, { projectPaths: ['/code/antumi'] }), chat(2, { projectPaths: ['/code/orca'] })], 'project', 'created').map((group) => group.project))
+      .toEqual(['/code/antumi', '/code/orca'])
+    // Moving /code/antumi's only conversation to /code/orca empties /code/antumi, and its group goes with it.
+    const groups = arrangeItems([chat(1, { projectPaths: ['/code/orca'] }), chat(2, { projectPaths: ['/code/orca'] })], 'project', 'created')
+    expect(groups.map((group) => [group.project, group.items.map((item) => item.id)])).toEqual([['/code/orca', [id(2), id(1)]]])
+  })
+
   it('gives group chats a group of their own after the agents', () => {
     const groups = arrangeItems([chat(1), group(2), chat(3, { agent: 'codex' })], 'agent', 'recent')
     expect(groups.map((each) => [each.label, each.items.map((item) => item.id)])).toEqual([['Claude Code', [id(1)]], ['Codex', [id(3)]], ['群聊', [id(2)]]])

@@ -1,4 +1,4 @@
-import { cursorProviderError, formatTokens, formatTps, formatTtfb, hasRequestPerformanceDetails, turnPerformance, turnPerformanceVisibility, type ChatItem, type TurnMetricsCapability } from '@antumi/protocol'
+import { antigravityProviderError, cursorProviderError, formatTokens, formatTps, formatTtfb, hasRequestPerformanceDetails, turnPerformance, turnPerformanceVisibility, type ChatItem, type TurnMetricsCapability } from '@antumi/protocol'
 import { locale, t } from './i18n'
 
 // How the chat's own lines read (desktop ConversationChat, chat-notices and ChatUsageLimit), in this
@@ -6,14 +6,6 @@ import { locale, t } from './i18n'
 
 type Turn = Extract<ChatItem, { kind: 'turn' }>
 type UsageLimit = Extract<ChatItem, { kind: 'usageLimit' }>
-
-const tpsUnavailableMessages = {
-  'tool-only': 'tpsToolOnly',
-  'mixed-with-tools': 'tpsMixedWithTools',
-  'no-text-stream': 'tpsNoTextStream',
-  'no-stream-duration': 'tpsNoStreamDuration',
-  'no-text-tokens': 'tpsNoTextTokens'
-} as const
 
 // How long something worked, as a person says it.
 export function workedFor(durationMs: number): string {
@@ -79,11 +71,11 @@ export function turnMetricValues(item: Pick<Turn, 'state' | 'requests'>, capabil
 export function turnRequestLines(item: Pick<Turn, 'state' | 'requests'>, capability?: TurnMetricsCapability): string[] {
   const perf = turnPerformance(item)
   const { visible, showTtfb, showTps } = turnPerformanceVisibility(item, capability, perf)
-  if (!visible || !hasRequestPerformanceDetails(perf.requests, showTps)) return []
+  if (!visible || !hasRequestPerformanceDetails(perf.requests)) return []
   return perf.requests.map((request) => {
     const parts = [t('turnRequestItem', { index: request.index })]
-    if (showTtfb) parts.push(t('turnTtfb', { value: formatTurnTtfb(request.ttfbMs) }))
-    if (showTps) parts.push(request.tpsUnavailable ? t(tpsUnavailableMessages[request.tpsUnavailable]) : t('turnTps', { value: formatTurnTps(request.tps) }))
+    if (showTtfb && request.ttfbMs !== null) parts.push(t('turnTtfb', { value: formatTurnTtfb(request.ttfbMs) }))
+    if (showTps && request.tps !== null) parts.push(t('turnTps', { value: formatTurnTps(request.tps) }))
     if (request.reportedOutputTokens !== undefined) parts.push(t('requestOutputTokens', { count: request.reportedOutputTokens }))
     return parts.join(' · ')
   })
@@ -92,7 +84,9 @@ export function turnRequestLines(item: Pick<Turn, 'state' | 'requests'>, capabil
 // Claude Code once said when a usage limit lifts only as epoch seconds after a bar; a Cursor
 // provider error reads as its summary.
 export function readableNotice(text: string): string {
-  const provider = cursorProviderError(text.trim(), locale === 'zh' ? 'zh-CN' : 'en')
+  const uiLocale = locale === 'zh' ? 'zh-CN' : 'en'
+  const trimmed = text.trim()
+  const provider = cursorProviderError(trimmed, uiLocale) ?? antigravityProviderError(trimmed, uiLocale)
   if (provider && !provider.rest) return provider.summary
   return text.replace(/Claude AI usage limit reached\|(\d{10})/g, (_match, seconds: string) => {
     const at = new Date(Number(seconds) * 1000)
@@ -104,6 +98,7 @@ export function readableNotice(text: string): string {
 
 // What became of a turn the usage limit stopped: when it goes on, or went on.
 export function usageLimitText(item: UsageLimit, now = Date.now()): string {
+  if (item.rateLimited) return item.resetsAt === null ? t('workbuddyRateLimited') : t('workbuddyRateLimitedUntil', { time: clock(item.resetsAt, now) })
   if (item.status === 'retrying') return t('usageLimitResuming')
   if (item.status === 'continued') return item.continuedAt === null ? t('usageLimitResumed') : t('usageLimitResumedAt', { time: clock(item.continuedAt, now) })
   if (item.status === 'waiting' && item.autoContinue && item.continueAt !== null) return t('usageLimitAutoAt', { time: clock(item.continueAt, now) })

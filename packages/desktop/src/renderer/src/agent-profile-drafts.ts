@@ -56,6 +56,7 @@ export function profileFieldsEqual(a: AgentProfileFields, b: AgentProfileFields)
 
 export const profileCopyDraftKey = (sourceId: string): string => `copy:${sourceId}`
 export const PROFILE_IMPORT_DRAFT_KEY = 'import'
+export const PROFILE_DRAFTED_KEY = 'drafted'
 
 export function useAgentProfileDraft(profile: AgentProfile | null, seed: AgentProfileFields | null, template: string | undefined, agent: AgentKind, copyFrom?: string | null, draftKey?: string) {
   const key = useRef(draftKey ?? (copyFrom ? profileCopyDraftKey(copyFrom) : profile?.id ?? `new:${template ?? seed?.name ?? 'blank'}`))

@@ -6,13 +6,10 @@ export function toolLabel(tool: EnvironmentTool): string {
   return isAgentKind(tool) ? agentLabel(tool) : 'Git'
 }
 
-// The platform picks the package manager.
-export const GIT_INSTALL_HINT = () => window.antumi?.platform === 'darwin' ? 'xcode-select --install' : t('environmentText.installGitWithYourSystemPackageManager')
-
-// Every agent Antumi runs, as a sentence names them: "A、B 或 C".
+// Every agent Antumi runs, as a sentence names them: "A, B or C".
 export function agentNames(): string {
   const labels = AGENT_KINDS.map(agentLabel)
-  return labels.length > 1 ? t('environmentText.or', { value1: labels.slice(0, -1).join('、'), value2: labels.at(-1) }) : labels.join('')
+  return labels.length > 1 ? t('environmentText.or', { value1: labels.slice(0, -1).join(t('labels.listSeparator')), value2: labels.at(-1) }) : labels.join('')
 }
 
 export function checkStatusText(check: EnvironmentCheck): string {
@@ -21,7 +18,7 @@ export function checkStatusText(check: EnvironmentCheck): string {
   const outdated = isAgentKind(check.tool) ? agentDescriptor(check.tool, getLocale()).environment.outdated : undefined
   if (check.status === 'unknown') {
     if (check.problem === 'incompatible-version') {
-      const status = outdated?.status ?? t('Readiness.incompatible-version')
+      const status = outdated?.status ?? t('Readiness.state.incompatible-version')
       return check.version ? t('environmentText.incompatibleVersion', { status, version: check.version }) : status
     }
     return t('environmentText.foundVersionUnknown')

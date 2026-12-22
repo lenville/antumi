@@ -22,16 +22,16 @@ export function inside(file: string, root: string): boolean {
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
 }
 
-export function modes(config: DshRuntimeConfig): DshMode[] {
+export function modes(config: DshRuntimeConfig, nativeAuto = false): DshMode[] {
   if (config.lock) return [config.lock]
-  return ['ask', 'acceptEdits', 'plan', 'readOnly', ...(config.allowBypass && !config.noEdit.length ? ['bypass' as const] : [])]
+  if (!config.allowBypass || config.noEdit.length) return ['workspace-write', 'read-only', 'plan']
+  return ['workspace-write', 'read-only', 'plan', 'danger-full-access', ...(nativeAuto ? ['auto' as const] : [])]
 }
 
 export function operationPolicy(policy: SandboxExecutionPolicy, target: string, config: DshRuntimeConfig, shell = false): SandboxExecutionPolicy {
   const file = canonical(target)
   const mode = DshMode.safeParse(process.env[DSH_MODE_ENV]).data ?? config.mode
-  if (config.lock || mode === 'plan' || mode === 'readOnly' || policy.mode === 'read-only') return { ...policy, mode: 'read-only' }
-  if (mode === 'acceptEdits' && policy.mode === 'danger-full-access') throw new Error('Antumi: automatic mode cannot widen permissions')
+  if (config.lock || mode === 'plan' || mode === 'read-only' || policy.mode === 'read-only') return { ...policy, mode: 'read-only' }
   const protectedRoots = config.noEdit.map(canonical)
   if (protectedRoots.some((root) => inside(file, root))) throw new Error(`Antumi: read-only folder: ${target}`)
   if (policy.mode === 'danger-full-access') {
@@ -56,8 +56,8 @@ const readOnlyCommand = new Function(`${READ_ONLY_COMMAND_SOURCE}\nreturn readOn
 
 export function toolRefusal(mode: DshMode, name: string, args: unknown, config: DshRuntimeConfig): string | undefined {
   const input = typeof args === 'object' && args !== null ? args : {}
-  if ((config.lock || mode === 'plan' || mode === 'readOnly') && 'sandbox_permissions' in input && input.sandbox_permissions !== undefined && input.sandbox_permissions !== 'read-only') return 'Antumi: this stage cannot widen its read-only policy'
-  if (mode !== 'plan' && mode !== 'readOnly') return undefined
+  if ((config.lock || mode === 'plan' || mode === 'read-only') && 'sandbox_permissions' in input && input.sandbox_permissions !== undefined && input.sandbox_permissions !== 'read-only') return 'Antumi: this stage cannot widen its read-only policy'
+  if (mode !== 'plan' && mode !== 'read-only') return undefined
   if (config.unwatched && (WEB_TOOLS.has(name) || MOVING_TOOLS.has(name))) return `Antumi: ${name} is unavailable in a run nobody watches`
   if (READ_TOOLS.has(name) || config.readTools.includes(name)) return undefined
   if (name === 'bash' || name === 'pwsh') {

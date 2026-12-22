@@ -37,7 +37,7 @@ function usageText(usage: DanmakuStatus['usage'] | null): string {
 
 // Whether a model writes lines, which one, how often it may, and what it has cost.
 export function DanmakuAiSettings({ prefs, patch }: { prefs: DanmakuPreferences; patch: DanmakuPatch }) {
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   const aiSupported = useDanmakuSupported()
   const modelProviders = useCore((s) => s.modelProviders)
   const environment = useCore((s) => s.environment)
@@ -98,7 +98,7 @@ export function DanmakuAiSettings({ prefs, patch }: { prefs: DanmakuPreferences;
       })
     }
     return list
-  }, [disabledAgents, environment, modelProviders, prefs.agent, status, locale])
+  }, [disabledAgents, environment, modelProviders, prefs.agent, status, language])
 
   const route = status?.route ?? null
   const autoModel = route ? route.modelLabel ?? route.model : null
@@ -119,7 +119,7 @@ export function DanmakuAiSettings({ prefs, patch }: { prefs: DanmakuPreferences;
     }
     if (prefs.model && !seen.has(prefs.model)) list.push({ value: prefs.model, label: prefs.model })
     return list
-  }, [autoModel, locale, modelCatalog, prefs.agent, prefs.model, selectedProvider])
+  }, [autoModel, language, modelCatalog, prefs.agent, prefs.model, selectedProvider])
 
   const routeValue = prefs.providerId ? `provider:${prefs.providerId}` : prefs.agent ? `agent:${prefs.agent}` : 'auto'
 

@@ -208,6 +208,7 @@ describe('DiscussionMemberModelPicker invalid, missing-provider, unverified, and
 
   it('displays exact saved model IDs with warning tone rather than falling back to default label', () => {
     const loadingHtml = renderToStaticMarkup(createElement(DiscussionMemberModelPicker, {
+      agent: 'claude',
       member: { model: 'claude-3-retired' },
       catalog: undefined,
       provider: null,
@@ -219,6 +220,7 @@ describe('DiscussionMemberModelPicker invalid, missing-provider, unverified, and
     expect(loadingHtml).not.toContain('默认模型')
 
     const providerGoneHtml = renderToStaticMarkup(createElement(DiscussionMemberModelPicker, {
+      agent: 'claude',
       member: { modelProvider: 'missing-provider', model: 'relay-model-x' },
       catalog: undefined,
       provider: null,
@@ -230,6 +232,7 @@ describe('DiscussionMemberModelPicker invalid, missing-provider, unverified, and
     expect(providerGoneHtml).toContain('这个服务商已删除或不再服务该 Agent')
 
     const catalogDownHtml = renderToStaticMarkup(createElement(DiscussionMemberModelPicker, {
+      agent: 'claude',
       member: { model: 'saved-model-offline' },
       catalog: null,
       provider: null,
@@ -242,6 +245,7 @@ describe('DiscussionMemberModelPicker invalid, missing-provider, unverified, and
     expect(catalogDownHtml).not.toContain('>默认模型<')
 
     const retiredHtml = renderToStaticMarkup(createElement(DiscussionMemberModelPicker, {
+      agent: 'claude',
       member: { model: 'claude-3-retired', effort: 'high' },
       catalog: sampleCatalog,
       provider: null,
@@ -297,5 +301,20 @@ describe('DiscussionMemberModelPicker invalid, missing-provider, unverified, and
       sampleCatalog
     )
     expect(choseOpus).toEqual({ model: 'claude-opus-4-5', effort: undefined })
+  })
+
+  it('displays configured defaultSelection when member has no explicit model override', () => {
+    const html = renderToStaticMarkup(createElement(DiscussionMemberModelPicker, {
+      agent: 'claude',
+      member: {},
+      catalog: sampleCatalog,
+      provider: null,
+      providersSupported: true,
+      defaultSelection: { model: 'claude-opus-4-5', effort: 'high' },
+      onChange: () => {}
+    }))
+    expect(html).toContain('Opus 4.5')
+    expect(html).toContain('高')
+    expect(html).not.toContain('Sonnet 4.5')
   })
 })

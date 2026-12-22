@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { connect } from './page-bridge'
+import { connect, pickText } from './page-bridge'
 
 function frame() {
   const messages: unknown[] = []
@@ -66,6 +66,17 @@ describe('page bridge', () => {
     expect(listener).toHaveBeenCalledTimes(1)
   })
 
+  it('gives the page the interface language, only beside a Chinese or English locale, and picks its text for it', async () => {
+    const f = frame()
+    const promise = connect()
+    f.send({ kind: 'init', theme: { scheme: 'light', variables: {} }, locale: 'ja', state: null })
+    f.send({ kind: 'init', theme: { scheme: 'light', variables: {} }, locale: 'en', language: 'pt-BR', state: null })
+    const host = await promise
+    expect(host.locale).toBe('pt-BR')
+    expect(pickText({ 'zh-CN': '同步', en: 'Sync', 'pt-BR': 'Sincronizar' }, host.locale)).toBe('Sincronizar')
+    expect(pickText({ 'zh-CN': '同步', en: 'Sync' }, host.locale)).toBe('Sync')
+  })
+
   it('reports a page the app hides as hidden, through the standard property and event', async () => {
     const f = frame(); const connected = connect(); f.init(); await connected
     f.send({ kind: 'visibility', visible: false })
@@ -129,5 +140,98 @@ describe('page bridge', () => {
     for (const value of [{}, { key: 'F13' }, { ctrlKey: true, repeat: true }, { metaKey: true, isComposing: true }]) f.key(value)
     expect(f.messages.filter((value) => typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'key')).toHaveLength(5)
     expect(preventDefault).not.toHaveBeenCalled()
+  })
+
+  describe('live events', () => {
+    const connected = async () => {
+      const f = frame(); const promise = connect(); f.init(); const host = await promise
+      f.messages.length = 0
+      return { f, host }
+    }
+
+    it('subscribes once with the whole set when it changes, and unsubscribes when the last listener goes', async () => {
+      const { f, host } = await connected()
+      const created = vi.fn(); const other = vi.fn(); const changed = vi.fn()
+      const offCreated = host.on('task.created', created)
+      host.on('task.statusChanged', changed)
+      const offOther = host.on('task.created', other)
+      expect(f.messages).toEqual([])
+      await Promise.resolve()
+      expect(f.messages).toEqual([{ antumiPluginPage: 'raw%20token', kind: 'subscribe', events: ['task.created', 'task.statusChanged'] }])
+      expect(host.eventStatus.state).toBe('pending')
+      f.send({ kind: 'subscribed', granted: ['task.created'], refused: ['task.statusChanged'] })
+      expect(host.eventStatus).toEqual({ state: 'active', granted: ['task.created'], refused: ['task.statusChanged'] })
+      const event = { name: 'task.created', at: 1, data: { taskId: 't1' } }
+      f.send({ kind: 'event', event })
+      f.send({ kind: 'event', event: { ...event, name: 'turn.ended' } })
+      expect(created).toHaveBeenCalledWith(event)
+      expect(other).toHaveBeenCalledTimes(1)
+      expect(changed).not.toHaveBeenCalled()
+      // Listeners of one name going leaves the set alone; the last of a name changes it.
+      offOther(); offCreated()
+      f.messages.length = 0
+      await Promise.resolve()
+      expect(f.messages).toEqual([{ antumiPluginPage: 'raw%20token', kind: 'subscribe', events: ['task.statusChanged'] }])
+      f.messages.length = 0
+      const stop = host.on('task.statusChanged', vi.fn())
+      stop()
+      await Promise.resolve()
+      expect(f.messages).toEqual([])
+    })
+
+    it('sends unsubscribe after the last listener, once', async () => {
+      const { f, host } = await connected()
+      const seen: string[] = []
+      host.onEventStatus((status) => seen.push(status.state))
+      const off = host.on('turn.ended', vi.fn())
+      await Promise.resolve()
+      f.send({ kind: 'subscribed', granted: ['turn.ended'], refused: [] })
+      f.messages.length = 0
+      off(); off()
+      await Promise.resolve()
+      expect(f.messages).toEqual([{ antumiPluginPage: 'raw%20token', kind: 'unsubscribe' }])
+      expect(host.eventStatus.state).toBe('idle')
+      // Listeners showing "active" hear that it went back to idle.
+      expect(seen).toEqual(['active', 'idle'])
+    })
+
+    it('reports unsupported when the app does not answer, and when it says it cannot, and recovers on an answer', async () => {
+      const { f, host } = await connected()
+      const seen: string[] = []
+      host.onEventStatus((status) => seen.push(status.state))
+      host.on('task.created', vi.fn())
+      await Promise.resolve()
+      vi.advanceTimersByTime(2999)
+      expect(host.eventStatus.state).toBe('pending')
+      vi.advanceTimersByTime(1)
+      expect(host.eventStatus.state).toBe('unsupported')
+      f.send({ kind: 'subscribed', granted: ['task.created'], refused: [] })
+      expect(host.eventStatus.state).toBe('active')
+      f.send({ kind: 'subscribed', granted: [], refused: ['task.created'], unsupported: true })
+      expect(seen).toEqual(['unsupported', 'active', 'unsupported'])
+    })
+
+    it('does not count the time a hidden page waits, and refuses a fifteenth name', async () => {
+      const { f, host } = await connected()
+      f.send({ kind: 'visibility', visible: false })
+      host.on('task.created', vi.fn())
+      await Promise.resolve()
+      vi.advanceTimersByTime(10_000)
+      expect(host.eventStatus.state).toBe('pending')
+      f.send({ kind: 'visibility', visible: true })
+      vi.advanceTimersByTime(3000)
+      expect(host.eventStatus.state).toBe('unsupported')
+      for (let index = 1; index < 14; index++) host.on(`made.up${index}` as 'task.created', vi.fn())
+      expect(() => host.on('made.up14' as 'task.created', vi.fn())).toThrow(/at most 14/)
+    })
+
+    it('ignores a malformed event and one from the wrong sender', async () => {
+      const { f, host } = await connected()
+      const callback = vi.fn()
+      host.on('task.created', callback)
+      f.send({ kind: 'event', event: { name: 'task.created', at: 'now', data: {} } })
+      f.message({ antumiPluginPage: 'raw%20token', kind: 'event', event: { name: 'task.created', at: 1, data: {} } }, {})
+      expect(callback).not.toHaveBeenCalled()
+    })
   })
 })

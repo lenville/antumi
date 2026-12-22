@@ -2,32 +2,52 @@ import { AGENT_KINDS, agentDescriptor, agentSupportsReadOnly, quickModel, type A
 import { localized, t } from './i18n'
 import { providerSmallModel } from './model-provider-choice'
 
+// The kind of work a template is for, as the dialog's tabs group them.
+export const AGENT_PROFILE_TEMPLATE_SCENES = ['develop', 'writing', 'daily'] as const
+export type AgentProfileTemplateScene = (typeof AGENT_PROFILE_TEMPLATE_SCENES)[number]
+
 export type AgentProfileTemplate = {
-  id: 'explorer' | 'reviewer' | 'debugger' | 'tester' | 'planner'
+  id: 'explorer' | 'reviewer' | 'debugger' | 'tester' | 'planner' | 'researcher' | 'polisher' | 'weekly' | 'prSummary'
+  scene: AgentProfileTemplateScene
   name: string
+  // One line for its card; description is what other agents read when delegating.
+  summary: string
   description: string
   instructions: string
-  example: string
   capability: 'readOnly' | 'develop'
   model: 'quick' | 'balanced' | 'strong'
 }
 
 export const AGENT_PROFILE_TEMPLATES: readonly AgentProfileTemplate[] = localized(() => [
-  { id: 'explorer', name: t('AgentTemplates.explorerName'), description: t('AgentTemplates.explorerDescription'), instructions: t('AgentTemplates.explorerInstructions'), example: t('AgentTemplates.explorerExample'), capability: 'readOnly', model: 'quick' },
-  { id: 'reviewer', name: t('AgentTemplates.reviewerName'), description: t('AgentTemplates.reviewerDescription'), instructions: t('AgentTemplates.reviewerInstructions'), example: t('AgentTemplates.reviewerExample'), capability: 'readOnly', model: 'strong' },
-  { id: 'debugger', name: t('AgentTemplates.debuggerName'), description: t('AgentTemplates.debuggerDescription'), instructions: t('AgentTemplates.debuggerInstructions'), example: t('AgentTemplates.debuggerExample'), capability: 'readOnly', model: 'strong' },
-  { id: 'tester', name: t('AgentTemplates.testerName'), description: t('AgentTemplates.testerDescription'), instructions: t('AgentTemplates.testerInstructions'), example: t('AgentTemplates.testerExample'), capability: 'develop', model: 'balanced' },
-  { id: 'planner', name: t('AgentTemplates.plannerName'), description: t('AgentTemplates.plannerDescription'), instructions: t('AgentTemplates.plannerInstructions'), example: t('AgentTemplates.plannerExample'), capability: 'readOnly', model: 'strong' }
+  { id: 'explorer', scene: 'develop', name: t('AgentTemplates.explorerName'), summary: t('AgentTemplates.explorerSummary'), description: t('AgentTemplates.explorerDescription'), instructions: t('AgentTemplates.explorerInstructions'), capability: 'readOnly', model: 'quick' },
+  { id: 'reviewer', scene: 'develop', name: t('AgentTemplates.reviewerName'), summary: t('AgentTemplates.reviewerSummary'), description: t('AgentTemplates.reviewerDescription'), instructions: t('AgentTemplates.reviewerInstructions'), capability: 'readOnly', model: 'strong' },
+  { id: 'debugger', scene: 'develop', name: t('AgentTemplates.debuggerName'), summary: t('AgentTemplates.debuggerSummary'), description: t('AgentTemplates.debuggerDescription'), instructions: t('AgentTemplates.debuggerInstructions'), capability: 'readOnly', model: 'strong' },
+  { id: 'tester', scene: 'develop', name: t('AgentTemplates.testerName'), summary: t('AgentTemplates.testerSummary'), description: t('AgentTemplates.testerDescription'), instructions: t('AgentTemplates.testerInstructions'), capability: 'develop', model: 'balanced' },
+  { id: 'planner', scene: 'develop', name: t('AgentTemplates.plannerName'), summary: t('AgentTemplates.plannerSummary'), description: t('AgentTemplates.plannerDescription'), instructions: t('AgentTemplates.plannerInstructions'), capability: 'readOnly', model: 'strong' },
+  { id: 'researcher', scene: 'writing', name: t('AgentTemplates.researcherName'), summary: t('AgentTemplates.researcherSummary'), description: t('AgentTemplates.researcherDescription'), instructions: t('AgentTemplates.researcherInstructions'), capability: 'readOnly', model: 'balanced' },
+  { id: 'polisher', scene: 'writing', name: t('AgentTemplates.polisherName'), summary: t('AgentTemplates.polisherSummary'), description: t('AgentTemplates.polisherDescription'), instructions: t('AgentTemplates.polisherInstructions'), capability: 'develop', model: 'balanced' },
+  { id: 'weekly', scene: 'daily', name: t('AgentTemplates.weeklyName'), summary: t('AgentTemplates.weeklySummary'), description: t('AgentTemplates.weeklyDescription'), instructions: t('AgentTemplates.weeklyInstructions'), capability: 'readOnly', model: 'quick' },
+  { id: 'prSummary', scene: 'daily', name: t('AgentTemplates.prSummaryName'), summary: t('AgentTemplates.prSummarySummary'), description: t('AgentTemplates.prSummaryDescription'), instructions: t('AgentTemplates.prSummaryInstructions'), capability: 'readOnly', model: 'balanced' }
 ])
+
+export type AgentProfileTemplateTab = 'all' | AgentProfileTemplateScene
+
+export function templatesIn(tab: AgentProfileTemplateTab, templates: readonly AgentProfileTemplate[] = AGENT_PROFILE_TEMPLATES): AgentProfileTemplate[] {
+  return templates.filter((template) => tab === 'all' || template.scene === tab)
+}
+
+// The agent a new profile starts on: the first one here that can do its work, read-only by default.
+export function startingAgent(installed: readonly AgentKind[], capability: 'readOnly' | 'develop' = 'readOnly'): AgentKind {
+  return installed.find((kind) => capability !== 'readOnly' || agentSupportsReadOnly(kind)) ?? installed[0] ?? AGENT_KINDS[0]
+}
 
 // Templates stay presentation data until the user saves an independent copy.
 export function agentProfileTemplateSeed(template: AgentProfileTemplate, installed: readonly AgentKind[]): AgentProfileFields {
-  const agent = installed.find((kind) => template.capability !== 'readOnly' || agentSupportsReadOnly(kind)) ?? installed[0] ?? AGENT_KINDS[0]
   return {
     name: template.name,
     description: template.description,
     instructions: [template.instructions, t('AgentTemplates.contextInstructions'), ...(template.capability === 'readOnly' ? [t('AgentTemplates.readOnlyInstructions')] : []), t('AgentTemplates.outputInstructions')].join('\n\n'),
-    agent, capability: template.capability, model: null, effort: null, modelProvider: null,
+    agent: startingAgent(installed, template.capability), capability: template.capability, model: null, effort: null, modelProvider: null,
     skills: [], mcpServers: [], callableProfiles: []
   }
 }

@@ -174,7 +174,7 @@ export function BranchStatus({ target, updatedAt }: { target: BranchTarget; upda
         className="project-branch branch-chip"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t('BranchStatus.primaryProjectViewGitStatus', { value1: projectName(head.path), value2: headLabel(head), value3: dirty ? t('BranchStatus.withUncommittedChanges') : '' })}
+        aria-label={t('BranchStatus.primaryProjectViewGitStatus', { value1: projectName(head.path), value2: headLabel(head), dirty: dirty ? 'yes' : 'no' })}
         data-dirty={dirty || undefined}
         onClick={() => {
           if (!open) setOpened((count) => count + 1)

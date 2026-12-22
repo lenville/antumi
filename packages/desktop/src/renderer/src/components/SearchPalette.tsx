@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { ConversationSearchHit, ProjectFileMatch } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
+import { allCommands, commandKey, PLUGIN_COMMANDS_FEATURE, runPluginCommand, usePluginCommandRuns } from '../plugin-command-run'
 import { closeSearch, selectConversation, selectDiscussion, selectTask, useCore, useFilesScope } from '../core-store'
 import { revealFilesFolder, showResolvedFile } from '../file-actions'
 import { requestChatFind } from '../chat-find-requests'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { t } from '../i18n'
-import { agentEntries, conversationEntries, discussionEntries, matchScore, recentEntries, searchSections, SEARCH_CATEGORIES, taskEntries, type SearchCategory, type SearchEntry, type SearchKind, type SearchSection } from '../search-palette'
+import { agentEntries, commandEntries, conversationEntries, discussionEntries, matchScore, recentEntries, searchCategories, searchSections, taskEntries, type SearchCategory, type SearchEntry, type SearchKind, type SearchSection } from '../search-palette'
 import { openAgentProfile } from './AgentProfiles'
 import { FileTypeIcon } from './FileTypeIcon'
 import { AgentAvatar, ProfileAvatar } from './AgentAvatar'
-import { AgentIcon, BoardIcon, GroupChatIcon, SearchIcon } from './icons'
+import { AgentIcon, BoardIcon, GroupChatIcon, PlugIcon, SearchIcon } from './icons'
 import { projectName } from './ProjectPicker'
 import './search-palette.css'
 
@@ -18,7 +19,7 @@ const FILE_DELAY_MS = 120
 const MESSAGE_DELAY_MS = 200
 
 const CATEGORY_LABEL = {
-  all: 'SearchPalette.all', conversations: 'SearchPalette.conversations', tasks: 'SearchPalette.tasks', agents: 'SearchPalette.agents', files: 'SearchPalette.files'
+  all: 'SearchPalette.all', conversations: 'SearchPalette.conversations', tasks: 'SearchPalette.tasks', agents: 'SearchPalette.agents', files: 'SearchPalette.files', commands: 'SearchPalette.commands'
 } as const satisfies Record<SearchCategory, string>
 
 // Where a file sits under its project; empty at the top level, where the name says it all.
@@ -73,6 +74,11 @@ export function SearchPalette({ initial }: { initial: SearchCategory }) {
   const discussions = useCore((s) => s.discussions)
   const tasks = useCore((s) => s.tasks)
   const profiles = useCore((s) => s.agentProfiles)
+  const plugins = useCore((s) => s.plugins)
+  const commandsOn = useCore((s) => s.rpc?.features.includes(PLUGIN_COMMANDS_FEATURE) ?? false)
+  const running = usePluginCommandRuns((s) => s.running)
+  const commands = useMemo(() => allCommands(plugins, commandsOn), [plugins, commandsOn])
+  const categories = searchCategories(commands.length > 0)
   const scope = useFilesScope()
   const dark = useSyncExternalStore(onThemeChange, isDarkTheme, () => false)
   const roots = scope?.roots ?? []
@@ -99,12 +105,13 @@ export function SearchPalette({ initial }: { initial: SearchCategory }) {
       detail: folderOf(match.relative) || null, at: -index, score: needle ? Math.max(1, matchScore(match.path.split(/[\\/]/).at(-1) ?? '', needle)) : 1
     }))
     const entries = needle
-      ? [...conversationEntries(Object.values(conversations), needle, snippets, conversationProject), ...discussionEntries(Object.values(discussions), needle, conversationProject), ...taskEntries(Object.values(tasks), needle, taskProject), ...agentEntries(Object.values(profiles), needle), ...fileEntries]
+      ? [...conversationEntries(Object.values(conversations), needle, snippets, conversationProject), ...discussionEntries(Object.values(discussions), needle, conversationProject), ...taskEntries(Object.values(tasks), needle, taskProject), ...agentEntries(Object.values(profiles), needle), ...fileEntries, ...commandEntries(commands, needle)]
       : category === 'files' ? fileEntries
+        : category === 'commands' ? commandEntries(commands, '')
         : category === 'conversations' || category === 'tasks' ? recentEntries(Object.values(conversations), Object.values(tasks), { conversation: conversationProject, task: taskProject }, Object.values(discussions)).filter((entry) => entry.kind === category)
           : category === 'agents' ? agentEntries(Object.values(profiles), '') : []
     return searchSections(entries, category)
-  }, [needle, category, conversations, discussions, tasks, profiles, snippets, files])
+  }, [needle, category, conversations, discussions, tasks, profiles, snippets, files, commands])
 
   const rows = sections.flatMap((section) => section.entries)
   const recent = !needle && category === 'all'
@@ -121,6 +128,13 @@ export function SearchPalette({ initial }: { initial: SearchCategory }) {
 
   const choose = (entry: SearchEntry | undefined) => {
     if (!entry) return
+    if (entry.command) {
+      // Stays up while it runs, as the row says; the result is told once it is done.
+      const { pluginId, id } = entry.command
+      if (running[commandKey(pluginId, id)]) return
+      void runPluginCommand({ pluginId, command: id, title: entry.title }).finally(closeSearch)
+      return
+    }
     closeSearch()
     if (entry.discussion) selectDiscussion(entry.id)
     else if (entry.kind === 'conversations') {
@@ -144,14 +158,15 @@ export function SearchPalette({ initial }: { initial: SearchCategory }) {
       const conversation = conversations[entry.id]
       return conversation?.profile ? <ProfileAvatar profile={conversation.profile} /> : <AgentIcon agent={conversation?.agent ?? null} />
     }
+    if (entry.kind === 'commands') return <PlugIcon />
     if (entry.kind === 'tasks') return <BoardIcon />
     if (entry.kind === 'agents') return <AgentAvatar id={entry.id} />
     return <FileTypeIcon path={entry.id} directory={entry.title.endsWith('/')} dark={dark} />
   }
 
   const moveCategory = (step: number) => {
-    const at = SEARCH_CATEGORIES.indexOf(category)
-    setCategory(SEARCH_CATEGORIES[(at + step + SEARCH_CATEGORIES.length) % SEARCH_CATEGORIES.length]!)
+    const at = categories.indexOf(category)
+    setCategory(categories[(at + step + categories.length) % categories.length]!)
   }
 
   let index = -1
@@ -191,7 +206,7 @@ export function SearchPalette({ initial }: { initial: SearchCategory }) {
       />
     </label>
     <div className="search-palette-tabs" role="tablist" aria-label={t('SearchPalette.label')}>
-      {SEARCH_CATEGORIES.map((each) => <button key={each} type="button" role="tab" aria-selected={each === category} className="search-palette-tab"
+      {categories.map((each) => <button key={each} type="button" role="tab" aria-selected={each === category} className="search-palette-tab"
         onMouseDown={(event) => event.preventDefault()} onClick={() => setCategory(each)}>{t(CATEGORY_LABEL[each])}</button>)}
     </div>
     <div ref={list} id="search-palette-list" className="search-palette-list" role="listbox" aria-label={t('SearchPalette.label')}>
@@ -208,6 +223,7 @@ export function SearchPalette({ initial }: { initial: SearchCategory }) {
             }} onClick={() => choose(entry)}>
             <span className="search-palette-icon">{icon(entry)}</span>
             <span className="search-palette-title">{entry.title}</span>
+            {entry.command && running[commandKey(entry.command.pluginId, entry.command.id)] && <span className="search-palette-detail muted">{t('PluginCommands.runningShort')}</span>}
             {entry.detail && <span className="search-palette-detail muted" title={entry.detail}>{entry.detail}</span>}
           </div>
         })}

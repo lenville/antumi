@@ -19,4 +19,14 @@ describe('cleaning worktrees one by one', () => {
     expect([...done.failed]).toEqual([['/b', 'worktree-dirty'], ['/c', 'worktree-failed']])
     expect(done.total).toBe(3)
   })
+
+  it('keeps a branch outcome distinct from successful folder removal', async () => {
+    const result = await cleanOneByOne(['/a'], async (path) => [{
+      path, removed: true, reason: null,
+      branch: { name: 'work', deleted: false, reason: 'not-merged', base: 'release' }
+    }])
+    expect([...result.removed]).toEqual(['/a'])
+    expect(result.failed.size).toBe(0)
+    expect(result.branches?.get('/a')).toEqual({ name: 'work', deleted: false, reason: 'not-merged', base: 'release' })
+  })
 })

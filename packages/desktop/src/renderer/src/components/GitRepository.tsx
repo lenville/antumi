@@ -1,5 +1,5 @@
 import { SupportActions } from './ContactAuthor'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react'
 import type { GitAction, GitBranch, GitCommit, GitComparison, GitDetail, GitHistory, GitResult, GitStatus, GitTag, GitTarget } from '@antumi/protocol'
 import { checkGitOperation, gitTargetKey, RpcError, trackedBranch } from '@antumi/protocol'
@@ -118,7 +118,7 @@ export function GitRepository({ target, updatedAt = 0, refresh = 0 }: { target: 
   // The dialog is gone by then: the agent writes the message, and the commit follows behind it.
   const commitWritten = async (push: boolean) => {
     const done = await commitWithWrittenMessage(target, async (message) => (await run({ kind: 'commit', message, push })) || null)
-    if (done) setNote({ message: t('GitInspector.committed', { value1: commitSubject(done.message), value2: push ? t('GitInspector.andPushed') : '' }) })
+    if (done) setNote({ message: t('GitInspector.committed', { value1: commitSubject(done.message), pushed: push ? 'yes' : 'no' }) })
   }
   const updateSupported = rpc?.features.includes('git-update') ?? false
   // As IntelliJ's Update: the branch checked out asks how once it has diverged; any other just fast-forwards.
@@ -275,7 +275,7 @@ export function GitRepository({ target, updatedAt = 0, refresh = 0 }: { target: 
         </div>
         <div className="git-details">
           <button className="button git-detail-back" onClick={() => setDetailView(false)}>{t('GitInspector.backToHistory')}</button>
-          {comparison ? <Comparison key={comparison} target={target} gitRef={comparison} what={status.tags?.some((entry) => entry.ref === comparison) ? t('GitPage.tags') : status.branches.some((entry) => entry.ref === comparison) ? t('GitInspector.branches_1030') : t('GitInspector.commit')} direct={direct} setDirect={setDirect} refreshKey={refreshKey} retry={retry} />
+          {comparison ? <Comparison key={comparison} target={target} gitRef={comparison} kind={status.tags?.some((entry) => entry.ref === comparison) ? 'tag' : status.branches.some((entry) => entry.ref === comparison) ? 'branch' : 'commit'} direct={direct} setDirect={setDirect} refreshKey={refreshKey} retry={retry} />
             : selectedCommit ? <CommitDetail key={selectedCommit} target={target} sha={selectedCommit} refreshKey={refreshKey} retry={retry} /> : <p className="git-message muted">{t('GitInspector.selectACommitToViewItsMessageFiles')}</p>}
         </div>
       </GitLayout>
@@ -336,11 +336,11 @@ function History({ target, gitRef, query, refreshKey, remotes, selected, pick, a
           event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); setMenu({ commit, at: { x: bounds.left, y: bounds.bottom } })
         }
       }}
-      title={`${commit.sha}\n${commit.subject}\n${commit.author} · ${new Date(commit.date).toLocaleString(getLocale())}`}>
+      title={`${commit.sha}\n${commit.subject}\n${commit.author} · ${new Date(commit.date).toLocaleString(getLanguage())}`}>
       {/* Each row as wide as its own lanes, as IDEA's log: a busy stretch does not push every subject right. */}
       <svg className="git-graph" width={Math.max(16, graph[index]?.width ?? 0)} height="32" aria-hidden="true">{graph[index]?.paths.map((path, i) => <path key={i} d={path.d} data-color={path.color} />)}<circle cx={8 + (graph[index]?.lane ?? 0) * 12} cy="16" r="3" data-color={graph[index]?.color} /></svg>
       <span className="git-commit-subject"><GitRefLabel refs={commitRefs(commit.refs, remotes)} />{commit.subject}</span>
-      <span className="git-commit-author muted" title={commit.author}>{commit.author}</span><time className="git-commit-date muted" dateTime={commit.date} title={new Date(commit.date).toLocaleString(getLocale())}>{new Date(commit.date).toLocaleDateString(getLocale())}</time>
+      <span className="git-commit-author muted" title={commit.author}>{commit.author}</span><time className="git-commit-date muted" dateTime={commit.date} title={new Date(commit.date).toLocaleString(getLanguage())}>{new Date(commit.date).toLocaleDateString(getLanguage())}</time>
     </button>)}
     {!busy && history?.commits.length === 0 && <p className="git-message muted">{t('GitInspector.noMatchingCommits')}</p>}
     {busy && <p className="git-message muted">{t('GitInspector.loadingHistory')}</p>}
@@ -401,7 +401,7 @@ function CommitDetail({ target, sha, refreshKey, retry }: { target: GitTarget; s
   const detailNavigation = file ? createDiffFileNavigation(detailFiles, detailFiles.indexOf(file), setFile) : null
   return <ReadState error={result?.error ?? null} retry={retry}>
     {!detail ? <p className="git-message muted">{t('GitInspector.loadingCommit')}</p> : <>
-      <div className="git-detail-meta"><CopyButton text={sha} label={t('GitInspector.copyFullSha')}><span className="mono">{sha.slice(0, 8)}</span></CopyButton><span>{detail.commit.author}</span><time>{new Date(detail.commit.date).toLocaleString(getLocale())}</time></div>
+      <div className="git-detail-meta"><CopyButton text={sha} label={t('GitInspector.copyFullSha')}><span className="mono">{sha.slice(0, 8)}</span></CopyButton><span>{detail.commit.author}</span><time>{new Date(detail.commit.date).toLocaleString(getLanguage())}</time></div>
       <CommitMessage message={detail.message} />
       <CommitBranches target={target} sha={sha} refreshKey={refreshKey} />
       {detail.commit.parents.length > 1 && <div className="git-parent">{tr('GitInspector.compareParentCommit', { value1: <ChatPicker label={t('GitInspector.compareParentCommit_1053')} value={detail.parent ?? ''} placeholder={t('GitInspector.parent1')} placement="below"
@@ -418,7 +418,7 @@ function CommitFiles({ files, select }: { files: GitDetail['files']; select: (fi
   return <div className="git-commit-files">{folders.map(([folder, entries]) => folder ? <details key={folder} open><summary title={folder}>{folder} · {entries.length}</summary><FileList files={entries} onOpen={select} /></details> : <FileList key="root" files={entries} onOpen={select} />)}{!files.length && <p className="git-message muted">{t('GitInspector.noFileChanges')}</p>}</div>
 }
 
-function Comparison({ target, gitRef, what, direct, setDirect, refreshKey, retry }: { target: GitTarget; gitRef: string; what: string; direct: boolean; setDirect: (value: boolean) => void; refreshKey: string; retry: () => void }) {
+function Comparison({ target, gitRef, kind, direct, setDirect, refreshKey, retry }: { target: GitTarget; gitRef: string; kind: 'tag' | 'branch' | 'commit'; direct: boolean; setDirect: (value: boolean) => void; refreshKey: string; retry: () => void }) {
   const rpc = useCore((s) => s.rpc)
   const [file, setFile] = useState<string | null>(null)
   const key = `${gitRef}:${direct}:${refreshKey}`
@@ -429,13 +429,14 @@ function Comparison({ target, gitRef, what, direct, setDirect, refreshKey, retry
   const comparison = result?.data
   const comparisonFiles = comparison ? orderedCommitFiles(comparison.files) : []
   const comparisonNavigation = file ? createDiffFileNavigation(comparisonFiles, comparisonFiles.indexOf(file), setFile) : null
+  const range = comparison && <span className="mono">{comparison.base.slice(0, 8)} → {comparison.target.slice(0, 8)}</span>
   return <>
     <label className="git-parent">{tr('GitInspector.compareEndpointsDirectly', { value1: <input type="checkbox" checked={direct} onChange={(event) => { setDirect(event.target.checked); setFile(null) }} /> })}</label>
     <ReadState error={result?.error ?? null} retry={retry}>
       {!comparison ? <p className="git-message muted">{t('GitInspector.comparing')}</p> : <>
-        <p className="git-message">{tr('GitInspector.currentBranchHasUniqueCommitsSelectedHasUnique', { value1: comparison.ahead, what: what, value3: comparison.behind })}</p>
-        <p className="git-message muted">{direct ? t('GitInspector.bothEndpoints') : t('GitInspector.commonAncestorToSelected', { what: what })}：<span className="mono">{comparison.base.slice(0, 8)} → {comparison.target.slice(0, 8)}</span></p>
-        <div className="git-comparison-commits">{comparison.commits.map((commit) => <div key={commit.sha}><span className="git-branch-badge">{commit.side === 'current' ? t('GitInspector.currentBranch') : t('GitInspector.selected', { what: what })}</span> <span className="mono muted">{commit.sha.slice(0, 8)}</span> {commit.subject}</div>)}{comparison.commits.length >= 100 && <p className="muted">{t('GitInspector.onlyTheFirst100CommitsAreShownOpen')}</p>}</div>
+        <p className="git-message">{t('GitInspector.currentBranchHasUniqueCommitsSelectedHasUnique', { value1: comparison.ahead, kind, value3: comparison.behind })}</p>
+        <p className="git-message muted">{direct ? tr('GitInspector.bothEndpoints', { range }) : tr('GitInspector.commonAncestorToSelected', { kind, range })}</p>
+        <div className="git-comparison-commits">{comparison.commits.map((commit) => <div key={commit.sha}><span className="git-branch-badge">{commit.side === 'current' ? t('GitInspector.currentBranch') : t('GitInspector.selected', { kind })}</span> <span className="mono muted">{commit.sha.slice(0, 8)}</span> {commit.subject}</div>)}{comparison.commits.length >= 100 && <p className="muted">{t('GitInspector.onlyTheFirst100CommitsAreShownOpen')}</p>}</div>
         <CommitFiles files={comparison.files} select={setFile} />
         {file && rpc && <FileDiffView file={file} loadKey={`${key}:${file}`} commentKey={`git:${gitTargetKey(target)}\0${target.project}\0${comparison.base}..${comparison.target}\0${file}`} load={() => rpc.call('git.diff', { ...target, sha: comparison.target, base: comparison.base, file })} onBack={() => setFile(null)} navigation={comparisonNavigation} />}
       </>}

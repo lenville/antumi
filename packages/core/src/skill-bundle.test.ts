@@ -1,9 +1,10 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkillRepo } from '@antumi/protocol'
-import { buildBundle, bundleKey, removeBundlesOf, type SkillMaterializer } from './skill-bundle'
+import { Rejection } from './rejection'
+import { buildBundle, bundleKey, removeBundlesOf, skippedSkillsNotice, type SkillMaterializer } from './skill-bundle'
 
 const COMMIT_A = 'a'.repeat(40)
 const COMMIT_B = 'b'.repeat(40)
@@ -32,23 +33,24 @@ describe('buildBundle', () => {
     }
   }
 
-  const materialize: SkillMaterializer = async (repo, skill, targets) => {
-    const source = path.join(root, 'repos', repo.id, skill.dir)
-    for (const target of targets) cpSync(source, target, { recursive: true })
+  const materialize: SkillMaterializer = async (repo, skill, target) => {
+    if (skill.name.startsWith('huge')) throw new Rejection('skills-too-large', '技能文件过大')
+    cpSync(path.join(root, 'repos', repo.id, skill.dir), target, { recursive: true })
   }
 
   beforeEach(() => { root = mkdtempSync(path.join(os.tmpdir(), 'antumi-bundle-')) })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-  it('copies the chosen skills twice over, as a plugin and as an agents folder, under one manifest', async () => {
+  it('writes the chosen skills once, as a plugin, and links them as an agents folder, under one manifest', async () => {
     place('r', 'notes', { 'SKILL.md': '---\nname: notes\n---\n', 'scripts/run.sh': 'echo' })
     place('r', 'other')
     const bundle = await buildBundle(root, [repo('r', COMMIT_A, ['notes', 'other'])], [{ repo: 'r', skill: 'notes' }], materialize)
-    expect(bundle).toEqual({ dir: path.join(root, 'bundles', bundleKey([{ repo: 'r', commit: COMMIT_A, skill: 'notes' }])), skills: [{ repo: 'r', skill: 'notes' }], missing: [] })
+    expect(bundle).toEqual({ dir: path.join(root, 'bundles', bundleKey([{ repo: 'r', commit: COMMIT_A, skill: 'notes' }])), skills: [{ repo: 'r', skill: 'notes' }], missing: [], skipped: [] })
     expect(readFileSync(path.join(bundle!.dir, 'skills', 'notes', 'scripts', 'run.sh'), 'utf8')).toBe('echo')
     expect(readFileSync(path.join(bundle!.dir, '.agents', 'skills', 'notes', 'SKILL.md'), 'utf8')).toContain('name: notes')
     expect(JSON.parse(readFileSync(path.join(bundle!.dir, '.claude-plugin', 'plugin.json'), 'utf8'))).toEqual({ name: 'antumi-skills', version: '1.0.0' })
     expect(existsSync(path.join(bundle!.dir, 'skills', 'other'))).toBe(false)
+    expect(statSync(path.join(bundle!.dir, '.agents', 'skills', 'notes', 'SKILL.md')).ino).toBe(statSync(path.join(bundle!.dir, 'skills', 'notes', 'SKILL.md')).ino)
     expect(readdirSync(path.join(root, 'bundles'))).toEqual([path.basename(bundle!.dir)])
   })
 
@@ -68,6 +70,35 @@ describe('buildBundle', () => {
     const bundle = await buildBundle(root, [repo('r', COMMIT_A, ['notes', 'broken'])], [{ repo: 'r', skill: 'notes' }, { repo: 'r', skill: 'broken' }, { repo: 'gone', skill: 'x' }], materialize)
     expect(bundle).toMatchObject({ skills: [{ repo: 'r', skill: 'notes' }], missing: [{ repo: 'r', skill: 'broken' }, { repo: 'gone', skill: 'x' }] })
     expect(await buildBundle(root, [repo('r', COMMIT_A, ['notes'])], [{ repo: 'gone', skill: 'x' }], materialize)).toBeNull()
+  })
+
+  it('leaves out a skill it cannot write and still gives the others, remembering why', async () => {
+    place('r', 'notes')
+    place('r', 'huge-assets')
+    const repos = [repo('r', COMMIT_A, ['notes', 'huge-assets'])]
+    const refs = [{ repo: 'r', skill: 'huge-assets' }, { repo: 'r', skill: 'notes' }]
+    const bundle = await buildBundle(root, repos, refs, materialize)
+    expect(bundle).toMatchObject({ skills: [{ repo: 'r', skill: 'notes' }], skipped: [{ repo: 'r', skill: 'huge-assets', reason: 'skills-too-large' }] })
+    expect(existsSync(path.join(bundle!.dir, 'skills', 'notes', 'SKILL.md'))).toBe(true)
+    expect(existsSync(path.join(bundle!.dir, 'skills', 'huge-assets'))).toBe(false)
+    const again = vi.fn(materialize)
+    expect(await buildBundle(root, repos, refs, again)).toEqual(bundle)
+    expect(again).not.toHaveBeenCalled()
+  })
+
+  it('writes an empty bundle when every skill is left out, so the next start does not retry', async () => {
+    place('r', 'huge-assets')
+    const bundle = await buildBundle(root, [repo('r', COMMIT_A, ['huge-assets'])], [{ repo: 'r', skill: 'huge-assets' }], materialize)
+    expect(bundle).toMatchObject({ skills: [], skipped: [{ skill: 'huge-assets' }] })
+    expect(readdirSync(path.join(bundle!.dir, 'skills'))).toEqual([])
+    expect(readdirSync(path.join(bundle!.dir, '.agents', 'skills'))).toEqual([])
+  })
+
+  it('still fails on an error that is not the skill\'s own', async () => {
+    place('r', 'notes')
+    const broken: SkillMaterializer = async () => { throw new Error('disk full') }
+    await expect(buildBundle(root, [repo('r', COMMIT_A, ['notes'])], [{ repo: 'r', skill: 'notes' }], broken)).rejects.toThrow('disk full')
+    expect(existsSync(path.join(root, 'bundles')) ? readdirSync(path.join(root, 'bundles')) : []).toEqual([])
   })
 
   it('refuses two skills of one name', async () => {
@@ -106,5 +137,15 @@ describe('buildBundle', () => {
     await removeBundlesOf(root, 'r')
     expect(existsSync(mixed!.dir)).toBe(false)
     expect(existsSync(alone!.dir)).toBe(true)
+  })
+})
+
+describe('skippedSkillsNotice', () => {
+  it('names the skills left out by reason, and says nothing for none', () => {
+    expect(skippedSkillsNotice([], 'Claude Code')).toBeNull()
+    const text = skippedSkillsNotice([{ repo: 'r', skill: 'a', reason: 'skills-too-large' }, { repo: 'r', skill: 'b', reason: 'skills-too-large' }, { repo: 'r', skill: 'c', reason: 'skills-corrupt' }], 'Claude Code')
+    expect(text).toContain('技能 a、b 超过 32 MiB')
+    expect(text).toContain('技能 c 读不出来')
+    expect(text).toContain('没有交给 Claude Code')
   })
 })

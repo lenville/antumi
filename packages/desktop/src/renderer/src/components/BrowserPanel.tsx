@@ -4,6 +4,7 @@ import type { BrowserTab, BrowserViewport } from '@antumi/protocol'
 import { openUserBrowserTab, selectBrowserTab, useConversationAgents, useConversationNames, useConversationProfiles } from '../browser-state'
 import { perform, useCore } from '../core-store'
 import { canShowNativeBrowser, onBrowserFocused, reportBrowserBounds, showNativeBrowserTab } from '../desktop-bridge'
+import { useBrowserBackdrop } from '../browser-occlusion'
 import { BookmarksButton, BookmarkStar } from './BrowserBookmarks'
 import { ProfileAvatar } from './AgentAvatar'
 import { ChatPicker } from './ChatPicker'
@@ -166,8 +167,10 @@ function NativeStage({ tab }: { tab: BrowserTab }) {
       for (const name of WAKE_EVENTS) window.removeEventListener(name, wake, { capture: true })
     }
   }, [held])
+  const backdrop = useBrowserBackdrop(tab.id)
   return (
     <div ref={stage} className="browser-stage" data-held={held ? '' : undefined}>
+      {backdrop && <img className="browser-stage-backdrop" src={backdrop} alt="" aria-hidden="true" />}
       {!canShowNativeBrowser() && <span className="browser-stage-note">{t('BrowserPanel.pagesAreDisplayedInTheAntumiApp')}</span>}
       {held && frame && <div className="browser-stage-frame" style={{ width: frame.width, height: frame.height }} />}
     </div>

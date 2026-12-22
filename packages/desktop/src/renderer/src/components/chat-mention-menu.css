@@ -37,6 +37,7 @@
 .chat-mention-tabs button:hover { background: var(--fill); color: var(--text); }
 .chat-mention-tabs button[aria-selected='true'] { background: var(--accent-bg); color: var(--text); }
 .chat-mention-tabs button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.chat-mention-tab-owner { max-width: 7em; overflow: hidden; text-overflow: ellipsis; margin-left: -2px; color: var(--text-3); font-size: var(--chat-font-small); }
 .chat-mention-count {
   min-width: 16px;
   padding: 0 4px;

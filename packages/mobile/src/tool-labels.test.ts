@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, agentDescriptor, shouldShowTurnPerformance, type ChatItem } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, agentDescriptor, antigravityProviderError, shouldShowTurnPerformance, type ChatItem } from '@antumi/protocol'
 import { readableNotice, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from './chat-text'
-import { fill, strings } from './i18n'
+import { fill, locale, strings } from './i18n'
 import { runSummary, toolDetail, toolLabel } from './tool-labels'
 
 // In whichever language the test machine runs: the words come from strings, the logic is checked.
@@ -12,6 +12,7 @@ describe('naming tool calls as the computer does', () => {
     expect(toolLabel('fileChange')).toBe(strings.toolNames.modifyFiles)
     expect(toolLabel(`mcp__antumi__${MANAGEMENT_TOOLS.profileList}`)).toBe(strings.antumiTools.profileList)
     expect(toolLabel(`mcp__antumi__${AGENT_CALL_TOOLS.dispatch}`)).toBe(strings.antumiTools.agentDispatch)
+    expect(toolLabel(`mcp__antumi__${SQUAD_TOOL_NAMES.steer}`)).toBe(strings.antumiTools.squadSteer)
     expect(toolLabel(`mcp__antumi__${SQUAD_TOOL_NAMES.roster}`)).toBe(strings.antumiTools.squadRoster)
     expect(toolLabel(`mcp__antumi__${PULL_REQUEST_TOOLS.create}`)).toBe(strings.antumiTools.pullRequestCreate)
     expect(toolLabel('mcp__antumi__browser_navigate')).toBe(strings.browserTools.navigate)
@@ -59,6 +60,8 @@ describe('the chat’s own lines', () => {
 
   it('reads Claude’s epoch reset time as a clock time', () => {
     expect(readableNotice('Claude AI usage limit reached|1700000000')).not.toContain('1700000000')
+    expect(readableNotice('Agent execution error: trajectory converted to zero chat messages'))
+      .toBe(antigravityProviderError('Agent execution error: trajectory converted to zero chat messages', locale === 'zh' ? 'zh-CN' : 'en')?.summary)
     expect(readableNotice('plain words')).toBe('plain words')
   })
 
@@ -92,7 +95,7 @@ describe('the chat’s own lines', () => {
     expect(turnPerformanceText(codexMulti, codexCap)).toBe(fill(strings.turnTps, { value: speedWithCoverage }))
     expect(turnMetricValues(codexMulti, codexCap)).toEqual([{ metric: 'tps', value: speedWithCoverage }])
     expect(turnRequestLines(codexMulti, codexCap)).toEqual([
-      `${fill(strings.turnRequestItem, { index: 1 })} · ${strings.tpsToolOnly} · ${fill(strings.requestOutputTokens, { count: 20 })}`,
+      `${fill(strings.turnRequestItem, { index: 1 })} · ${fill(strings.requestOutputTokens, { count: 20 })}`,
       `${fill(strings.turnRequestItem, { index: 2 })} · ${fill(strings.turnTps, { value: '84.0 tokens/s' })} · ${fill(strings.requestOutputTokens, { count: 104 })}`
     ])
 
@@ -109,7 +112,7 @@ describe('the chat’s own lines', () => {
     ].join(' · '))
     expect(turnMetricValues(claudeMulti, claudeCap)).toEqual([{ metric: 'ttfb', value: '650 ms' }, { metric: 'tps', value: speedWithCoverage }])
     expect(turnRequestLines(claudeMulti, claudeCap)).toEqual([
-      `${fill(strings.turnRequestItem, { index: 1 })} · ${fill(strings.turnTtfb, { value: strings.noMetricData })} · ${fill(strings.turnTps, { value: strings.noTpsData })}`,
+      fill(strings.turnRequestItem, { index: 1 }),
       `${fill(strings.turnRequestItem, { index: 2 })} · ${fill(strings.turnTtfb, { value: '650 ms' })} · ${fill(strings.turnTps, { value: '84.0 tokens/s' })}`
     ])
   })

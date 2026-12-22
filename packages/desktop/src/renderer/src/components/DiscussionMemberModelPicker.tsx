@@ -1,8 +1,7 @@
-import type { ChatCatalog, ChatModel, ModelProvider } from '@antumi/protocol'
-import { resolveModel } from '../agent-models'
+import type { AgentKind, ChatCatalog, ChatModel, ModelProvider } from '@antumi/protocol'
+import { resolveEffectiveModelChoice, resolveModel, type ModelChoice } from '../agent-models'
 import { t } from '../i18n'
-import { effortLabel } from './ChatOptionsBar'
-import { ChatModelPicker, ChatPicker, modelMeta, type ModelOption } from './ChatPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 
 export type MemberModelTarget = {
   modelProvider?: string
@@ -37,7 +36,8 @@ export function resolveMemberModelState({
   effort,
   modelProvider,
   provider,
-  providersSupported
+  providersSupported,
+  defaultSelection
 }: {
   catalog: ChatCatalog | null | undefined
   model?: string
@@ -45,6 +45,7 @@ export function resolveMemberModelState({
   modelProvider?: string
   provider: ModelProvider | null
   providersSupported: boolean
+  defaultSelection?: ModelChoice
 }): MemberModelState {
   const savedModel = model?.trim() || null
   if (providersSupported && Boolean(modelProvider) && !provider) {
@@ -56,14 +57,18 @@ export function resolveMemberModelState({
   if (catalog === null || catalog.models.length === 0) {
     return { kind: 'catalog-unavailable', savedModel }
   }
-  const { defaultModel, modelId, effort: resolvedEffort } = resolveModel(catalog, {
-    model: savedModel ?? undefined,
-    effort
-  })
-  if (savedModel && modelId === undefined) {
-    return { kind: 'model-unavailable', savedModel, defaultModel, catalog }
+  if (savedModel) {
+    const explicit = resolveModel(catalog, { model: savedModel, effort })
+    if (explicit.modelId === undefined) {
+      return { kind: 'model-unavailable', savedModel, defaultModel: explicit.defaultModel, catalog }
+    }
+    return { kind: 'ready', savedModel, defaultModel: explicit.defaultModel, modelId: explicit.modelId, effort: explicit.effort, catalog }
   }
-  return { kind: 'ready', savedModel, defaultModel, modelId, effort: resolvedEffort, catalog }
+  const { defaultModel, modelId, effort: resolvedEffort } = resolveModel(
+    catalog,
+    resolveEffectiveModelChoice({ effort }, defaultSelection)
+  )
+  return { kind: 'ready', savedModel: null, defaultModel, modelId, effort: resolvedEffort, catalog }
 }
 
 export function applyMemberModelChoice<T extends MemberModelTarget>(
@@ -83,32 +88,45 @@ export function applyMemberModelChoice<T extends MemberModelTarget>(
   }
 }
 
-function toModelOptions(catalog: ChatCatalog): ModelOption[] {
-  return catalog.models.map((each) => ({
-    value: each.id,
-    label: each.label,
-    description: each.description,
-    suffix: modelMeta(each),
-    efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) }))
-  }))
+// What a member's saved model is, said on the field: why it cannot be picked again, if it cannot.
+function savedModelNote(state: MemberModelState): { description: string; title: string; warn?: boolean } | null {
+  if (state.kind === 'provider-unavailable') return { description: t('ProviderPicker.unavailable'), title: t('ProviderPicker.unavailableHint'), warn: true }
+  if (state.kind === 'catalog-unavailable') return { description: t('DiscussionPresets.modelUnverified'), title: t('DiscussionPresets.modelUnverifiedHint'), warn: true }
+  if (state.kind === 'model-unavailable') return { description: t('DiscussionPresets.modelUnavailable'), title: t('DiscussionPresets.modelUnavailableHint'), warn: true }
+  if (state.kind === 'loading') return { description: t('AgentModelPicker.loadingModels'), title: t('AgentModelPicker.loadingModels') }
+  return null
 }
 
+// A member's provider, model and effort as one field. Its saved model stays shown, and marked when
+// its provider is gone, the list cannot be read or the model is retired, until another is picked.
 export function DiscussionMemberModelPicker<T extends MemberModelTarget>({
+  agent,
   member,
   catalog,
   provider,
   providersSupported,
+  defaultSelection,
   disabled = false,
   placement,
-  onChange
+  onChange,
+  onProvider,
+  agents,
+  onAgent
 }: {
+  agent: AgentKind
+  // The agents a member may be, picked here too when given.
+  agents?: readonly AgentKind[]
+  onAgent?: (agent: AgentKind) => void
   member: T
   catalog: ChatCatalog | null | undefined
   provider: ModelProvider | null
   providersSupported: boolean
+  defaultSelection?: ModelChoice
   disabled?: boolean
   placement?: 'above' | 'below'
   onChange: (next: T) => void
+  // Absent, the provider is not the member's to pick here.
+  onProvider?: (modelProvider: string | null) => void
 }) {
   const state = resolveMemberModelState({
     catalog,
@@ -116,144 +134,23 @@ export function DiscussionMemberModelPicker<T extends MemberModelTarget>({
     effort: member.effort,
     modelProvider: member.modelProvider,
     provider,
-    providersSupported
+    providersSupported,
+    defaultSelection
   })
-
-  if (state.kind === 'provider-unavailable') {
-    if (state.savedModel) {
-      return (
-        <ChatPicker
-          label={t('AgentModelPicker.model')}
-          value={state.savedModel}
-          placeholder={state.savedModel}
-          tone="warning"
-          title={t('ProviderPicker.unavailableHint')}
-          placement={placement}
-          align="start"
-          disabled={disabled}
-          options={[
-            {
-              value: state.savedModel,
-              label: state.savedModel,
-              description: t('ProviderPicker.unavailable'),
-              disabled: true
-            },
-            { value: '', label: t('AgentModelPicker.agentDefaultModel') }
-          ]}
-          onChange={(value) => {
-            if (!value) onChange({ ...member, model: undefined, effort: undefined })
-          }}
-        />
-      )
-    }
-    return (
-      <ChatPicker
-        label={t('AgentModelPicker.model')}
-        value=""
-        placeholder={t('ProviderPicker.unavailable')}
-        title={t('ProviderPicker.unavailableHint')}
-        placement={placement}
-        align="start"
-        options={[]}
-        disabled
-        onChange={() => {}}
-      />
-    )
-  }
-
-  if (state.kind === 'loading') {
-    return (
-      <span className="chat-options-note muted" title={t('AgentModelPicker.loadingModels')}>
-        {state.savedModel ? `${state.savedModel} \u00b7 ${t('AgentModelPicker.loadingModels')}` : t('AgentModelPicker.loadingModels')}
-      </span>
-    )
-  }
-
-  if (state.kind === 'catalog-unavailable') {
-    if (state.savedModel) {
-      return (
-        <ChatPicker
-          label={t('AgentModelPicker.model')}
-          value={state.savedModel}
-          placeholder={state.savedModel}
-          tone="warning"
-          title={t('DiscussionPresets.modelUnverifiedHint')}
-          placement={placement}
-          align="start"
-          disabled={disabled}
-          options={[
-            {
-              value: state.savedModel,
-              label: state.savedModel,
-              description: t('DiscussionPresets.modelUnverified'),
-              disabled: true
-            },
-            { value: '', label: t('AgentModelPicker.agentDefaultModel') }
-          ]}
-          onChange={(value) => {
-            if (!value) onChange({ ...member, model: undefined, effort: undefined })
-          }}
-        />
-      )
-    }
-    return <span className="chat-options-note muted">{t('ChatPicker.defaultModel')}</span>
-  }
-
-  const catalogOptions = toModelOptions(state.catalog)
-
-  if (state.kind === 'model-unavailable') {
-    return (
-      <ChatModelPicker
-        align="start"
-        placement={placement}
-        tone="warning"
-        title={t('DiscussionPresets.modelUnavailableHint')}
-        disabled={disabled}
-        model={state.savedModel}
-        effort={null}
-        models={[
-          {
-            value: state.savedModel,
-            label: state.savedModel,
-            suffix: t('DiscussionPresets.modelUnavailable'),
-            description: t('DiscussionPresets.modelUnavailableHint'),
-            disabled: true,
-            efforts: []
-          },
-          {
-            value: '',
-            label: t('AgentModelPicker.agentDefaultModel'),
-            description: state.defaultModel?.label ?? t('ChatPicker.defaultModel'),
-            efforts: []
-          },
-          ...catalogOptions
-        ]}
-        onModel={(value) => onChange(applyMemberModelChoice(member, value, state.catalog))}
-        onEffort={(effort) => onChange({ ...member, effort })}
-      />
-    )
-  }
-
   return (
-    <ChatModelPicker
-      align="start"
+    <AgentRoutePicker
+      agent={agent}
+      agents={agents}
+      onAgent={onAgent}
+      catalog={catalog}
+      choice={{ model: state.savedModel ?? undefined, effort: member.effort }}
+      defaultSelection={defaultSelection}
+      modelProvider={providersSupported ? member.modelProvider ?? null : null}
+      onProvider={providersSupported ? onProvider : undefined}
+      unlistedNote={savedModelNote(state)}
       placement={placement}
       disabled={disabled}
-      model={state.modelId ?? state.defaultModel?.id ?? null}
-      effort={state.effort ?? null}
-      models={[
-        ...(state.savedModel
-          ? [{
-              value: '',
-              label: t('AgentModelPicker.agentDefaultModel'),
-              description: state.defaultModel?.label ?? t('ChatPicker.defaultModel'),
-              efforts: []
-            }]
-          : []),
-        ...catalogOptions
-      ]}
-      onModel={(value) => onChange(applyMemberModelChoice(member, value, state.catalog))}
-      onEffort={(effort) => onChange({ ...member, effort })}
+      onChange={(next) => onChange({ ...member, model: next.model, effort: next.effort })}
     />
   )
 }

@@ -2,26 +2,34 @@ import { mkdir, readdir, readFile, lstat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fromBuffer } from 'yauzl'
 import { prerelease, rcompare, satisfies, valid, validRange } from 'semver'
-import { PluginManifest, type PluginInstallSource } from '@antumi/protocol'
+import { createHash } from 'node:crypto'
+import { PLUGIN_MARKET_INDEX_URL, PluginManifest, type PluginIconImage, type PluginInstallSource } from '@antumi/protocol'
 import { z } from 'zod'
 import { networkFailure } from './network-failure'
 import { pluginEnvironment } from './plugin-process'
+import { packageEntry, packagePath } from './plugin-package-path'
+import { checkStyleFiles } from './plugin-style-files'
+import { readIconFile } from './plugin-icon-file'
+
+export { packagePath }
 
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_FILES = 2048
 
-export function packagePath(root: string, name: string): string {
-  if (!name || name.includes('\\') || name.includes(':') || name.startsWith('/') || name.split('/').some((part) => part === '..' || part === '.' || /[. ]$/.test(part))) throw new Error('插件包包含不安全的路径')
-  const resolved = path.resolve(root, name)
-  if (!resolved.startsWith(`${path.resolve(root)}${path.sep}`)) throw new Error('插件路径越界')
-  return resolved
-}
-
+// Text and images only. Skills carry the scripts and data an agent reads or runs (py, sh, ts, yaml,
+// toml, csv, xml), all plain text written without an executable bit; pets are json and webp.
 function allowedFile(name: string): boolean {
-  return /\.(?:m?js|cjs|json|md|txt|map|html|css|svg|png|jpe?g|webp|gif)$/i.test(name) || /^(?:LICENSE|NOTICE)$/i.test(path.basename(name))
+  return /\.(?:m?js|cjs|json|md|txt|map|html|css|svg|png|jpe?g|webp|gif|py|sh|ts|ya?ml|toml|csv|xml)$/i.test(name) || /^(?:LICENSE|NOTICE)$/i.test(path.basename(name))
 }
 
 export async function readManifest(root: string, antumiVersion: string): Promise<PluginManifest> {
+  return (await readPluginPackage(root, antumiVersion)).manifest
+}
+
+// The manifest checked against the package's files, with the logo its icon names as clients draw it.
+export type PluginPackage = { manifest: PluginManifest; icon?: PluginIconImage }
+
+export async function readPluginPackage(root: string, antumiVersion: string): Promise<PluginPackage> {
   const file = path.join(root, 'manifest.json')
   const info = await lstat(file)
   if (!info.isFile() || info.size > 128 * 1024) throw new Error('插件 manifest 无效或过大')
@@ -36,25 +44,36 @@ export async function readManifest(root: string, antumiVersion: string): Promise
     if (new Set(source.settings.map((field) => field.key)).size !== source.settings.length) throw new Error('插件重复声明了设置字段')
   }
   if (new Set(manifest.contributes.pages.map((page) => page.id)).size !== manifest.contributes.pages.length) throw new Error('插件重复声明了页面')
-  for (const page of manifest.contributes.pages) {
+  // A frame view's entry is held to a page's rules: its directory is what the frame is served.
+  const framed = [...manifest.contributes.pages, ...(manifest.contributes.views ?? []).flatMap((view) => view.entry ? [{ entry: view.entry }] : [])]
+  for (const page of framed) {
     const entry = packagePath(root, page.entry)
     if (!page.entry.endsWith('.html') || !page.entry.includes('/')) throw new Error('插件页面入口必须是子目录中的 HTML')
     // Everything in the entry's directory goes to the page, and the backend is not the page's to read.
-    if (manifest.entry.main.startsWith(`${path.posix.dirname(page.entry)}/`)) throw new Error('插件页面的目录不能包含插件入口')
-    let current = root
-    for (const part of page.entry.split('/')) {
-      current = path.join(current, part)
-      const info = await lstat(current).catch(() => null)
-      if (!info) throw new Error('找不到插件页面入口')
-      if (info.isSymbolicLink()) throw new Error('插件页面不允许符号链接')
-    }
+    if (manifest.entry?.main.startsWith(`${path.posix.dirname(page.entry)}/`)) throw new Error('插件页面的目录不能包含插件入口')
+    if (!(await packageEntry(root, page.entry))?.isFile()) throw new Error('找不到插件页面入口')
     if (!(await lstat(entry)).isFile()) throw new Error('找不到插件页面入口')
   }
+  const { skills = [], mcpServers = [], pets = [] } = manifest.contributes
+  for (const skill of skills) {
+    if (!(await packageEntry(root, skill.path))?.isDirectory() || !(await packageEntry(root, `${skill.path}/SKILL.md`))?.isFile()) throw new Error(`插件技能目录 ${skill.path} 里没有 SKILL.md`)
+  }
+  for (const server of mcpServers) {
+    if (!('main' in server)) continue
+    if (!/\.(?:mjs|cjs|js)$/.test(server.main) || !(await packageEntry(root, server.main))?.isFile()) throw new Error(`插件 MCP 服务 ${server.name} 的入口必须是包里的 JavaScript 文件`)
+  }
+  for (const pet of pets) {
+    if (!(await packageEntry(root, pet.path))?.isDirectory()) throw new Error(`找不到插件宠物目录 ${pet.path}`)
+  }
+  await checkStyleFiles(root, manifest.contributes)
+  const icon = manifest.icon?.file !== undefined ? await readIconFile(root, manifest.icon.file) : undefined
   pluginEnvironment(manifest.env, {})
-  if (!/\.(?:mjs|cjs|js)$/.test(manifest.entry.main)) throw new Error('插件入口必须是 JavaScript')
-  const main = packagePath(root, manifest.entry.main)
-  if (!(await lstat(main)).isFile()) throw new Error('找不到插件入口')
-  return manifest
+  if (manifest.entry) {
+    if (!/\.(?:mjs|cjs|js)$/.test(manifest.entry.main)) throw new Error('插件入口必须是 JavaScript')
+    const main = packagePath(root, manifest.entry.main)
+    if (!(await lstat(main)).isFile()) throw new Error('找不到插件入口')
+  }
+  return { manifest, ...(icon ? { icon } : {}) }
 }
 
 export async function copyPlugin(from: string, to: string): Promise<void> {
@@ -192,29 +211,29 @@ async function prefixedReleaseFromSite(source: GitHubSource, prefix: string): Pr
   throw new Error('仓库发布记录过多，请指定插件的 Release 标签')
 }
 
-async function request(url: string, init: RequestInit = {}): Promise<Response> {
+async function request(url: string, init: RequestInit = {}, timeout = 60_000): Promise<Response> {
   try {
-    return await fetch(url, { ...init, headers: { 'User-Agent': 'Antumi', ...init.headers }, signal: AbortSignal.timeout(60_000) })
+    return await fetch(url, { ...init, headers: { 'User-Agent': 'Antumi', ...init.headers }, signal: AbortSignal.timeout(timeout) })
   } catch (error) {
     throw networkFailure(url, error)
   }
 }
 
-async function read(url: string, response: Response): Promise<Buffer> {
+async function read(url: string, response: Response, limit = MAX_BYTES): Promise<Buffer> {
   if (!response.ok) throw new Error(`下载插件失败：HTTP ${response.status}`)
-  if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('插件下载过大')
+  if (Number(response.headers.get('content-length')) > limit) throw new Error('插件下载过大')
   const chunks: Uint8Array[] = []
   let size = 0
   try {
     for await (const chunk of response.body ?? []) {
       size += chunk.length
-      if (size > MAX_BYTES) break
+      if (size > limit) break
       chunks.push(chunk)
     }
   } catch (error) {
     throw networkFailure(url, error)
   }
-  if (size > MAX_BYTES) throw new Error('插件下载过大')
+  if (size > limit) throw new Error('插件下载过大')
   return Buffer.concat(chunks)
 }
 
@@ -316,13 +335,16 @@ export async function githubPluginPackages(repository: string): Promise<{ tag: s
   return { tag: release.tag_name, packages }
 }
 
-export async function stagePlugin(source: PluginInstallSource, target: string): Promise<void> {
+// The ZIP's sha256, null for a folder, so an install can be held to the package that was inspected.
+export async function stagePlugin(source: PluginInstallSource, target: string): Promise<{ sha256: string | null }> {
   if (source.kind === 'local') {
     const info = await lstat(source.path)
-    if (info.isDirectory()) await copyPlugin(source.path, target)
-    else if (info.isFile() && info.size <= MAX_BYTES && /\.zip$/i.test(source.path)) await extractPlugin(await readFile(source.path), target)
-    else throw new Error('请选择插件目录或 ZIP 文件')
-    return
+    if (info.isDirectory()) {
+      await copyPlugin(source.path, target)
+      return { sha256: null }
+    }
+    if (!info.isFile() || info.size > MAX_BYTES || !/\.zip$/i.test(source.path)) throw new Error('请选择插件目录或 ZIP 文件')
+    return extractHashed(await readFile(source.path), target)
   }
   const release = await releaseOf(source)
   const stem = source.asset ? assetStem(source.asset) : null
@@ -333,5 +355,40 @@ export async function stagePlugin(source: PluginInstallSource, target: string): 
   const asset = assets[0]
   const url = new URL(asset.browser_download_url)
   if (url.protocol !== 'https:' || url.host !== 'github.com' || !url.pathname.toLowerCase().startsWith(`/${source.repository}/releases/download/`.toLowerCase())) throw new Error('Release 下载地址不属于指定仓库')
-  await extractPlugin(await read(url.href, await request(url.href)), target)
+  return extractHashed(await read(url.href, await request(url.href)), target)
+}
+
+async function extractHashed(data: Buffer, target: string): Promise<{ sha256: string }> {
+  await extractPlugin(data, target)
+  return { sha256: createHash('sha256').update(data).digest('hex') }
+}
+
+// The exact ZIP the market's index pins, refused before anything is extracted unless its bytes are
+// the ones that were scanned.
+export async function stagePinnedPlugin(release: { repository: string; tag: string; asset: string; sha256: string }, target: string): Promise<void> {
+  const url = `https://github.com/${release.repository}/releases/download/${release.tag.split('/').map(encodeURIComponent).join('/')}/${encodeURIComponent(release.asset)}`
+  const data = await read(url, await request(url))
+  if (createHash('sha256').update(data).digest('hex') !== release.sha256) throw new Error('下载的插件包与插件市场记录的不一致，已拒绝安装')
+  await extractPlugin(data, target)
+}
+
+const MAX_INDEX_BYTES = 1024 * 1024
+// unchanged: the server confirmed the copy named by etag. Redirects are refused, so the index comes
+// from raw.githubusercontent.com and nowhere else.
+export async function fetchMarketIndex(etag: string | null): Promise<{ unchanged: true } | { unchanged: false; body: unknown; etag: string | null }> {
+  const response = await request(PLUGIN_MARKET_INDEX_URL, { redirect: 'manual', headers: { Accept: 'application/json', ...(etag ? { 'If-None-Match': etag } : {}) } }, 20_000)
+  if (response.status === 304 && etag) {
+    await response.body?.cancel()
+    return { unchanged: true }
+  }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel()
+    throw new Error('插件市场索引的地址发生了跳转，已拒绝')
+  }
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new Error(`获取插件市场索引失败：HTTP ${response.status}`)
+  }
+  const body: unknown = JSON.parse((await read(PLUGIN_MARKET_INDEX_URL, response, MAX_INDEX_BYTES)).toString('utf8'))
+  return { unchanged: false, body, etag: response.headers.get('etag') }
 }

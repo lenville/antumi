@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('antumi', {
     return () => ipcRenderer.removeListener('antumi:full-screen', handler)
   },
   getCoreEndpoint: (): Promise<unknown> => ipcRenderer.invoke('antumi:core-endpoint'),
+  onCoreReady: (listener: (endpoint: unknown) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, endpoint: unknown) => listener(endpoint)
+    ipcRenderer.on('antumi:core-ready', handler)
+    return () => ipcRenderer.removeListener('antumi:core-ready', handler)
+  },
   appVersion: (): Promise<unknown> => ipcRenderer.invoke('antumi:app-version'),
   wallpaperGet: (): Promise<unknown> => ipcRenderer.invoke('antumi:wallpaper-get'),
   wallpaperPick: (): Promise<unknown> => ipcRenderer.invoke('antumi:wallpaper-pick'),
@@ -160,6 +165,7 @@ contextBridge.exposeInMainWorld('antumi', {
   browserHomepage: (): Promise<unknown> => ipcRenderer.invoke('antumi:browser-homepage'),
   browserBounds: (bounds: { x: number; y: number; width: number; height: number }): void => ipcRenderer.send('antumi:browser-bounds', bounds),
   browserOccluded: (occluded: boolean): Promise<unknown> => ipcRenderer.invoke('antumi:browser-occluded', occluded),
+  browserSnapshot: (): Promise<unknown> => ipcRenderer.invoke('antumi:browser-snapshot'),
   syncPanelShortcuts: (settings: unknown): void => ipcRenderer.send('antumi:panel-shortcuts', settings),
   compactTitleBar: (compact: boolean): void => ipcRenderer.send('antumi:compact-title-bar', compact),
   bookmarkSources: (): Promise<unknown> => ipcRenderer.invoke('antumi:bookmark-sources'),
@@ -180,6 +186,13 @@ contextBridge.exposeInMainWorld('antumi', {
     const handler = (_event: IpcRendererEvent, state: unknown) => listener(state)
     ipcRenderer.on('antumi:update', handler)
     return () => ipcRenderer.removeListener('antumi:update', handler)
+  },
+  daemonBuild: (): Promise<unknown> => ipcRenderer.invoke('antumi:daemon-build'),
+  replaceStaleDaemon: (confirmed?: string[]): Promise<unknown> => ipcRenderer.invoke('antumi:replace-stale-daemon', confirmed),
+  onDaemonBuild: (listener: (state: unknown) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, state: unknown) => listener(state)
+    ipcRenderer.on('antumi:daemon-build', handler)
+    return () => ipcRenderer.removeListener('antumi:daemon-build', handler)
   },
   onBrowserShortcut: (listener: (event: unknown) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown) => listener(payload)

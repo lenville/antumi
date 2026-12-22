@@ -1,6 +1,10 @@
 import { t } from '../i18n'
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
-import { UTILITY_PANEL_NAME, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from '../utility-panel-order'
+import { useCore } from '../core-store'
+import { useLocale } from '../i18n'
+import { findPanelEntry } from '../plugin-view-surfaces'
+import { isPluginPanel, utilityPanelName, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from '../utility-panel-order'
+import { PluginViewPanel } from './PluginViewPanel'
 import { BrowserSidePanel } from './BrowserSidePanel'
 import { PanelSeparator } from './PanelSeparator'
 import {
@@ -16,6 +20,13 @@ import { PortsPanel } from './PortsPanel'
 import { FilesPanel } from './FilesPanel'
 import { GitPanel } from './GitPanel'
 
+// A panel's name for a label: a plugin's is its view's title.
+function usePanelName(): (panel: UtilityPanelKind) => string {
+  const plugins = useCore((s) => s.plugins)
+  const language = useLocale((s) => s.language)
+  return (panel) => utilityPanelName(panel, () => findPanelEntry(plugins, panel, language)?.title ?? null)
+}
+
 function StackedPanelSeparator({ ratio, upperPanel, lowerPanel, onRatioChange }: {
   ratio: number
   upperPanel: UtilityPanelKind
@@ -24,6 +35,7 @@ function StackedPanelSeparator({ ratio, upperPanel, lowerPanel, onRatioChange }:
 }) {
   const separator = useRef<HTMLDivElement>(null)
   const [dragging, setDragging] = useState(false)
+  const name = usePanelName()
 
   useEffect(() => {
     if (!dragging) return
@@ -57,12 +69,12 @@ function StackedPanelSeparator({ ratio, upperPanel, lowerPanel, onRatioChange }:
       className="stacked-panel-separator"
       data-dragging={dragging || undefined}
       role="separator"
-      aria-label={t('UtilityPanelDock.resizeAnd', { value1: UTILITY_PANEL_NAME[upperPanel], value2: UTILITY_PANEL_NAME[lowerPanel] })}
+      aria-label={t('UtilityPanelDock.resizeAnd', { value1: name(upperPanel), value2: name(lowerPanel) })}
       aria-orientation="horizontal"
       aria-valuemin={MIN_STACKED_PANEL_RATIO * 100}
       aria-valuemax={MAX_STACKED_PANEL_RATIO * 100}
       aria-valuenow={Math.round(ratio * 100)}
-      aria-valuetext={t('UtilityPanelDock.uses', { value1: UTILITY_PANEL_NAME[upperPanel], value2: Math.round(ratio * 100) })}
+      aria-valuetext={t('UtilityPanelDock.uses', { value1: name(upperPanel), value2: Math.round(ratio * 100) })}
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onPointerDown={(event) => {
@@ -87,6 +99,7 @@ export function UtilityPanelDock({ open, maximized, order }: {
   maximized?: UtilityPanelKind
   order: readonly UtilityPanelKind[]
 }) {
+  const name = usePanelName()
   const [widthRatio, setWidthRatio] = useState(DEFAULT_UTILITY_PANEL_RATIO)
   const [upperRatio, setUpperRatio] = useState(DEFAULT_STACKED_PANEL_RATIO)
   const visibleOrder = visibleUtilityPanelOrder(order, open).filter((panel) => !maximized || panel === maximized)
@@ -100,7 +113,7 @@ export function UtilityPanelDock({ open, maximized, order }: {
     <>
       {!maximized && (
         <PanelSeparator
-          panelName={stacked ? t('UtilityPanelDock.andToolbar', { value1: UTILITY_PANEL_NAME[upperPanel], value2: UTILITY_PANEL_NAME[lowerPanel] }) : t('UtilityPanelDock.panel', { value1: UTILITY_PANEL_NAME[upperPanel] })}
+          panelName={stacked ? t('UtilityPanelDock.andToolbar', { value1: name(upperPanel), value2: name(lowerPanel) }) : t('UtilityPanelDock.panel', { value1: name(upperPanel) })}
           ratio={widthRatio}
           onRatioChange={setWidthRatio}
         />
@@ -125,7 +138,7 @@ export function UtilityPanelDock({ open, maximized, order }: {
                 onRatioChange={setUpperRatio}
               />
             )}
-            {panel === 'browser' ? <BrowserSidePanel /> : panel === 'terminal' ? <TerminalPanel /> : panel === 'files' ? <FilesPanel /> : panel === 'git' ? <GitPanel /> : <PortsPanel />}
+            {isPluginPanel(panel) ? <PluginViewPanel kind={panel} /> : panel === 'browser' ? <BrowserSidePanel /> : panel === 'terminal' ? <TerminalPanel /> : panel === 'files' ? <FilesPanel /> : panel === 'git' ? <GitPanel /> : <PortsPanel />}
           </Fragment>
         ))}
       </section>

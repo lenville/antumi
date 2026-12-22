@@ -1,4 +1,4 @@
-import { createContext, isValidElement, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, isValidElement, memo, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Image, Linking, Platform, Pressable, RefreshControl, StyleSheet, Text, View, type ImageSourcePropType, type StyleProp, type ViewStyle } from 'react-native'
 import { KeyboardAwareScrollView, KeyboardController, useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
@@ -107,11 +107,11 @@ export function Segmented<T extends string>({ choices, value, onChange, wide = f
 }
 
 // An agent's mark on a small tile, ahead of its name in a meta line; a saved agent's face in its place.
-export function AgentTile({ agent, face = null }: { agent: AgentKind; face?: Face | null }) {
+export const AgentTile = memo(function AgentTile({ agent, face = null }: { agent: AgentKind; face?: Face | null }) {
   const theme = useTheme()
   if (face) return <MascotFace face={face} size={AGENT_TILE} />
   return <View style={[styles.agentTile, { backgroundColor: theme.raised }]}><AgentMark agent={agent} size={9} color={theme.textMuted} /></View>
-}
+})
 const AGENT_TILE = 14
 
 type ScreenProps = {
@@ -250,17 +250,31 @@ export function Card({ children, style }: { children: ReactNode; style?: StylePr
 const RowIndex = createContext(0)
 
 // Rows in one rounded card, divided by hairlines that start where the text does.
-export function ListGroup({ children, title, count, footer, leading }: { children: ReactNode; title?: string; count?: number; footer?: string; leading?: ReactNode }) {
+export function ListGroup({ children, title, count, footer, leading, disclosure }: {
+  children: ReactNode; title?: string; count?: number; footer?: string; leading?: ReactNode
+  disclosure?: { expanded: boolean; onToggle: () => void }
+}) {
   const theme = useTheme()
   const rows = (Array.isArray(children) ? children : [children]).flat().filter(Boolean)
+  const expanded = disclosure?.expanded ?? true
+  const Chevron = expanded ? ChevronDown : ChevronRight
+  const heading = title ? <SectionLabel title={title} count={count} leading={leading}
+    right={disclosure ? <Chevron size={16} color={theme.text3} /> : undefined} /> : null
   return (
     <View style={styles.group}>
-      {title ? <SectionLabel title={title} count={count} leading={leading} /> : null}
-      <View style={[styles.groupCard, { backgroundColor: theme.surface }]}>
-        {/* A row's own key keeps its state with it when the rows reorder. */}
-        {rows.map((row, index) => <RowIndex.Provider key={isValidElement(row) && row.key !== null ? row.key : index} value={index}>{row}</RowIndex.Provider>)}
-      </View>
-      {footer ? <Text style={[type.meta, styles.groupFooter, { color: theme.text3 }]}>{footer}</Text> : null}
+      {heading && disclosure ? (
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.sectionToggle}
+          onPress={() => { tap(); disclosure.onToggle() }}>
+          {heading}
+        </Pressable>
+      ) : heading}
+      {expanded ? (
+        <View style={[styles.groupCard, { backgroundColor: theme.surface }]}>
+          {/* A row's own key keeps its state with it when the rows reorder. */}
+          {rows.map((row, index) => <RowIndex.Provider key={isValidElement(row) && row.key !== null ? row.key : index} value={index}>{row}</RowIndex.Provider>)}
+        </View>
+      ) : null}
+      {expanded && footer ? <Text style={[type.meta, styles.groupFooter, { color: theme.text3 }]}>{footer}</Text> : null}
     </View>
   )
 }
@@ -520,6 +534,7 @@ const styles = StyleSheet.create({
   tag: { maxWidth: '100%' },
   rowMain: { flex: 1, gap: 2 },
   sectionLabel: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: space.md },
+  sectionToggle: { minHeight: 44, justifyContent: 'center' },
   empty: { alignItems: 'center', gap: space.md, paddingVertical: 48, paddingHorizontal: space.xxl },
   emptyImage: { width: 88, height: 88, borderRadius: 22, marginBottom: space.sm },
   emptyIcon: { width: 64, height: 64, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center', marginBottom: space.xs },

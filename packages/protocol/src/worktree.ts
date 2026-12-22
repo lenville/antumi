@@ -24,7 +24,7 @@ export const ManagedWorktree = z.object({
   // Uncommitted files, untracked ones included; null when git could not read it.
   changes: z.number().int().nullable(),
   // Commits on it that origin's default branch lacks; null when the repo has no such branch.
-  unmerged: z.object({ count: z.number().int(), into: z.string() }).nullable(),
+  unmerged: z.object({ count: z.number().int(), into: z.string(), matchingCommit: z.string().optional() }).nullable(),
   // Its task's pull request on the host (feature pull-requests): merged by squash, its commits
   // still read as unmerged above. Older cores leave it out.
   pullRequest: z.object({ number: z.number().int(), url: z.string(), state: z.enum(['open', 'merged', 'closed']) }).nullable().optional(),
@@ -40,7 +40,24 @@ export const ManagedWorktree = z.object({
 })
 export type ManagedWorktree = z.infer<typeof ManagedWorktree>
 
-export const WorktreeCleanResult = z.object({ path: z.string(), removed: z.boolean(), reason: z.string().nullable() })
+// Why a task's branch was kept when the user asked for it to go with its worktree. A reason added
+// later reaches older clients as a plain string, which they show as kept.
+export type WorktreeBranchKeep = 'no-base' | 'not-merged' | 'archived' | 'task-active' | 'task-dependency' | 'checked-out' | 'branch-changed' | 'branch-check-failed'
+
+export const WorktreeBranchResult = z.object({
+  name: z.string(),
+  deleted: z.boolean(),
+  // Null once deleted; otherwise a WorktreeBranchKeep.
+  reason: z.string().nullable(),
+  // The branch the merge was checked against.
+  base: z.string().optional()
+})
+export type WorktreeBranchResult = z.infer<typeof WorktreeBranchResult>
+
+export const WorktreeCleanResult = z.object({
+  path: z.string(), removed: z.boolean(), reason: z.string().nullable(),
+  branch: WorktreeBranchResult.optional()
+})
 export type WorktreeCleanResult = z.infer<typeof WorktreeCleanResult>
 
 export type WorktreeCleanBlocker = 'task-active' | 'conversation-open' | 'delegation-open' | 'worktree-in-use' | 'worktree-locked' | 'worktree-unreadable' | 'worktree-dirty' | 'worktree-alone'

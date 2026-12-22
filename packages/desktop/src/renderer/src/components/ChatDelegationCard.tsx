@@ -51,7 +51,7 @@ export function ChatDelegationCard({ call, fresh = false }: { call: AgentCall; f
   const active = call.state === 'running' || call.state === 'starting'
   const open = agentCallOpen(call)
   const finished = useJustFinished(open) && call.state === 'completed'
-  const status = t(`AgentProfiles.${call.state}`)
+  const status = t(`AgentProfiles.callState.${call.state}`)
   const inspect = () => { pane?.focus(); showAgentCalls(surface.inspector, call.id) }
   // Whether it can go on where it stopped; core has the last word, with what changed since.
   const resumable = useCore((state) => state.rpc?.features.includes('agent-call-resume') ?? false) && call.workspace !== 'worktree' && checkResumeAgentCall(call, { readOnly: false }) === null

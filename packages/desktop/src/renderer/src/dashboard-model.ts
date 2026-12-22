@@ -1,4 +1,4 @@
-import { getLocale, t } from './i18n'
+import { getLanguage, t } from './i18n'
 import { MIN_DECIDED_RUNS, type DashboardDay } from '@antumi/protocol'
 
 export const DASHBOARD_RANGES = [7, 30, 90] as const
@@ -57,7 +57,7 @@ export function monthLabels(columns: ReadonlyArray<ReadonlyArray<{ day: string }
     const first = shown === null
     shown = month
     // The first, partial week has no room for a name when the next month starts right after.
-    return first && Number(day?.slice(8)) > 21 ? null : getLocale() === 'en' ? new Date(`${month}-01T00:00:00`).toLocaleDateString('en', { month: 'short' }) : t('dashboardModel.month', { value1: Number(month.slice(5)) })
+    return first && Number(day?.slice(8)) > 21 ? null : new Date(`${month}-01T00:00:00`).toLocaleDateString(getLanguage(), { month: 'short' })
   })
 }
 

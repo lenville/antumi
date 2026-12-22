@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { RESERVED_MCP_SERVER_NAME } from '@antumi/protocol'
+import { antigravityProviderError, antigravityToolFailureError, RESERVED_MCP_SERVER_NAME } from '@antumi/protocol'
 import type { AcpDialect } from '../acp/acp-dialect'
 import { AntigravityTodos } from './antigravity-todos'
 
@@ -67,6 +67,8 @@ export const antigravityDialect: AcpDialect = {
   toolTitle: (rawInput, context) => (context.name === 'commandExecution' ? commandInput(rawInput)?.command : fileTool(context.name, context.kind) ? filePathOf(rawInput, context.locations) : null) ?? previousTitle(context),
   toolDescription,
   toolOutput,
+  providerError: (text) => antigravityProviderError(text, 'zh-CN', 'managed-acp'),
+  toolRuntimeError: (rawOutput) => antigravityToolFailureError(rawOutput, 'zh-CN', 'managed-acp'),
   // Its session takes no additional directories.
   startNote: (options) => options.extraDirs.length ? `此会话还包含以下项目，请按绝对路径访问；命令分别指定各项目的工作目录：\n${options.extraDirs.map((dir) => `- ${dir}`).join('\n')}` : null
 }
@@ -143,6 +145,8 @@ export const antigravityAgyCliDialect: AcpDialect = {
   },
   toolDescription,
   toolOutput,
+  providerError: (text) => antigravityProviderError(text, 'zh-CN', 'agy-cli'),
+  toolRuntimeError: (rawOutput) => antigravityToolFailureError(rawOutput, 'zh-CN', 'agy-cli'),
   startNote: antigravityDialect.startNote
 }
 

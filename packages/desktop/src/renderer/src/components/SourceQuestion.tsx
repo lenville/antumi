@@ -13,7 +13,7 @@ function openUpdates(target: SourceUpdateTarget) {
 // What a run asked on its issue while it waits for the answer: whom, and where the question is,
 // first among the run's other links. updates: where a reply it cannot attribute is sent on from.
 export function SourceQuestionNotice({ question, updates, children }: { question: SourceRunQuestion; updates?: SourceUpdateTarget; children?: ReactNode }) {
-  const names = question.mentions.map((user) => user.name || user.id).join('、')
+  const names = question.mentions.map((user) => user.name || user.id).join(t('labels.listSeparator'))
   const unattributed = question.unattributed && updates
   return <div className="source-question">
     {question.unattributed ? <p className="source-fix-reason" data-attention>{t('SourceQuestion.unattributed')}</p>

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { BACKEND_ENTRIES } from './backend-entries.mjs'
 import { assertLinuxBindingCompatible } from './linux-binding-compatibility.mjs'
 
 const desktop = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
@@ -29,22 +30,7 @@ const forLinuxBackend = process.argv.includes('--linux-backend')
   ? [['backend-tunnel', 'packages/core/src/backend-tunnel-main.ts'], ['backend-control', 'packages/core/src/backend-control-main.ts']]
   : []
 
-for (const [name, entry] of [
-  ['daemon', 'packages/daemon/src/main.ts'],
-  ['core', 'packages/core/src/main.ts'],
-  ['usage-scan-worker', 'packages/core/src/usage-scan-worker.ts'],
-  ['mcp', 'packages/core/src/mcp-main.ts'],
-  // The phone gateway, which core forks beside itself (mobile-service.ts).
-  ['gateway', 'packages/core/src/gateway-main.ts'],
-  // The channel gateway, likewise (channel-service.ts): the chat platforms' connections.
-  ['channel-gateway', 'packages/core/src/channel-gateway-main.ts'],
-  ['wechat-ilink', 'packages/core/src/wechat-ilink-main.ts'],
-  // CodeArts' bridge, which an agent stage runs (codearts-bridge-command.ts).
-  ['codearts-bridge', 'packages/core/src/codearts-bridge-main.ts'],
-  // Antigravity's local Gemini compatibility relay, which a provider stage runs (gemini-relay-command.ts).
-  ['gemini-relay', 'packages/core/src/gemini-relay-main.ts'],
-  ...forLinuxBackend
-]) {
+for (const [name, entry] of [...BACKEND_ENTRIES, ...forLinuxBackend]) {
   await build({
     entryPoints: [path.join(repo, entry)],
     outfile: path.join(out, `${name}.mjs`),

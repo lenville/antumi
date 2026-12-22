@@ -15,6 +15,18 @@ import type { AgentDetection } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
 import { OMP_ENV } from './omp-command'
 import { ompDialect } from './omp-dialect'
+import { ompAgentDir } from './omp-mcp'
+
+const OMP_CATALOG_CONFIG_FILES = ['config.yml', 'config.yaml', 'models.yml', 'models.yaml', 'models.json'] as const
+
+// User-level model config files omp reads for its native catalogs; stat-only so cached catalogs
+// notice local edits without parsing omp's files. Credential stores such as agent.db are left out:
+// omp rewrites them on every probe, which would keep the cache stale. A later `/login` is picked
+// up by the menu's manual refresh.
+export function ompCatalogConfigFiles(env: NodeJS.ProcessEnv = process.env, home = os.homedir()): readonly string[] {
+  const dir = ompAgentDir(env, home)
+  return dir ? OMP_CATALOG_CONFIG_FILES.map((name) => path.join(dir, name)) : []
+}
 
 const execute = promisify(execFile)
 

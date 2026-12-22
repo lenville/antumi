@@ -8,8 +8,9 @@ import { Conversation, agentName, handOffable } from '../model/conversation';
 import { OptionLocks, OptionPick, memberModeSwitchable, offeredPermissionModes, optionLocks, optionsNoteText, providerChoiceShown, servingProviders,
   shownOption } from '../model/conversation-options';
 import { PaletteColors } from '../model/palettes';
-import { ModelProvider, agentTakesProviders, effortName } from '../model/usage';
+import { ModelProvider, agentTakesProviders, effortDetail, effortName } from '../model/usage';
 import { say } from '../model/words';
+import { ServiceTierChoice, serviceTierChoices } from '../model/service-tier';
 import { Session } from '../session/session';
 import { tap } from '../platform/Haptics';
 
@@ -35,7 +36,8 @@ export function chatOptionsLocks(session: Session, conversation: Conversation, s
 export function chatShownOptions(stage: StageState | null, conversation: Conversation | null): ShownOptions | null {
   if (stage === null || conversation === null) return null;
   return shownOptions(stage, {
-    running: conversation.sessionId !== null, permissionMode: conversation.permissionMode, model: conversation.nextModel, effort: conversation.nextEffort
+    running: conversation.sessionId !== null, permissionMode: conversation.permissionMode, model: conversation.nextModel, effort: conversation.nextEffort,
+    serviceTier: conversation.nextServiceTier
   });
 }
 
@@ -82,6 +84,8 @@ export struct OptionsSheet {
     const shown = chatShownOptions(this.stage(), this.conversation());
     if (shown === null) return null;
     if (option === 'permissionMode') return shown.permissionMode;
+    // Standard is what a model listing tiers runs at unless told otherwise.
+    if (option === 'serviceTier') return shown.serviceTier ?? 'default';
     return option === 'model' ? shown.model : shown.effort;
   }
 
@@ -119,7 +123,18 @@ export struct OptionsSheet {
   private efforts(): Choice[] {
     const stage = this.stage();
     const model = stage === null ? undefined : stage.models.find((each: ChatModel) => each.id === this.current('model'));
-    return model === undefined ? [] : model.efforts.map((effort: string): Choice => ({ value: effort, label: effortName(effort), detail: null }));
+    return model === undefined ? [] : model.efforts.map((effort: string): Choice => ({ value: effort, label: effortName(effort), detail: effortDetail(effort) }));
+  }
+
+  // Codex's speed tiers on its own account, where the current model lists any.
+  private serviceTiers(): Choice[] {
+    const conversation = this.conversation();
+    const stage = this.stage();
+    if (conversation === null || stage === null || conversation.providerChangePending) return [];
+    const model = stage.models.find((each: ChatModel) => each.id === this.current('model'));
+    const choices = serviceTierChoices(this.live().serviceTiersSupported(), conversation.agent, conversation.modelProvider !== null,
+      model === undefined ? null : model.serviceTiers);
+    return choices === null ? [] : choices.map((choice: ServiceTierChoice): Choice => ({ value: choice.value, label: choice.label, detail: choice.detail.length > 0 ? choice.detail : null }));
   }
 
   private pick(option: string, value: string): void {
@@ -337,6 +352,7 @@ export struct OptionsSheet {
             this.ChoiceList(say('permission_mode'), 'permissionMode', this.modes(), this.locks().permissionMode)
             this.ChoiceList(say('model'), 'model', this.models(), this.locks().model)
             this.ChoiceList(say('effort'), 'effort', this.efforts(), this.locks().model)
+            this.ChoiceList(say('service_tier'), 'serviceTier', this.serviceTiers(), this.locks().model)
           }
         }
       }

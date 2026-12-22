@@ -1,7 +1,8 @@
-import { useEffect } from 'react'
+import { memo, useEffect } from 'react'
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated'
 import Svg, { Circle, Path } from 'react-native-svg'
 import type { ConversationStatus } from '../conversation-rows'
+import { useTicking } from './ticking'
 import { useTheme, type Theme } from '../theme'
 
 // A conversation's state as a small mark: a question for waiting, a turning ring for running, a dot
@@ -11,11 +12,10 @@ export function statusColor(theme: Theme, status: ConversationStatus): string {
   return status === 'waiting' ? theme.waiting : status === 'running' ? theme.running : status === 'done' ? theme.success : status === 'failed' ? theme.danger : theme.text3
 }
 
-// animate: false holds the running ring still, as reduced motion does, e.g. on a tab not shown.
-export function StatusGlyph({ status, size = 12, animate = true }: { status: ConversationStatus; size?: number; animate?: boolean }) {
+export const StatusGlyph = memo(function StatusGlyph({ status, size = 12 }: { status: ConversationStatus; size?: number }) {
   const theme = useTheme()
   const color = statusColor(theme, status)
-  if (status === 'running') return <Spinner color={color} size={size} animate={animate} />
+  if (status === 'running') return <Spinner color={color} size={size} />
   return (
     <Svg width={size} height={size} viewBox="0 0 12 12">
       {status === 'waiting' ? (
@@ -37,18 +37,27 @@ export function StatusGlyph({ status, size = 12, animate = true }: { status: Con
       )}
     </Svg>
   )
-}
+})
 
-function Spinner({ color, size, animate }: { color: string; size: number; animate: boolean }) {
+// A ring's turn, held still under reduced motion or while its tab is not shown, and going on from
+// where it stopped rather than from the top.
+export function useTurn() {
   const reduced = useReducedMotion()
+  const ticking = useTicking()
   const turn = useSharedValue(0)
-  const moving = animate && !reduced
+  const moving = ticking && !reduced
   useEffect(() => {
     if (!moving) return
-    turn.value = withRepeat(withTiming(360, { duration: 2400, easing: Easing.linear }), -1)
+    const from = turn.value % 360
+    turn.value = from
+    turn.value = withRepeat(withTiming(from + 360, { duration: 2400, easing: Easing.linear }), -1)
     return () => cancelAnimation(turn)
   }, [moving, turn])
-  const spin = useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value}deg` }] }))
+  return useAnimatedStyle(() => ({ transform: [{ rotate: `${turn.value}deg` }] }))
+}
+
+function Spinner({ color, size }: { color: string; size: number }) {
+  const spin = useTurn()
   return (
     <Animated.View style={[{ width: size, height: size }, spin]}>
       <Svg width={size} height={size} viewBox="0 0 12 12">

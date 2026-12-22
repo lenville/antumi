@@ -69,7 +69,7 @@ function ResumeDialog({ call, conversation, onClose, onAgain }: { call: AgentCal
       <footer className="modal-footer">
         <button type="button" className="link-button delegation-history" disabled={busy} onClick={onAgain}>{t('AgentCallResume.again')}</button>
         <button type="button" className="button ghost" disabled={busy} onClick={onClose}>{t('ChatCommandSettings.cancel')}</button>
-        <button type="submit" className="button primary" disabled={busy || !check || check.blocker !== null}>{busy ? t('AgentProfiles.starting') : t('AgentCallResume.resume')}</button>
+        <button type="submit" className="button primary" disabled={busy || !check || check.blocker !== null}>{busy ? t('AgentProfiles.callState.starting') : t('AgentCallResume.resume')}</button>
       </footer>
     </form>
   </dialog>

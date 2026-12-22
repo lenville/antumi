@@ -4,7 +4,7 @@ import { forChannels, DelegationMode, type AgentProfile } from './agent-profile'
 import type { ChatPermissionMode } from './chat'
 import type { AutoInvestigationConfig } from './source'
 import type { SourceTaskProposal } from './source-writeback'
-import { agentSupportsReadOnly } from './squad'
+import { agentSupportsReadOnly, type Squad, type SquadMember } from './squad'
 import { checkTaskProfile, type TaskProfileBlocker } from './task-profile'
 
 // A saved agent at either end of source automation (feature source-profiles): the hub that looks
@@ -24,6 +24,17 @@ export function checkHubProfile(profile: Fit | null): SourceHubBlocker | null {
   if (forChannels(profile)) return 'profile-for-channels'
   if (!agentDescriptor(profile.agent).capabilities.unattended) return 'agent-unattended-unsupported'
   return profile.capability !== 'develop' && !agentSupportsReadOnly(profile.agent) ? 'agent-read-only-unsupported' : null
+}
+
+// A GitHub hub reads as its team's leader, including when a developer profile fills that seat.
+export function hubLeader(squad: Squad): SquadMember {
+  return squad.members.find((member) => member.id === squad.leaderId)!
+}
+
+export function checkHubSquad(squad: Squad): 'squad-archived' | 'agent-unattended-unsupported' | 'agent-read-only-unsupported' | null {
+  if (squad.archivedAt !== null) return 'squad-archived'
+  if (squad.members.some((member) => !agentDescriptor(member.agent).capabilities.unattended)) return 'agent-unattended-unsupported'
+  return agentSupportsReadOnly(hubLeader(squad).agent) ? null : 'agent-read-only-unsupported'
 }
 
 // Whether a task from an issue can be given to this agent: one that takes a task at all, on an

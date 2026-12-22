@@ -66,6 +66,11 @@ export class SourceUpdateStore {
     return this.db.prepare('SELECT sequence,data FROM source_comments WHERE item_id=? ORDER BY sequence').all(itemId)
       .map((row) => StoredComment.parse({ ...SourceComment.parse(JSON.parse(JsonRow.parse(row).data)), sequence: row.sequence }))
   }
+  // The sequence of the newest comment kept, 0 for none: comments saved after it are new.
+  lastSequence(itemId: string): number {
+    const row = z.object({ last: z.number().nullable() }).parse(this.db.prepare('SELECT MAX(sequence) AS last FROM source_comments WHERE item_id=?').get(itemId))
+    return row.last ?? 0
+  }
   saveComments(itemId: string, comments: readonly SourceComment[]): void {
     this.db.exec('BEGIN IMMEDIATE')
     try {

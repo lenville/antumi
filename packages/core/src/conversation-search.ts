@@ -1,4 +1,4 @@
-import type { ConversationSearchMessage } from '@antumi/protocol'
+import { BACKGROUND_ASSISTANT_PREFIX, type ConversationSearchMessage } from '@antumi/protocol'
 
 const BEFORE = 20
 const AFTER = 60
@@ -16,6 +16,7 @@ export function searchSnippet(text: string, query: string): string {
 // Where a recorded message stands in the chat: chat messages are keyed by the ref of the user's
 // message that opened their turn.
 export function searchMessage(stageId: string, eventKey: string): ConversationSearchMessage | undefined {
+  if (eventKey.startsWith(BACKGROUND_ASSISTANT_PREFIX)) return { stageId, ref: eventKey, role: 'assistant' }
   const match = /^chat:(.+):(user|assistant)$/.exec(eventKey)
   if (!match) return undefined
   return { stageId, ref: match[1]!, role: match[2] === 'user' ? 'user' : 'assistant' }

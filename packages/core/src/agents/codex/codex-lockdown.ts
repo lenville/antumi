@@ -1,15 +1,14 @@
-import { refreshActiveAgentProxy, buildActiveAgentChildEnv } from '../../agent-proxy'
-import { execFile } from 'node:child_process'
 import { link, symlink } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { RESERVED_MCP_SERVER_NAME } from '@antumi/protocol'
 import type { AgentCommand } from '../../agent-command'
 import { Rejection } from '../../rejection'
 import { launchDir, privateDir, type CommandRunner } from '../../stage-launch'
 import type { AgentLaunch, AgentStage } from '../agent-adapter'
 import { codexDefaultHome } from './codex-account'
+import { runCodexCli } from './codex-cli'
 import { codexProviderLaunch } from './codex-provider'
+import { codexThreadEnv } from './codex-threads'
 
 // Verified against 0.160.1 and 0.172.0, including the absence of shell, patch, image and delegation tools.
 // code_mode_host stays on: code-mode-only models reach MCP tools solely through it, and it can call
@@ -35,7 +34,8 @@ export function lockedCodexCommand(launch: AgentLaunch, lockdown: NonNullable<Ag
     ? `{command=${JSON.stringify(server.command)},args=${JSON.stringify(server.args)},enabled_tools=${JSON.stringify(server.enabled_tools)},default_tools_approval_mode="approve"${serverEnv}}`
     : null
   // No account environment here: prepare supplies a private home containing only its credentials.
-  return { command: 'codex', ...(onProvider ? { env: onProvider.env } : {}), args: [
+  const env = { ...codexThreadEnv(), ...(onProvider?.env ?? {}) }
+  return { command: 'codex', ...(Object.keys(env).length ? { env } : {}), args: [
     'app-server', '--strict-config',
     ...DISABLED_FEATURES.flatMap((name) => ['-c', `features.${name}=false`]),
     '-c', 'features.skip_host_skill_discovery=true',
@@ -50,15 +50,12 @@ export function lockedCodexCommand(launch: AgentLaunch, lockdown: NonNullable<Ag
   ] }
 }
 
-const execute = promisify(execFile)
-const run: CommandRunner = async (command, args) => {
-  await refreshActiveAgentProxy()
-  return (await execute(command, [...args], { env: buildActiveAgentChildEnv('codex'), timeout: 10_000, windowsHide: true })).stdout
-}
+type LockdownOptions = { command?: string; version?: CommandRunner }
 
-export async function prepareCodexLockdown(stage: AgentStage, launch: AgentLaunch, version: CommandRunner = run): Promise<{ env?: Record<string, string> }> {
+export async function prepareCodexLockdown(stage: AgentStage, launch: AgentLaunch, options: LockdownOptions = {}): Promise<{ env?: Record<string, string> }> {
   if (!launch.lockdown) return {}
-  const printed = await version('codex', ['--version'])
+  const { command = 'codex', version = runCodexCli } = options
+  const printed = await version(command, ['--version'])
   const match = /^codex-cli (\d+)\.(\d+)\.(\d+)(?:\s|$)/.exec(printed.trim())
   const major = Number(match?.[1]), minor = Number(match?.[2]), patch = Number(match?.[3])
   if (!match || !(major > 0 || minor > 160 || (minor === 160 && patch >= 1))) {

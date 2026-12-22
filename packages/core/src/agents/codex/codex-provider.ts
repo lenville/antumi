@@ -1,6 +1,10 @@
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV, providerChatModels, type ProviderLaunch } from '../../provider-launch'
 
-export const codexProviderModels = (provider: Pick<ProviderLaunch, 'models' | 'defaultModel'>) => providerChatModels(provider, (model) => model.id)
+export const codexFastTier = { id: 'priority', name: 'Fast', description: '' }
+
+export const codexProviderModels = (provider: Pick<ProviderLaunch, 'models' | 'defaultModel'>) =>
+  providerChatModels(provider, (model) => model.id).map((model, index) =>
+    provider.models[index]?.fast ? { ...model, serviceTiers: [codexFastTier] } : model)
 
 // Codex on a provider: a model provider of its own in config overrides, under a name fixed by the
 // provider's id, so a thread resumed later finds it again. It reads the key from the variable the

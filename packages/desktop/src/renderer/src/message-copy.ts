@@ -12,5 +12,6 @@ export function copyTextForItem(item: ChatItem): string {
     case 'usageLimit': return item.message ?? item.error ?? ''
     case 'turn': return item.error ?? item.state
     case 'state': return item.activity ?? ''
+    case 'pluginCard': return item.fallback
   }
 }

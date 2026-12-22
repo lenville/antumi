@@ -82,6 +82,66 @@ function dropLocation(event: DragEvent<HTMLElement>, target: RowLocation): DropL
   return { ...target, edge: event.clientY < top + height / 2 ? 'before' : 'after' }
 }
 
+// A row moved to another project's group: taken out of the saved order it sat in and put at the end
+// of the target's. null fromScope: a row with no saved order, as in 无项目.
+export function moveSidebarRowToProject(order: SidebarOrder, fromScope: string | null, toScope: string, id: string): SidebarOrder {
+  if (fromScope === toScope) return order
+  const source = fromScope === null ? undefined : order.rows[fromScope]
+  const target = order.rows[toScope] ?? []
+  if (!source?.includes(id) && target.includes(id)) return order
+  const rows = { ...order.rows }
+  if (fromScope !== null && source) {
+    const remaining = source.filter((entry) => entry !== id)
+    if (remaining.length) rows[fromScope] = remaining
+    else delete rows[fromScope]
+  }
+  rows[toScope] = [...target.filter((entry) => entry !== id), id]
+  return { ...order, rows }
+}
+
+// scope: the saved order the row sits in, when the list is ordered by hand (a child's is its family's).
+export type ProjectDragSource = { id: string; title: string; project: string | null; scope?: string }
+
+// A row dropped on another project's group moves to that project; the source project's own manual
+// order keeps its place among its remaining rows (see useSidebarOrderDrag). A projectless row
+// (project null) may move into any project's group.
+export function useSidebarProjectDrag(onMove: (source: ProjectDragSource, project: string) => void) {
+  const source = useRef<ProjectDragSource | null>(null)
+  const [hover, setHover] = useState<string | null>(null)
+
+  const finish = () => {
+    source.current = null
+    setHover(null)
+  }
+
+  const match = (project: string) => source.current !== null && source.current.project !== project
+
+  return {
+    start: (item: ProjectDragSource) => { source.current = item },
+    finish,
+    target: (project: string) => ({
+      'data-project-drop': hover === project ? 'true' : undefined,
+      onDragOver: (event: DragEvent<HTMLElement>) => {
+        if (!match(project)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+        setHover((previous) => previous === project ? previous : project)
+      },
+      onDragLeave: (event: DragEvent<HTMLElement>) => {
+        if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+        setHover((previous) => previous === project ? null : previous)
+      },
+      onDrop: (event: DragEvent<HTMLElement>) => {
+        const dragging = source.current
+        if (!dragging || !match(project)) return
+        event.preventDefault()
+        onMove(dragging, project)
+        finish()
+      },
+    }),
+  }
+}
+
 export function useSidebarOrderDrag(onMove: (source: RowLocation, target: DropLocation) => void) {
   const source = useRef<RowLocation | null>(null)
   const [hover, setHover] = useState<DropLocation | null>(null)

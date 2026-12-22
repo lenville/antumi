@@ -85,7 +85,7 @@ export function AppPet() {
   const agentProfiles = useCore((s) => s.agentProfiles)
   const workFailure = useCore((s) => s.workFailure)
   const dismissedFailures = useDismissedPetFailures((s) => s.keys)
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   const reduced = useReducedMotion()
 
   const activeInApp = petMode === 'in-app' && level !== 'off'
@@ -180,11 +180,11 @@ export function AppPet() {
   )
   const summary = useMemo(
     () => (activeInApp ? deriveCompanionState(snapshot, dismissedRequests, dismissedFailures) : null),
-    [activeInApp, snapshot, dismissedRequests, dismissedFailures, locale]
+    [activeInApp, snapshot, dismissedRequests, dismissedFailures, language]
   )
   const allPendingSummary = useMemo(
     () => (activeInApp ? deriveCompanionState(snapshot) : null),
-    [activeInApp, snapshot, locale]
+    [activeInApp, snapshot, language]
   )
 
   // Never duplicate PendingRequests for a conversation the user is already viewing in ChatDock,

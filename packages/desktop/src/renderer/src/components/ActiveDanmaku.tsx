@@ -14,7 +14,7 @@ import {
 import { danmakuBacklogSummary, holdDanmakuEvents, releaseDanmakuBacklog } from '../danmaku-backlog'
 import { DanmakuActivityTracker, type DanmakuActivity, type DanmakuEvent, type DanmakuJumpTarget } from '../danmaku-events'
 import { DanmakuScheduler, type AwaitingStageEffect, type DanmakuContext } from '../danmaku-scheduler'
-import { useLocale } from '../i18n'
+import { getLanguage, useLocale } from '../i18n'
 import { hideReason } from '../pet-yield'
 import { usePreferences } from '../preferences'
 import { useReducedMotion } from '../reduced-motion'
@@ -112,7 +112,7 @@ export function ActiveDanmaku({ settingsOpen }: { settingsOpen: boolean }) {
     backlogRef.current = []
     // Two banners a side fit, so the summary takes the side the others leave room on.
     if (folded) {
-      const summary = danmakuBacklogSummary(folded, ctx.locale)
+      const summary = danmakuBacklogSummary(folded, getLanguage())
       const hasAwaiting = awaiting.length > 0 || scheduler.hasPendingAwaiting()
       const bottom = shown.filter((event) => event.fromBackground && event.kind !== 'completed').length + (hasAwaiting ? 1 : 0)
       const top = shown.filter((event) => event.fromBackground && event.kind === 'completed').length

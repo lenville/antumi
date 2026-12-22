@@ -8,7 +8,7 @@ import { AgentMark } from '../components/agent-mark'
 import { useReadyAgents } from '../components/pickers'
 import { RingedAvatar } from '../components/ringed-avatar'
 import { RoutineRow } from '../components/routine-row'
-import { TabScreen, useTabShown } from '../components/tab-screen'
+import { TabScreen } from '../components/tab-screen'
 import { EmptyState, ListGroup, Muted, RowDivider, SectionLabel, tap } from '../components/ui'
 import { listedAgents } from '../handed-out'
 import { ago, t } from '../i18n'
@@ -27,14 +27,13 @@ export function AgentsScreen() {
   const operates = useSession((s) => s.status === 'online' && s.welcome?.access === 'operate')
   // A computer too old to list its agents says so once it has said hello.
   const unsupported = useSession((s) => s.welcome !== null && !agentsSupported(s))
-  const shown = useTabShown('agents')
   const listed = useMemo(() => listedAgents(agents ?? []), [agents])
   const list = useMemo(() => Object.values(conversations), [conversations])
   const ready = useReadyAgents().agents
   return (
     <TabScreen title={t('tabAgents')} note={listed.length > 0 ? t('agentsNote', { count: listed.length }) : undefined} onRefresh={online ? refresh : undefined}>
       {unsupported ? <Muted>{t('agentsUnsupported')}</Muted> : agents === null ? <Muted>{t('loadingAgents')}</Muted> : listed.length === 0 ? <EmptyState icon={Bot} title={t('noSavedAgents')} /> : (
-        <ListGroup>{listed.map((profile) => <AgentRow key={profile.id} profile={profile} conversations={list} ticking={shown} />)}</ListGroup>
+        <ListGroup>{listed.map((profile) => <AgentRow key={profile.id} profile={profile} conversations={list} />)}</ListGroup>
       )}
       {routines && routines.length > 0 ? (
         <ListGroup title={t('routines')} count={routines.length}>{routines.map((routine) => <RoutineRow key={routine.id} routine={routine} />)}</ListGroup>
@@ -44,8 +43,7 @@ export function AgentsScreen() {
   )
 }
 
-// ticking: the ring of one at work turns; off while the tab is not shown.
-function AgentRow({ profile, conversations, ticking }: { profile: AgentProfile; conversations: readonly Conversation[]; ticking: boolean }) {
+function AgentRow({ profile, conversations }: { profile: AgentProfile; conversations: readonly Conversation[] }) {
   const theme = useTheme()
   const activity = useMemo(() => agentActivity(profile.id, conversations), [profile.id, conversations])
   // With none of its conversations on the phone, it is told by what it is for instead.
@@ -55,7 +53,7 @@ function AgentRow({ profile, conversations, ticking }: { profile: AgentProfile; 
     <Pressable accessibilityRole="button" accessibilityLabel={`${profile.name} · ${line}`} onPress={() => { tap(); push({ name: 'agent', id: profile.id }) }}
       style={({ pressed }) => [styles.agent, { backgroundColor: pressed ? theme.press : 'transparent' }]}>
       <RowDivider inset={AGENT_TEXT_INSET} />
-      <RingedAvatar agent={profile.agent} face={profileFace(profile)} status={activity?.status ?? null} animate={ticking} />
+      <RingedAvatar agent={profile.agent} face={profileFace(profile)} status={activity?.status ?? null} />
       <View style={styles.main}>
         <View style={styles.line}>
           <Text style={[type.rowTitle, styles.fill, { color: theme.text }]} numberOfLines={1}>{profile.name}</Text>

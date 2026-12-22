@@ -2,7 +2,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, Task, type RpcConnection } from '@antumi/protocol'
-import { ChatMarkdown } from './ChatMarkdown'
+import { ChatMarkdown, ChatRoots } from './ChatMarkdown'
+import { parseSvgDimensions } from './ChatDiagram'
 import { TaskPlanCard } from './TaskPlanCard'
 import { FileMarkdown } from './FileMarkdown'
 import { usePreferences } from '../preferences'
@@ -149,10 +150,15 @@ describe('chat link presentation', () => {
     Object.assign(window, { antumi: { platform: windows ? 'darwin' : 'win32', revealFile: vi.fn() } })
     try {
       const path = 'D:/MyCode/github/antumi/dist/android/Antumi-0.1.6-arm64-v8a.apk'
-      const html = render(`[APK](/${path}) · [源文件](/D:/My%20Code/文件.ts#L12)`)
+      const html = renderToStaticMarkup(createElement(ChatRoots.Provider, { value: ['/project'] }, createElement(ChatMarkdown, {
+        text: `[APK](/${path}) · [源文件](/D:/My%20Code/文件.ts#L12) · [Win](C:\\project\\README.md) · [Docker](Dockerfile:12)`,
+        highlight: false
+      })))
       const prefix = windows ? '' : '/'
       expect(html).toContain(`data-file-path="${prefix}${path}"`)
       expect(html).toContain(`data-file-path="${prefix}D:/My Code/文件.ts" data-file-line="12"`)
+      expect(html).toContain('data-file-path="C:\\project\\README.md"')
+      expect(html).toContain('data-file-path="Dockerfile" data-file-line="12"')
     } finally {
       Object.assign(window, { antumi: desktop })
       useCore.setState({ rpc: null })
@@ -190,5 +196,26 @@ describe('chat link presentation', () => {
       expect(render(text)).not.toContain('chat-web-link')
       expect(render(text)).not.toContain('chat-link-standalone')
     }
+  })
+
+  it('renders settled box-drawing diagrams and case-insensitive mermaid fences while keeping streaming replies plain', () => {
+    const box = '┌──────────┐\n│ 中文框图 │\n└──────────┘'
+    const settled = renderToStaticMarkup(createElement(ChatMarkdown, {
+      text: `\`\`\`text\n${box}\n\`\`\`\n\n\`\`\`Mermaid\nflowchart LR\n  A --> B\n\`\`\``,
+      highlight: true
+    }))
+    expect(settled).toContain('class="chat-code chat-diagram chat-box-diagram"')
+    expect(settled).toContain('class="box-diagram-svg"')
+    expect(settled).toContain('class="chat-code chat-diagram"')
+    expect(settled).toContain('<span class="chat-code-language">mermaid</span>')
+
+    // While streaming (highlight: false), box diagrams stay plain code blocks so partial frames do not flicker.
+    const streaming = render(`\`\`\`text\n${box}\n\`\`\``)
+    expect(streaming).not.toContain('box-diagram-svg')
+    expect(streaming).toContain('中文框图')
+
+    expect(parseSvgDimensions('<svg viewBox="0 0 1240.4 680.2" width="100%"></svg>')).toEqual({ width: 1241, height: 681 })
+    expect(parseSvgDimensions('<svg width="640" height="320"></svg>')).toEqual({ width: 640, height: 320 })
+    expect(parseSvgDimensions('<svg></svg>')).toEqual({ width: 800, height: 480 })
   })
 })

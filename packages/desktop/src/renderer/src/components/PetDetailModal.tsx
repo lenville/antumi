@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { PetCatalogEntry, PetCommunityEntry, PetMetadata, PetPose } from '@antumi/protocol'
 import type { CodexAnimationState } from '../codex-pet-animation'
-import { t, useLocale } from '../i18n'
+import { contentText, t, useLocale } from '../i18n'
 import { BUILTIN_PET, useCommunityPreview, usePetResource } from '../pet-library'
 import { useReducedMotion } from '../reduced-motion'
 import { CodexPetSprite } from './CodexPetSprite'
@@ -38,8 +38,9 @@ const NATIVE_POSES: Array<{ pose: PetPose; walking?: boolean; label: () => strin
   { pose: 'failed', label: () => t('Pet.animFailed') }
 ]
 
-export function sourceBadgeLabel(source: PetMetadata['source'] | 'petdex' | 'official' | 'builtin'): string {
+export function sourceBadgeLabel(source: PetMetadata['source'] | 'petdex' | 'official' | 'builtin' | 'plugin'): string {
   switch (source) {
+    case 'plugin': return t('Pet.sourcePlugin')
     case 'builtin': return t('Pet.sourceBuiltin')
     case 'local': return t('Pet.sourceLocal')
     case 'codex': return t('Pet.sourceCodex')
@@ -78,7 +79,7 @@ export function PetDetailModal({
   onCancelDownload: (id: string) => void
   onRemove?: (id: string) => void
 }) {
-  const locale = useLocale((s) => s.locale)
+  useLocale((s) => s.language)
   const reduced = useReducedMotion()
   const [codexState, setCodexState] = useState<CodexAnimationState | 'gaze'>('idle')
   const [nativeIndex, setNativeIndex] = useState(0)
@@ -125,10 +126,10 @@ export function PetDetailModal({
 
   const displayName = target.kind === 'community'
     ? target.entry.displayName
-    : target.entry.name[locale === 'zh-CN' ? 'zh' : 'en']
+    : contentText(target.entry.name)
   const description = target.kind === 'community'
     ? (target.entry.description ?? '')
-    : target.entry.description[locale === 'zh-CN' ? 'zh' : 'en']
+    : contentText(target.entry.description)
   const format: 'antumi' | 'codex' = target.kind === 'community'
     ? 'codex'
     : (target.entry.format ?? 'antumi')
@@ -139,7 +140,7 @@ export function PetDetailModal({
     ? 'petdex'
     : isBuiltin
       ? 'builtin'
-      : (target.entry.source ?? 'official')
+      : installedEntry?.plugin ? 'plugin' : (target.entry.source ?? 'official')
   const author = target.kind === 'community' ? target.entry.author : (target.entry.author ?? null)
   const license = target.kind === 'community' ? target.entry.license : (target.entry.license ?? null)
   const version = target.kind === 'community'
@@ -339,7 +340,7 @@ export function PetDetailModal({
                 {t('Pet.openInPetdex')}
               </a>
             )}
-            {!isBuiltin && isInstalled && !download && onRemove && (
+            {!isBuiltin && isInstalled && !installedEntry?.plugin && !download && onRemove && (
               <button type="button" className="button ghost" disabled={busy} onClick={() => onRemove(id)}>
                 {t('Pet.remove')}
               </button>

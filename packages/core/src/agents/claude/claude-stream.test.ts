@@ -607,6 +607,156 @@ describe('ClaudeStream options', () => {
   })
 })
 
+describe('ClaudeStream fast mode', () => {
+  const at = 1
+  // As Claude Code 2.1.340 answers initialize: fast mode on Opus and the default, not on Sonnet.
+  const models = [
+    { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', supportedEffortLevels: ['high'], supportsFastMode: true },
+    { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', supportedEffortLevels: ['high'], supportsFastMode: true },
+    { value: 'sonnet', resolvedModel: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', supportedEffortLevels: ['high'] }
+  ]
+  type Report = { fast_mode_state: string; fast_mode_disabled_reason?: string }
+  const OPT_IN: Report = { fast_mode_state: 'off', fast_mode_disabled_reason: 'sdk_opt_in_required' }
+  const ALLOWED: Report = { fast_mode_state: 'on' }
+  const NO_CREDITS: Report = { fast_mode_state: 'off', fast_mode_disabled_reason: 'extra_usage_disabled' }
+  const live = new ClaudeStream('stage-1', OPTIONS)
+  // An answer as the log keeps it, so each case also holds when a restart replays the log.
+  const answer = (driver: ClaudeStream, requestId: string, response: object = {}) =>
+    driver.apply({ dir: 'in', at, frame: live.logged({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }) })
+  const fastFrames = (driver: ClaudeStream) => driver.due().filter((frame) => JSON.stringify(frame).includes('fast'))
+  const send = (driver: ClaudeStream, frames: unknown[]) => frames.forEach((frame) => driver.apply({ dir: 'out', at, frame }))
+  // Started, initialize answered with `first`; where the start then checks, the check answered with `checked`.
+  const started = (options: ChatStageOptions = OPTIONS, first: Report = OPT_IN, checked: Report = ALLOWED) => {
+    const driver = new ClaudeStream('stage-1', options)
+    send(driver, driver.due())
+    answer(driver, 'antumi-init', { models, ...first, account: { email: 'someone@example.com' } })
+    const check = fastFrames(driver)
+    if (JSON.stringify(check).includes('antumi-fast-opt-in')) {
+      expect(check).toEqual([
+        { type: 'control_request', request_id: 'antumi-fast-opt-in', request: { subtype: 'apply_flag_settings', settings: { fastMode: true } } },
+        { type: 'control_request', request_id: 'antumi-fast-check-1', request: { subtype: 'initialize' } }
+      ])
+      send(driver, check)
+      expect(driver.ready()).toBe(false)
+      answer(driver, 'antumi-fast-opt-in')
+      answer(driver, 'antumi-fast-check-1', checked)
+    }
+    return driver
+  }
+  // What the start then sets fast mode to, sent and answered; null for nothing.
+  const settled = (driver: ClaudeStream): boolean | null => {
+    const [owed] = fastFrames(driver)
+    if (!owed) return null
+    expect(driver.ready()).toBe(false)
+    send(driver, [owed])
+    answer(driver, 'antumi-fast-mode')
+    return Reflect.get(Reflect.get(Reflect.get(Object(owed), 'request'), 'settings'), 'fastMode')
+  }
+  const stateOf = (driver: ClaudeStream) => ofKind(driver.items.list(), 'state')[0]
+  const tiersOf = (driver: ClaudeStream) => stateOf(driver)?.models.map((model) => [model.id, model.serviceTiers?.map((tier) => tier.id)])
+
+  it('offers Fast on the models that have it once the account allows it, opting back out to Standard', () => {
+    const driver = started()
+    expect(tiersOf(driver)).toEqual([['opus', ['fast']], ['sonnet', undefined]])
+    // The check opted in, which would run turns fast: the start sets Standard before any message.
+    expect(settled(driver)).toBe(false)
+    expect(driver.ready()).toBe(true)
+    expect(stateOf(driver)?.serviceTier).toBe('default')
+    // Already opted in by the user's own settings, there is nothing to check and nothing to set.
+    const own = started(OPTIONS, ALLOWED)
+    expect(settled(own)).toBeNull()
+    expect(stateOf(own)).toMatchObject({ serviceTier: 'fast', models: expect.arrayContaining([expect.objectContaining({ id: 'opus', serviceTiers: [expect.objectContaining({ id: 'fast' })] })]) })
+  })
+
+  it.each(['extra_usage_disabled', 'model_not_allowed', 'some_reason_added_later'])('hides the tier where the account cannot use fast mode: %s', (reason) => {
+    const driver = started(OPTIONS, OPT_IN, { fast_mode_state: 'off', fast_mode_disabled_reason: reason })
+    expect(tiersOf(driver)).toEqual([['opus', undefined], ['sonnet', undefined]])
+    expect(stateOf(driver)?.serviceTier).toBeNull()
+    expect(settled(driver)).toBe(false)
+    expect(() => driver.setOption('serviceTier', 'fast')).toThrow(expect.objectContaining({ reason: 'chat-option-invalid' }))
+    // Reported straight away, without an opt-in to wait for, the same.
+    expect(stateOf(started(OPTIONS, NO_CREDITS))?.serviceTier).toBeNull()
+  })
+
+  it('applies the tier it was started with where it may, and Standard where it may not', () => {
+    const fast = { ...OPTIONS, preferred: { model: 'opus', serviceTier: 'fast' } }
+    // The check's opt-in already turned it on.
+    const allowed = started(fast)
+    expect(settled(allowed)).toBeNull()
+    expect(stateOf(allowed)?.serviceTier).toBe('fast')
+    expect(settled(started(fast, OPT_IN, NO_CREDITS))).toBe(false)
+    expect(settled(started({ ...OPTIONS, preferred: { model: 'sonnet', serviceTier: 'fast' } }))).toBe(false)
+    expect(settled(started({ ...OPTIONS, preferred: { serviceTier: 'default' } }, ALLOWED))).toBe(false)
+    expect(settled(started({ ...OPTIONS, preferred: { serviceTier: 'fast' } }, ALLOWED))).toBeNull()
+    // An id that is not Claude's leaves it as it stands.
+    expect(settled(started({ ...OPTIONS, preferred: { serviceTier: 'priority' } }, ALLOWED))).toBeNull()
+  })
+
+  it('checks again on a switch to Fast, which goes with a notice when the account cannot use it', () => {
+    const driver = started()
+    settled(driver)
+    const frames = driver.setOption('serviceTier', 'fast')
+    expect(frames).toEqual([
+      { type: 'control_request', request_id: 'antumi-option-1', request: { subtype: 'apply_flag_settings', settings: { fastMode: true } } },
+      { type: 'control_request', request_id: 'antumi-fast-check-2', request: { subtype: 'initialize' } }
+    ])
+    send(driver, frames)
+    answer(driver, 'antumi-option-1')
+    expect(stateOf(driver)?.serviceTier).toBe('fast')
+    answer(driver, 'antumi-fast-check-2', NO_CREDITS)
+    expect(stateOf(driver)?.serviceTier).toBeNull()
+    expect(ofKind(driver.items.list(), 'notice').at(-1)?.text).toContain('extra_usage_disabled')
+  })
+
+  it('switches back to Standard between turns only', () => {
+    const driver = started(OPTIONS, ALLOWED)
+    const [frame] = driver.setOption('serviceTier', 'default')
+    expect(frame).toEqual({ type: 'control_request', request_id: 'antumi-option-1', request: { subtype: 'apply_flag_settings', settings: { fastMode: false } } })
+    send(driver, [frame])
+    answer(driver, 'antumi-option-1')
+    expect(stateOf(driver)?.serviceTier).toBe('default')
+    expect(stateOf(driver)?.effort).toBeNull()
+    expect(() => driver.setOption('serviceTier', 'priority')).toThrow(expect.objectContaining({ reason: 'chat-option-invalid' }))
+    driver.apply({ dir: 'out', at, frame: driver.send('go').wire, ref: 'ref-1' })
+    expect(() => driver.setOption('serviceTier', 'fast')).toThrow(expect.objectContaining({ reason: 'chat-busy' }))
+  })
+
+  it('hides the tier when a turn reports the account cannot use it, and a later opt-in report does not bring it back', () => {
+    const driver = started({ ...OPTIONS, preferred: { serviceTier: 'fast' } }, ALLOWED)
+    expect(stateOf(driver)?.serviceTier).toBe('fast')
+    driver.apply({ dir: 'out', at, frame: driver.send('go').wire, ref: 'ref-1' })
+    const init = { type: 'system', subtype: 'init', session_id: 's-1', model: 'claude-opus-5-5', ...NO_CREDITS }
+    driver.apply({ dir: 'in', at, frame: live.logged(init) })
+    expect(stateOf(driver)?.serviceTier).toBeNull()
+    driver.apply({ dir: 'in', at, frame: { type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: '', session_id: 's-1', ...OPT_IN } })
+    expect(stateOf(driver)?.serviceTier).toBeNull()
+    expect(stateOf(driver)?.models.some((model) => model.serviceTiers)).toBe(false)
+  })
+
+  it('turns fast mode off with a switch to a model without it, which then shows no tier', () => {
+    const driver = started(OPTIONS, ALLOWED)
+    const frames = driver.setOption('model', 'sonnet')
+    expect(frames).toEqual([
+      { type: 'control_request', request_id: 'antumi-option-1', request: { subtype: 'set_model', model: 'sonnet' } },
+      { type: 'control_request', request_id: 'antumi-option-2', request: { subtype: 'apply_flag_settings', settings: { fastMode: false } } }
+    ])
+    send(driver, frames)
+    answer(driver, 'antumi-option-1')
+    answer(driver, 'antumi-option-2')
+    expect(stateOf(driver)).toMatchObject({ model: 'sonnet', serviceTier: null })
+    expect(() => driver.setOption('serviceTier', 'fast')).toThrow(expect.objectContaining({ reason: 'chat-option-invalid' }))
+    expect(driver.setOption('model', 'opus')).toHaveLength(1)
+  })
+
+  it('lists no tier on a model provider, and checks nothing', () => {
+    const providerModels = [{ id: 'claude-opus-5-5', label: 'Opus', description: null, efforts: [], isDefault: true }]
+    const driver = started({ ...OPTIONS, providerModels })
+    expect(driver.ready()).toBe(true)
+    expect(stateOf(driver)?.models.some((model) => model.serviceTiers)).toBe(false)
+    expect(stateOf(driver)?.serviceTier).toBeNull()
+  })
+})
+
 describe('ClaudeStream commands', () => {
   const at = 1
   const started = (options = OPTIONS) => {

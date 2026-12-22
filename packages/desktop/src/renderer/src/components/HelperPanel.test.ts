@@ -46,22 +46,29 @@ beforeEach(() => {
 })
 
 describe('helper UI', () => {
-  it('offers the selection action for free and task chats, and only with a supported eligible selection', () => {
+  it('hands a selection over, or with none opens the helper, in free and task chats that can have one', () => {
     expect(renderMenu('selected')).toContain('交给小助手')
     expect(renderMenu('selected', { ...parent, taskId: 'task' })).toContain('交给小助手')
-    expect(renderMenu(' ')).toBe('')
+    const empty = renderMenu(' ')
+    expect(empty).toContain('打开小助手')
+    expect(empty).toContain('⌘I')
     for (const patch of [{ helperOf: parent.id }, { discussionId: parent.id }, { squadRunId: parent.id }, { routineId: parent.id }, { archivedAt: 1 }]) {
       expect(renderMenu('selected', { ...parent, ...patch })).toBe('')
+      expect(renderMenu('', { ...parent, ...patch })).toBe('')
     }
     connect([])
     expect(renderMenu('selected')).toBe('')
+    expect(renderMenu('')).toBe('')
   })
 
-  it('hides an unused helper in both inspectors, then shows it with its approval indicator', () => {
+  it('offers a helper draft in both inspectors, then shows the helper with its approval indicator', () => {
     for (const html of [
       renderToStaticMarkup(createElement(ConversationInspector, { conversation: parent, widthRatio: 0.35, onWidthRatioChange: () => {} })),
       renderToStaticMarkup(createElement(TaskInspector, { task, widthRatio: 0.35, onWidthRatioChange: () => {} }))
-    ]) expect(html).not.toContain('>小助手')
+    ]) {
+      expect(html).toContain('>小助手')
+      expect(html).not.toContain('aria-label="小助手等你处理"')
+    }
     useCore.setState({ conversations: { [parent.id]: parent, [helper.id]: helper } })
     const conversationHtml = renderToStaticMarkup(createElement(ConversationInspector, { conversation: parent, widthRatio: 0.35, onWidthRatioChange: () => {} }))
     const taskHtml = renderToStaticMarkup(createElement(TaskInspector, { task, widthRatio: 0.35, onWidthRatioChange: () => {} }))
@@ -86,6 +93,16 @@ describe('helper UI', () => {
     expect(html).toContain('不占主会话的上下文')
     expect(html).toContain('placeholder="交给小助手…"')
     expect(html).toContain('正在读取模型')
+    expect(html).not.toContain('带上主会话上下文')
+  })
+
+  it('offers the main conversation\'s context to a new helper where core gives it, as last chosen', () => {
+    connect(['conversation-helper', 'helper-context'])
+    usePreferences.setState({ helperContext: true })
+    const html = renderToStaticMarkup(createElement(HelperPanel, { parent }))
+    expect(html).toContain('带上主会话上下文')
+    expect(html).toContain('<input type="checkbox" checked=""/>带上主会话上下文')
+    usePreferences.setState({ helperContext: false })
   })
 
   it('sets the empty helper in the chat font the settings choose', () => {

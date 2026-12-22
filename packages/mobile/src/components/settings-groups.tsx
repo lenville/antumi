@@ -1,19 +1,22 @@
 import { useEffect, useState, type ComponentProps, type ReactElement } from 'react'
-import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, Switch, Text, View, useColorScheme } from 'react-native'
+import { ActivityIndicator, Alert, AppState, Linking, Pressable, StyleSheet, Switch, Text, TextInput, View, useColorScheme } from 'react-native'
 import * as LocalAuthentication from 'expo-local-authentication'
-import { BatteryCharging, Bell, Download, Fingerprint, Gauge, Info, Laptop, LogOut, MessageSquare, Palette, RefreshCw, Settings, Shield, SunMoon, Wifi, WifiOff } from 'lucide-react-native'
+import { BatteryCharging, Bell, Download, Fingerprint, Gauge, Info, KeyRound, Laptop, LogOut, MessageSquare, Palette, Pencil, RefreshCw, Settings, Shield, SunMoon, Wifi, WifiOff } from 'lucide-react-native'
 import { androidNotices, backgroundService, computerNotices } from '../android-connection'
 import { apkUpdatesAvailable, openApkUpdate } from '../apk-update'
 import { t } from '../i18n'
-import { reset, useNavigation } from '../navigation'
+import { push, reset, useNavigation } from '../navigation'
 import { APPEARANCES, PALETTE_NAMES, appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from '../appearance-choice'
-import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, setAppearance, setBackgroundConnection, setConversationAlerts, setLock, setPalette, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
+import { computerOf, connect, disconnect, forget, pushTurnedOff, pushTurnedOn, renameComputer, setAppearance, setBackgroundConnection, setConversationAlerts, setLock, setPalette, setOfflineAlerts, setOfflineRecovery, startBackgroundConnection, useSession } from '../session'
 import { quotaNotices, openAppSettings, pushAvailable, startPush, usePush, type PushState } from '../push'
-import type { Computer } from '../storage'
-import { PALETTES, radius, type, useTheme } from '../theme'
+import { sshAvailable } from '../ssh'
+import { sshSummary } from '../ssh-config'
+import { computerLabel, type Computer } from '../storage'
+import { PALETTES, radius, space, type, useTheme } from '../theme'
 import { checkNow, currentVersion, updatesSupported, useUpdate } from '../updates'
 import { updateFailure } from '../update-failure'
-import { ListGroup, ListRow, Muted, Segmented, tap } from './ui'
+import { Dialog } from './dialog'
+import { Button, ListGroup, ListRow, Muted, Segmented, tap } from './ui'
 
 // The phone's settings as groups, shared by the 我的 tab and the settings reached with no computer
 // picked: notifications, appearance, security, the current computer and about.
@@ -201,29 +204,64 @@ export function SecurityGroup() {
 export function ThisComputerGroup({ computer }: { computer: Computer }) {
   const theme = useTheme()
   const status = useSession((s) => s.status)
+  // Removing it on the computer takes a live link; offline, only this phone can forget it.
+  const selfRevoke = useSession((s) => s.status === 'online' && (s.welcome?.features.includes('mobile-self-revoke') ?? false))
+  const [renaming, setRenaming] = useState(false)
+  const [renameText, setRenameText] = useState('')
+  const leave = async (revoke: boolean) => {
+    const route = useNavigation.getState().stack.at(-1)
+    const removed = await forget(computer.key, { revoke })
+    if (revoke && !removed) Alert.alert(t('forget'), t('forgetRevokeFailed'))
+    if (!useSession.getState().current && useNavigation.getState().stack.at(-1) === route) reset({ name: 'computers' })
+  }
   const unpair = () => {
-    Alert.alert(t('forget'), t('forgetConfirm', { name: computer.name }), [
+    Alert.alert(t('forget'), t(selfRevoke ? 'forgetConfirm' : 'forgetConfirmLocal', { name: computerLabel(computer) }), [
       { text: t('back'), style: 'cancel' },
-      { text: t('forget'), style: 'destructive', onPress: () => {
-        const route = useNavigation.getState().stack.at(-1)
-        void forget(computer.key).then(() => {
-          if (!useSession.getState().current && useNavigation.getState().stack.at(-1) === route) reset({ name: 'computers' })
-        })
-      } }
+      { text: t('forgetLocal'), onPress: () => void leave(false) },
+      ...(selfRevoke ? [{ text: t('forgetRevoke'), style: 'destructive' as const, onPress: () => void leave(true) }] : [])
     ])
   }
   return (
-    <ListGroup title={t('thisComputer')}>
-      <ListRow icon={Laptop} title={computer.name} subtitle={computer.hosts.join(' · ')} chevron={false} />
-      <ListRow icon={Shield} title={t('access')} chevron={false}
-        trailing={<Text style={[type.rowSub, { color: theme.textMuted }]}>{computer.access === 'operate' ? t('accessOperate') : t('accessView')}</Text>} />
-      {status === 'revoked' ? null : status === 'disconnected' ? (
-        <ListRow key="reconnect" icon={Wifi} title={t('reconnect')} onPress={() => void connect(computer.key)} chevron={false} />
-      ) : (
-        <ListRow key="disconnect" icon={WifiOff} title={t('disconnect')} onPress={() => void disconnect()} chevron={false} />
-      )}
-      <ListRow icon={LogOut} iconTone="danger" titleTone="danger" title={t('forget')} chevron={false} onPress={unpair} />
-    </ListGroup>
+    <>
+      <ListGroup title={t('thisComputer')}>
+        <ListRow icon={Laptop} title={computerLabel(computer)} subtitle={computer.hosts.join(' · ')} chevron={false}
+          trailing={
+            <Pressable accessibilityRole="button" accessibilityLabel={t('renameComputer')} hitSlop={8}
+              onPress={() => { tap(); setRenameText(computerLabel(computer)); setRenaming(true) }}
+              style={({ pressed }) => [styles.edit, { opacity: pressed ? 0.6 : 1 }]}>
+              <Pencil size={18} color={theme.textMuted} strokeWidth={1.9} />
+            </Pressable>
+          } />
+        <ListRow icon={Shield} title={t('access')} chevron={false}
+          trailing={<Text style={[type.rowSub, { color: theme.textMuted }]}>{computer.access === 'operate' ? t('accessOperate') : t('accessView')}</Text>} />
+        {sshAvailable ? (
+          <ListRow key="ssh" icon={KeyRound} title={t('sshConnection')}
+            subtitle={sshSummary(computer.ssh, (key) => t(key)) ?? t('sshNotConfigured')} subtitleLines={2}
+            onPress={() => push({ name: 'ssh', computer: computer.key })} />
+        ) : null}
+        {status === 'revoked' ? null : status === 'disconnected' ? (
+          <ListRow key="reconnect" icon={Wifi} title={t('reconnect')} onPress={() => void connect(computer.key)} chevron={false} />
+        ) : (
+          <ListRow key="disconnect" icon={WifiOff} title={t('disconnect')} onPress={() => void disconnect()} chevron={false} />
+        )}
+        <ListRow icon={LogOut} iconTone="danger" titleTone="danger" title={t('forget')} chevron={false} onPress={unpair} />
+      </ListGroup>
+      {renaming ? (
+        <Dialog title={t('renameComputer')} onClose={() => setRenaming(false)}>
+          <TextInput value={renameText} onChangeText={setRenameText} autoFocus
+            style={[type.body, styles.rename, { color: theme.text, backgroundColor: theme.sunken }]}
+            placeholder={computer.name} placeholderTextColor={theme.text3} />
+          <Muted>{t('renameComputerHint')}</Muted>
+          <View style={styles.dialogActions}>
+            <Button label={t('back')} onPress={() => setRenaming(false)} style={styles.dialogButton} />
+            <Button label={t('save')} kind="primary" disabled={!renameText.trim()} style={styles.dialogButton} onPress={() => {
+              setRenaming(false)
+              void renameComputer(computer.key, renameText)
+            }} />
+          </View>
+        </Dialog>
+      ) : null}
+    </>
   )
 }
 
@@ -264,5 +302,9 @@ const styles = StyleSheet.create({
   swatches: { flexDirection: 'row', gap: 2 },
   ring: { width: 34, height: 34, borderRadius: radius.pill, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   swatch: { width: 24, height: 24, borderRadius: radius.pill, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden', flexDirection: 'row', transform: [{ rotate: '-45deg' }] },
-  half: { flex: 1 }
+  half: { flex: 1 },
+  edit: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  rename: { borderRadius: radius.control, paddingHorizontal: space.md, paddingVertical: space.sm, minHeight: 42 },
+  dialogActions: { flexDirection: 'row', gap: space.sm },
+  dialogButton: { flex: 1 }
 })

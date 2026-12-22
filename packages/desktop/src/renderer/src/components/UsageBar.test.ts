@@ -91,6 +91,21 @@ describe('status bar usage visibility', () => {
     expect(render()).toBe('')
   })
 
+  it('shows a provider balance without a percentage, including zero and stale amounts', () => {
+    const wallet = { balance: '$0.00', toppedUp: '$0.00', granted: '$0.00', hasCredits: false, unlimited: false }
+    const usage = plan({ windows: [], plan: null, wallet })
+    const deepseek = { ...provider(usage), id: 'ds', name: 'DeepSeek', preset: 'deepseek' } as const
+    useCore.setState({ modelProviders: [deepseek] })
+    usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
+    expect(render()).toContain('$0.00')
+    expect(render()).not.toContain('usage-meter')
+    useCore.setState({ modelProviders: [{ ...deepseek, planUsage: { ...usage, status: 'error', error: 'request-failed' } }] })
+    expect(render()).toContain('usage-stale')
+    expect(render()).toContain('$0.00')
+    usePreferences.setState({ hiddenUsageProviders: ['ds'] })
+    expect(render()).toBe('')
+  })
+
   it('shows a plan alone when every agent is hidden, and its refused key as one to update', () => {
     usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
     useCore.setState({ modelProviders: [provider(plan({ status: 'error', error: 'auth-expired', windows: [] }))] })

@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import Svg, { Circle, Path } from 'react-native-svg'
 import type { TaskStatus } from '@antumi/protocol'
 import { useTheme, type Theme } from '../theme'
@@ -13,7 +14,7 @@ export function taskStatusSoft(theme: Theme, status: TaskStatus): string {
   return status === 'running' ? theme.runningSoft : status === 'review' ? theme.waitingSoft : status === 'done' ? theme.successSoft : theme.raised
 }
 
-export function TaskGlyph({ status, size = 14 }: { status: TaskStatus; size?: number }) {
+export const TaskGlyph = memo(function TaskGlyph({ status, size = 14 }: { status: TaskStatus; size?: number }) {
   const theme = useTheme()
   const color = taskStatusColor(theme, status)
   return (
@@ -33,4 +34,4 @@ export function TaskGlyph({ status, size = 14 }: { status: TaskStatus; size?: nu
       )}
     </Svg>
   )
-}
+})

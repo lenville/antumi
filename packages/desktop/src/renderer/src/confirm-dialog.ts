@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { create } from 'zustand'
 
 export type ConfirmRequest = {
@@ -9,11 +10,17 @@ export type ConfirmRequest = {
   cancel?: string | false
   // Losing something the user cannot get back.
   danger?: boolean
-  // Something more to do along with it, ticked or not to begin with; askConfirmWithOption reads it back.
-  option?: { label: string; checked: boolean }
+  // Focus the action so Enter confirms. Off by default for destructive actions.
+  focusConfirm?: boolean
+  // Things more to do along with it, each ticked or not to begin with; askConfirmWithOptions reads them back.
+  options?: readonly ConfirmOption[]
+  // Structured detail under the message, for what plain text cannot lay out (a plugin's access list).
+  content?: ReactNode
 }
 
-type Asking = ConfirmRequest & { answer(confirmed: boolean, option?: boolean): void }
+export type ConfirmOption = { label: string; checked: boolean }
+
+type Asking = ConfirmRequest & { answer(confirmed: boolean, ticked?: readonly boolean[]): void }
 
 export const useConfirmDialog = create<{ asking: Asking | null }>()(() => ({ asking: null }))
 
@@ -23,20 +30,27 @@ export function askConfirm(request: ConfirmRequest): Promise<boolean> {
   return ask(request).then(({ confirmed }) => confirmed)
 }
 
-// The same, with its option: whether it was ticked, or null when the user declined.
-export async function askConfirmWithOption(request: ConfirmRequest & { option: NonNullable<ConfirmRequest['option']> }): Promise<{ option: boolean } | null> {
-  const { confirmed, option } = await ask(request)
-  return confirmed ? { option } : null
+// The same, with one option: whether it was ticked, or null when the user declined.
+export async function askConfirmWithOption({ option, ...request }: ConfirmRequest & { option: ConfirmOption }): Promise<{ option: boolean } | null> {
+  const ticked = await askConfirmWithOptions({ ...request, options: [option] })
+  return ticked ? { option: ticked[0] ?? false } : null
 }
 
-function ask(request: ConfirmRequest): Promise<{ confirmed: boolean; option: boolean }> {
+// With several: whether each was ticked, in order, or null when the user declined.
+export async function askConfirmWithOptions(request: ConfirmRequest & { options: readonly ConfirmOption[] }): Promise<boolean[] | null> {
+  const { confirmed, ticked } = await ask(request)
+  return confirmed ? ticked : null
+}
+
+function ask(request: ConfirmRequest): Promise<{ confirmed: boolean; ticked: boolean[] }> {
   useConfirmDialog.getState().asking?.answer(false)
   return new Promise((resolve) => {
     const asking: Asking = {
       ...request,
-      answer: (confirmed, option = request.option?.checked ?? false) => {
+      focusConfirm: request.focusConfirm ?? !request.danger,
+      answer: (confirmed, ticked) => {
         if (useConfirmDialog.getState().asking === asking) useConfirmDialog.setState({ asking: null })
-        resolve({ confirmed, option })
+        resolve({ confirmed, ticked: (request.options ?? []).map((option, index) => ticked?.[index] ?? option.checked) })
       }
     }
     useConfirmDialog.setState({ asking })

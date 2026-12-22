@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentLaunch, AgentStage } from '../agent-adapter'
 
-vi.mock('./omp-cli', () => ({ requireOmp: async () => '/usr/local/bin/omp', detectOmp: vi.fn(), ompCatalog: vi.fn(), ompInstallation: vi.fn() }))
+vi.mock('./omp-cli', () => ({ requireOmp: async () => '/usr/local/bin/omp', detectOmp: vi.fn(), ompCatalog: vi.fn(), ompCatalogConfigFiles: vi.fn(), ompInstallation: vi.fn() }))
 
 const { omp } = await import('./omp-adapter')
 

@@ -6,7 +6,7 @@ import { pickDanmakuSkin } from '../danmaku-lanes'
 import { CUSTOM_PERSONA_PRESETS, fillDanmakuLine, LocalDanmakuBank } from '../danmaku-local'
 import { DEFAULT_DANMAKU_PREFERENCES, type DanmakuItemSkin, type DanmakuPreferences, type DanmakuScope } from '../danmaku-preferences'
 import { danmakuVoice, pickDanmakuPresentation, type DanmakuRenderItem } from '../danmaku-scheduler'
-import { t, useLocale } from '../i18n'
+import { contentText, t, useLocale } from '../i18n'
 import { setPreference, usePreferences } from '../preferences'
 import { useReducedMotion } from '../reduced-motion'
 import { DanmakuAiSettings } from './DanmakuAiSettings'
@@ -266,9 +266,9 @@ export function DanmakuSettings() {
                   key={preset.id}
                   type="button"
                   className="danmaku-preset-chip"
-                  onClick={() => patch({ customPrompt: locale === 'en' ? preset.prompt.en : preset.prompt.zh })}
+                  onClick={() => patch({ customPrompt: contentText(preset.prompt) })}
                 >
-                  {locale === 'en' ? preset.label.en : preset.label.zh}
+                  {contentText(preset.label)}
                 </button>
               ))}
             </div>

@@ -1,13 +1,13 @@
 import { PROJECT_GITHUB_URL } from '@antumi/protocol'
 import { contactAuthor } from '../contact-author'
-import { t, useLocale } from '../i18n'
+import { contentText, t, useLocale } from '../i18n'
 import { githubIntegrationIssueUrl } from '../support-report'
 
 export function IntegrationHelp({ kind }: { kind: 'source' | 'agent' }) {
   const locale = useLocale((state) => state.locale)
   const source = kind === 'source'
   const title = t(source ? 'IntegrationHelp.sourceTitle' : 'IntegrationHelp.agentTitle')
-  const guide = `${PROJECT_GITHUB_URL}/blob/main/docs/${source ? 'PLUGINS.md' : locale === 'zh-CN' ? 'ADDING-AN-AGENT.md' : 'ADDING-AN-AGENT.en.md'}`
+  const guide = `${PROJECT_GITHUB_URL}/blob/main/docs/${source ? 'PLUGINS.md' : contentText({ zh: 'ADDING-AN-AGENT.md', en: 'ADDING-AN-AGENT.en.md' })}`
   return <div className="integration-help">
     <p className="integration-help-title">{title}</p>
     <p className="settings-row-description">{t(source ? 'IntegrationHelp.sourceDescription' : 'IntegrationHelp.agentDescription')}</p>

@@ -180,6 +180,12 @@ describe('placeContextMenu', () => {
     expect(placeContextMenu({ x: 240, y: 540 }, 'start', false, size, viewport)).toEqual({ x: 240, y: 420 })
   })
 
+  it('keeps the toggle button clear on either side of the menu', () => {
+    const at = { x: 240, y: 540, flipY: 508 }
+    expect(placeContextMenu(at, 'end', false, size, viewport)).toEqual({ x: 80, y: 388 })
+    expect(placeContextMenu(at, 'end', false, size, { ...viewport, height: 700 })).toEqual({ x: 80, y: 540 })
+  })
+
   it('leaves a gap when placing the menu above the point', () => {
     expect(placeContextMenu({ x: 240, y: 200 }, 'start', true, size, viewport)).toEqual({ x: 240, y: 76 })
   })

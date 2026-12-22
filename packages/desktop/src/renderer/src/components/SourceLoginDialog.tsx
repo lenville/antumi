@@ -1,14 +1,14 @@
 import { SupportActions } from './ContactAuthor'
-import { getLocale, t, tr } from '../i18n'
+import { t, tr, translated } from '../i18n'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { translatedText, type LoginPrompt } from '@antumi/protocol'
+import type { LoginPrompt } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { answerLogin, closeLogin, useCore } from '../core-store'
 import { sourceProblemText } from '../labels'
 
 // One question of a sign-in flow. Keyed by prompt id, so each question starts empty.
 function PromptForm({ prompt }: { prompt: LoginPrompt }) {
-  prompt = translatedText(prompt, getLocale())
+  prompt = translated(prompt)
   const ids = useId()
   const input = useRef<HTMLInputElement & HTMLSelectElement>(null)
   const [value, setValue] = useState(prompt.defaultValue ?? prompt.options?.[0]?.value ?? '')
@@ -35,7 +35,7 @@ function PromptForm({ prompt }: { prompt: LoginPrompt }) {
           <select id={`${ids}-answer`} ref={input} className="input modal-input" value={value} onChange={(e) => setValue(e.target.value)}>
             {(prompt.options ?? []).map((option) => (
               <option key={option.value} value={option.value}>
-                {translatedText(option, getLocale()).label}
+                {translated(option).label}
               </option>
             ))}
           </select>
@@ -60,7 +60,7 @@ function PromptForm({ prompt }: { prompt: LoginPrompt }) {
             <>
               {' '}
               <a href={prompt.link.url} target="_blank" rel="noreferrer">
-                {translatedText(prompt.link, getLocale()).label}
+                {translated(prompt.link).label}
               </a>
             </>
           )}
@@ -114,7 +114,7 @@ export function SourceLoginDialog() {
 
         {notices.map((notice, index) => (
           <div key={index} className="login-notice">
-            <p>{translatedText(notice, getLocale()).message}</p>
+            <p>{translated(notice).message}</p>
             {notice.code && (
               <div className="login-code">
                 <code>{notice.code}</code>

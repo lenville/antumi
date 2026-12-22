@@ -1,5 +1,6 @@
 import { RpcError, type ChatQueued, type RpcConnection } from '@antumi/protocol'
 import { forgetQueuedEdit, queueEditsOf, rememberQueuedEdit } from './composer-drafts'
+import { withoutAddedContext } from './added-context'
 import { canEditInComposer, editInComposer } from './composer-insertions'
 import { perform, useCore } from './core-store'
 import { t } from './i18n'
@@ -37,7 +38,9 @@ export function recoverQueuedEdit(id: string, ref: string): Promise<boolean> {
       if (error instanceof RpcError && error.reason === 'chat-nothing-queued') forgetQueuedEdit(id, ref)
       throw error
     }
-    return !messageEditOf(id) && editInComposer(id, entry, ref)
+    // What plugins added goes, as in an edit in place: sent again, it is asked afresh rather than
+    // carried as if the person had attached it.
+    return !messageEditOf(id) && editInComposer(id, { ...entry, ...withoutAddedContext(entry.text, entry.references) }, ref)
   }).then((restored) => Boolean(restored)).finally(() => recovering.delete(key))
   recovering.set(key, recovery)
   return recovery

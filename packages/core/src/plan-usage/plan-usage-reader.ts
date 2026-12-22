@@ -1,10 +1,10 @@
-import type { ModelProvider, UsageWindow } from '@antumi/protocol'
+import type { ModelProvider, ProviderPlanUsage } from '@antumi/protocol'
 import { limitedProviderText, withProviderHeaders } from '../provider-request'
 import { UsageFetchError } from '../usage-source'
 
 // Reads one provider's plan with its key. Throws UsageFetchError: 'auth-expired' when the service
 // refuses the key, 'request-failed' for anything else.
-export type PlanUsageReader = (provider: ModelProvider, apiKey: string) => Promise<{ windows: UsageWindow[]; plan: string | null }>
+export type PlanUsageReader = (provider: ModelProvider, apiKey: string) => Promise<Pick<ProviderPlanUsage, 'windows' | 'plan' | 'wallet'>>
 
 const TIMEOUT_MS = 15_000
 const BODY_LIMIT = 256 * 1024

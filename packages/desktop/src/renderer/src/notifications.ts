@@ -3,6 +3,7 @@ import { quotaAlertText } from '@antumi/protocol'
 import { getLocale, t } from './i18n'
 import { attentionCount, noticesBetween, unseenConversations, type Notice } from './attention'
 import { openConversationTarget, openUsageCard, setSettingsOpen, selectTask, setInboxOpen, setInboxTab, setInspectorOpen, setRoutinesOpen, setTaskInspectorTab, useCore } from './core-store'
+import { pluginNotice } from './plugin-notification'
 import { prNoticesBetween } from './pr-notices'
 import { canNotify, canShowDesktopPet, canShowIsland, canShowRequestPopup, notify, onNotificationClick, onWatchedNotificationClick, setBackendLocation, setBadge, setRequestPopupMode, takePendingOpen, tellRequestPopupAttention, wantRequestPopup } from './desktop-bridge'
 import { useBackendLocation } from './backend-location-state'
@@ -27,6 +28,7 @@ export function startNotifications(): void {
   // Where a notification click leads. A notification from a backend this window was not on hands
   // its target over when the window gets there, so the same opening serves both.
   const openTarget = (target: Notice['target']): void => {
+    if (target.kind === 'none') return
     // A task from a backend the window was not on may have gone by the time it gets there.
     if (target.kind === 'task' && !useCore.getState().tasks[target.id]) return
     if (target.kind === 'task') selectTask(target.id)
@@ -65,6 +67,8 @@ export function startNotifications(): void {
       const alert = next.quotaAlert
       notify({ ...quotaAlertText(alert, getLocale() !== 'en'), target: alert.target.kind === 'agent' ? { kind: 'usage', agent: alert.target.agent } : { kind: 'providers' } })
     }
+    // Only what the user allowed notifications for, and told of once however many windows are open.
+    if (next.pluginNotification && next.pluginNotification !== prev.pluginNotification && usePreferences.getState().notifications) notify(pluginNotice(next.pluginNotification, next.plugins))
     const failure = next.workFailure
     if (failure && failure !== prev.workFailure && !toldFailures.has(failure.id)) {
       toldFailures.add(failure.id)
@@ -87,7 +91,7 @@ export function startNotifications(): void {
     } else if (changed && !stopped) tellRework([changed])
     // Back in touch with core: what it did on its own meanwhile, or while the app was closed.
     if (next.connection === 'connected' && prev.connection !== 'connected' && next.rpc?.features.includes('source-rework')) void catchUpRework(next)
-    if ((next.conversations !== prev.conversations || next.tasks !== prev.tasks) && away) {
+    if ((next.conversations !== prev.conversations || next.tasks !== prev.tasks || next.squadRuns !== prev.squadRuns) && away) {
       for (const notice of noticesBetween(prev, next, !popupOn(), !islandUp())) {
         if (notice.turnKey) {
           if (toldTurns.has(notice.turnKey)) continue

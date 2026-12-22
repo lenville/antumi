@@ -1,11 +1,13 @@
 import { chmod, mkdir } from 'node:fs/promises'
 import net from 'node:net'
+import { dirname } from 'node:path'
 import {
   DaemonRequest,
   createLineDecoder,
   daemonSchemas,
   isDaemonMethod,
   antumiPaths,
+  isOpenHarmony,
   type DaemonMethod,
   type DaemonResult
 } from '@antumi/protocol/node'
@@ -21,6 +23,10 @@ delete process.env.ELECTRON_RUN_AS_NODE
 
 const paths = antumiPaths()
 await mkdir(paths.home, { recursive: true, mode: 0o700 })
+// HarmonyOS keeps the socket in the app sandbox, whose antumi folder is the daemon's to make.
+if (isOpenHarmony()) {
+  await mkdir(dirname(paths.daemonSocket), { recursive: true, mode: 0o700 })
+}
 // The app starts a daemon whenever it starts core, trusting one already there to keep the socket:
 // the one started beside it says so in a line and leaves.
 await claimEndpoint(paths.daemonSocket).catch((error: unknown) => {

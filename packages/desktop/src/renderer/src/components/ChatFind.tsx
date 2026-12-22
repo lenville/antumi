@@ -201,7 +201,7 @@ export function ChatFind({ state, scope, container, onOpen, loadOlder, hasOlder 
         <button type="button" className="tool-button" aria-label={t('ChatFind.nextResult')} data-tooltip={t('ChatFind.nextResultEnter')} disabled={!result.count} onClick={() => next(1)}><ArrowDownIcon /></button>
         <button type="button" className="tool-button" aria-label={t('ChatFind.closeSearch')} data-tooltip={t('ChatFind.closeSearchEsc')} onClick={close}><CloseIcon /></button>
       </div>
-      {failed && <div className="chat-find-error" role="status">{tr('ChatFind.failedToLoadEarlierMessages', { value1: <button type="button" className="link-button" onClick={() => setRetry((value) => value + 1)}>{t('ChatContextMenu.retry')}</button> })}</div>}
+      {failed && <div className="chat-find-error" role="status">{tr('ChatFind.failedToLoadEarlierMessages', { link: (children) => <button type="button" className="link-button" onClick={() => setRetry((value) => value + 1)}>{children}</button> })}</div>}
     </div>
   )
 }

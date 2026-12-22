@@ -39,8 +39,8 @@ const LOGOS = {
   deepseek: image(deepseekLogo)
 } satisfies Record<ProviderLogo, () => ReactElement>
 
-// A preset's mark is its vendor's logo on a neutral tile. A custom provider has a dashed + and a
-// local proxy its initial, as there is no vendor to show.
+// A preset's mark is its vendor's logo. A custom provider has a + and a local proxy its initial, as
+// there is no vendor to show.
 export function ProviderMark({ preset }: { preset: ModelProviderPreset | 'local' }) {
   if (preset === 'custom') return <span className="provider-mark" data-vendor="custom" aria-hidden="true">+</span>
   if (preset === 'local') return <span className="provider-mark" data-vendor="local" aria-hidden="true">C</span>

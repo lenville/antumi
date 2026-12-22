@@ -178,6 +178,7 @@ export function turnText(turn: TurnEnd, now: number): string {
 }
 
 export function usageLimitText(limit: UsageLimit, now: number): string {
+  if (limit.rateLimited) return limit.resetsAt === null ? say('workbuddy_rate_limited') : say('workbuddy_rate_limited_until', clock(limit.resetsAt, now))
   if (limit.status === 'retrying') return say('usage_limit_resuming')
   if (limit.status === 'continued') return limit.continuedAt === null ? say('usage_limit_resumed') : say('usage_limit_resumed_at', clock(limit.continuedAt, now))
   if (limit.status === 'waiting' && limit.autoContinue && limit.continueAt !== null) return say('usage_limit_auto_at', clock(limit.continueAt, now))

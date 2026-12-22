@@ -1,21 +1,20 @@
-import { SupportActions } from './ContactAuthor'
+import { z } from 'zod'
+import './squad-org.css'
 import { t, tr } from '../i18n'
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, resolveSquadRoster, saveSquad, squadModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
-import { timeAgo } from '../conversation-state'
-import { AgentIcon, AgentsIcon, ChevronRightIcon, CopyIcon, PencilIcon, PlusIcon, SquadIcon } from './icons'
+import { AgentIcon, AgentsIcon, CopyIcon, PencilIcon, PlusIcon, SlidersIcon, SquadIcon } from './icons'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { usePreferences } from '../preferences'
-import { ProviderPicker } from './ProviderPicker'
-import { resolveModel, useProviderCatalogState } from '../agent-models'
+import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalogState } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
-import { AgentModelPicker } from './AgentModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { effortLabel } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { MemberModePicker } from './MemberModePicker'
@@ -23,8 +22,38 @@ import { Segmented } from './SettingsControls'
 import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
 import { withGroupSections } from '../agent-groups'
+import { askConfirm } from '../confirm-dialog'
 
-const LEADER_DUTY = () => t('Squads.readOnlyLeaderBreaksDownWorkAssignsMembers')
+const LEADER_DUTY = () => t('Squads.leaderDuty')
+
+const SaveIssues = z.array(z.object({ message: z.string(), params: z.object({ reason: z.string().optional() }).optional() }))
+
+function saveIssueText(message: string, reason?: string): string {
+  if (reason === 'squad-developer-required') return t('Squads.chooseEditableMember')
+  return reason ? reasonText(reason, message) : message
+}
+
+// What the first problem of a team's fields says, in words.
+function problemText(problem: { code: string; message: string; path: PropertyKey[]; params?: { reason?: unknown } } | undefined): string {
+  if (problem?.code === 'too_small' && problem.path[0] === 'members') return t('Squads.needTwoMembers')
+  const reason: unknown = problem?.code === 'custom' ? problem.params?.reason : undefined
+  return saveIssueText(problem?.message ?? t('Squads.checkSquadConfiguration'), typeof reason === 'string' ? reason : undefined)
+}
+
+function showSaveError(message: string) {
+  let detail = message
+  try {
+    // Older backends send the validation issues as JSON in the RPC error message.
+    const parsed = SaveIssues.safeParse(JSON.parse(message))
+    if (parsed.success) {
+      const issue = parsed.data[0]
+      detail = issue ? saveIssueText(issue.message, issue.params?.reason) : t('Squads.checkSquadConfiguration')
+    }
+  } catch {
+    // Transport and application errors already have a text message.
+  }
+  void askConfirm({ title: t('Squads.saveFailed'), message: detail, confirm: t('Updates.gotIt'), cancel: false })
+}
 
 // The squads live on a page of their own, opened from here like the routines; the sidebar keeps
 // no list of them.
@@ -57,7 +86,7 @@ export function SquadsEntry() {
 const leaderOf = (squad: Pick<Squad, 'members' | 'leaderId'>) => squad.members.find((member) => member.id === squad.leaderId) ?? null
 
 function capabilityText(member: SquadMember, leader: boolean): string {
-  if (leader) return t('Squads.leaderReadOnly')
+  if (leader) return t('SquadWorkPanel.leader')
   return member.capability === 'develop' ? t('Squads.developmentTesting') : t('Squads.readOnlyAnalysis')
 }
 
@@ -84,8 +113,6 @@ function SquadList() {
   const [query, setQuery] = useState('')
   const shown = narrowList(all, tab, query)
   const searching = searchNeedle(query) !== ''
-  // Read once a render: the cards say how long ago each changed.
-  const now = Date.now()
   return (
     <section className="squads-section" aria-label={t('Squads.developmentSquads')}>
       <div className="squads-tabs">
@@ -94,8 +121,8 @@ function SquadList() {
       </div>
       <ListSearch label={t('Squads.search')} hint={t('ListSearch.byNameOrDescription')} value={query} onChange={setQuery} />
       {searching && shown.length === 0 ? <p className="worktrees-empty muted">{t('Squads.noSearchMatches', { query: query.trim() })}</p> : tab === 'archived' && shown.length === 0 ? <p className="worktrees-empty muted">{t('Squads.noArchivedSquads')}</p> : (
-        <ul className="squad-cards">
-          {shown.map((squad) => <SquadCard key={squad.id} squad={squad} now={now} />)}
+        <ul className="squad-cards squad-org-list">
+          {shown.map((squad) => <SquadCard key={squad.id} squad={squad} />)}
           {/* The header's button again, where the eye ends up: with none yet, it is the page. */}
           {tab === 'active' && !searching && (
             <li>
@@ -108,52 +135,46 @@ function SquadList() {
   )
 }
 
-// A squad at a glance: its name, what it is for, its members leader first, and when it last changed.
-function SquadCard({ squad, now }: { squad: Squad; now: number }) {
+// The most members drawn under the leader; the rest are counted, the card stays one size.
+const ORG_SEATS = 4
+
+function OrgSeat({ member, lead }: { member: SquadMember; lead?: boolean }) {
+  return (
+    <span className="squad-org-seat" data-lead={lead || undefined} title={`${member.name} · ${engineText(member)}`}>
+      <span className="squad-org-face">{member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}</span>
+      <span className="squad-org-name">{member.name}</span>
+    </span>
+  )
+}
+
+// A squad at a glance: its name, what it is for, and who is in it as a small chart: the leader on
+// top, the members under it.
+function SquadCard({ squad }: { squad: Squad }) {
   const profiles = useCore((state) => state.agentProfiles)
   const resolved = { ...squad, members: resolveSquadRoster(squad, profiles) }
   const leader = leaderOf(resolved)
-  const members = leader ? [leader, ...resolved.members.filter((member) => member !== leader)] : resolved.members
+  const others = resolved.members.filter((member) => member !== leader)
+  const shownOthers = others.length > ORG_SEATS ? others.slice(0, ORG_SEATS - 1) : others
   const unsupported = squadSeatIssues(resolved, useReadsByInstruction()).length > 0
   return (
     <li>
       <button type="button" className="squad-card" data-archived={squad.archivedAt !== null || undefined} onClick={() => selectSquad(squad.id)}>
         <span className="squad-card-top">
-          <span className="squad-card-icon" aria-hidden="true"><SquadIcon /></span>
           <span className="squad-card-name">{squad.name}</span>
           {squad.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}
           {unsupported && <span className="squad-tag" data-kind="error">{t('Squads.readOnlyUnsupportedTag')}</span>}
         </span>
         <span className="squad-card-description" data-empty={!squad.description || undefined}>{squad.description || t('Squads.noDescription')}</span>
-        <span className="squad-card-members">
-          {members.map((member) => (
-            <span key={member.id} className="squad-card-member" data-lead={member === leader || undefined} title={`${member.name} · ${engineText(member)}`}>
-              {member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}{member.name}
-            </span>
-          ))}
+        <span className="squad-org">
+          {leader && <OrgSeat member={leader} lead />}
+          {leader && shownOthers.length > 0 && <span className="squad-org-stem" aria-hidden="true" />}
+          <span className="squad-org-row">
+            {shownOthers.map((member) => <OrgSeat key={member.id} member={member} />)}
+            {others.length > shownOthers.length && <span className="squad-org-seat" title={others.slice(shownOthers.length).map((member) => member.name).join(t('labels.listSeparator'))}><span className="squad-org-face squad-org-more">+{others.length - shownOthers.length}</span></span>}
+          </span>
         </span>
-        <span className="squad-card-foot">
-          <span>{rosterText(squad)}</span>
-          <span className="squad-card-time">{tr('SourceInboxView.updated', { value1: timeAgo(squad.updatedAt, now) })}</span>
-        </span>
+        <span className="squad-card-foot"><span>{rosterText(squad)}</span></span>
       </button>
-    </li>
-  )
-}
-
-function MemberLine({ member, leader, readOnlyUnsupported }: { member: SquadMember; leader: boolean; readOnlyUnsupported: boolean }) {
-  return (
-    <li className="squad-member-line">
-      <span className="squad-member-icon">{member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}</span>
-      <span className="squad-member-main">
-        <span className="squad-member-title">
-          <strong>{member.name}</strong>
-          <span className="squad-tag" data-kind={leader ? 'leader' : member.capability}>{capabilityText(member, leader)}</span>
-          {readOnlyUnsupported && <span className="squad-tag" data-kind="error">{t('Squads.readOnlyUnsupportedTag')}</span>}
-          <span className="muted squad-member-engine">{engineText(member)}</span>
-        </span>
-        {member.role && <span className="squad-member-role">{member.role}</span>}
-      </span>
     </li>
   )
 }
@@ -177,24 +198,26 @@ function OverviewActions({ squad, onEdit, onCopy }: { squad: Squad; onEdit: () =
   )
 }
 
+// The chart as the editor draws it; a seat's engine and duties are its tooltip.
 function SquadOverview({ squad }: { squad: Squad }) {
   const profiles = useCore((state) => state.agentProfiles)
   const resolved = { ...squad, members: resolveSquadRoster(squad, profiles) }
   const leader = leaderOf(resolved)
+  const others = resolved.members.filter((member) => member !== leader)
   const issues = squadSeatIssues(resolved, useReadsByInstruction())
   const readOnlyIssue = issues[0]
+  const seat = (member: SquadMember, lead?: boolean) => <ChartSeat key={member.id} member={member} lead={lead} selected={false} flagged={issues.some((issue) => issue.memberId === member.id)} />
   return (
     <div className="squad-page-body">
       {readOnlyIssue && <p className="modal-error" role="alert">{squadReadOnlyIssueText(readOnlyIssue)}</p>}
-      <section className="squad-block" aria-label={t('SquadWorkPanel.leader')}>
-        <h3>{t('SquadWorkPanel.leader')}</h3>
-        <p className="muted squad-block-hint">{LEADER_DUTY()}</p>
-        {leader && <ul className="squad-member-lines"><MemberLine member={leader} leader readOnlyUnsupported={readOnlyIssue?.leader ?? false} /></ul>}
-      </section>
       <section className="squad-block" aria-label={t('Squads.teamMembers')}>
-        <h3>{t('Squads.teamMembers')} <span className="muted">{squad.members.length - 1}</span></h3>
-        <p className="muted squad-block-hint">{t('Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis')}</p>
-        <ul className="squad-member-lines">{resolved.members.filter((member) => member.id !== squad.leaderId).map((member) => <MemberLine key={member.id} member={member} leader={false} readOnlyUnsupported={issues.some((issue) => issue.memberId === member.id)} />)}</ul>
+        <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
+        <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis')}</p>
+        <div className="squad-org squad-chart">
+          {leader && seat(leader, true)}
+          {leader && others.length > 0 && <span className="squad-org-stem" aria-hidden="true" />}
+          <div className="squad-org-row">{others.map((member) => seat(member))}</div>
+        </div>
       </section>
       <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>
         <h3>{t('Squads.instructionsForTheLeader')}</h3>
@@ -205,86 +228,74 @@ function SquadOverview({ squad }: { squad: Squad }) {
   )
 }
 
-// One member while editing: a line like the overview's, opened in place for its settings.
-function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChange, onLead, onRemove }: {
-  member: SquadMember; leader: boolean; open: boolean; agents: readonly AgentKind[]; disabled: boolean
-  onToggle(): void; onChange(member: SquadMember): void; onLead(): void; onRemove(): void
+// The settings of the member picked in the chart.
+function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRemove }: {
+  member: SquadMember; leader: boolean; agents: readonly AgentKind[]; disabled: boolean
+  onChange(member: SquadMember): void; onLead(): void; onRemove(): void
 }) {
   const profiles = useCore((state) => state.agentProfiles)
   const groups = useCore((state) => state.agentGroups)
+  const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
   const providersSupported = useCore((state) => state.rpc?.features.includes('provider-selection-v2') ?? false)
   const profile = member.profileId ? profiles[member.profileId] : null
   const effectiveAgent = profile ? profile.agent : member.agent
   const effectiveModel = profile ? profile.model : member.model
   const effectiveEffort = profile ? profile.effort : member.effort
   const modelProvider = profile ? profile.modelProvider : member.modelProvider ?? null
-  const { catalog, refreshing, refreshFailed, refresh } = useProviderCatalogState(effectiveAgent, modelProvider, open)
+  const { catalog, refreshing, refreshFailed, refresh } = useProviderCatalogState(effectiveAgent, modelProvider, true)
   const provider = useCore((state) => providerFor(state.modelProviders, modelProvider, effectiveAgent))
   const modesSupported = useSquadMemberModesSupported()
   const byInstruction = useReadsByInstruction()
   const supportsReadOnly = readOnlySeat(effectiveAgent, byInstruction)
-  const readOnlyUnsupported = (leader || member.capability === 'readOnly') && !supportsReadOnly
+  const readOnlyUnsupported = !leader && member.capability === 'readOnly' && !supportsReadOnly
   const referenceIssue = !member.profileId ? null : !profile || forChannels(profile) ? 'Squads.unavailableMemberProfile'
     : profile.archivedAt !== null ? 'Squads.archivedMemberProfile'
     : !takesWork(profile) ? 'Squads.coordinatorMemberProfile'
     : readOnlyUnsupported || (member.capability === 'develop' && profile.capability !== 'develop') ? 'Squads.conflictingMemberProfile' : null
   const referenceName = profile?.name ?? member.profileId ?? ''
-  const offered = agents.includes(effectiveAgent) ? agents : [...agents, effectiveAgent]
   const profileOptions = Object.values(profiles).filter((item) => item.archivedAt === null && !forChannels(item) && takesWork(item)
-    && (item.id === member.profileId ? !referenceIssue : item.capability === 'readOnly' ? readOnlySeat(item.agent, byInstruction) : !leader))
+    && (item.id === member.profileId ? !referenceIssue : leader || (item.capability === 'readOnly' ? readOnlySeat(item.agent, byInstruction) : true)))
   return (
-    <li className="squad-member-edit" data-open={open || undefined}>
-      <div className="squad-member-line">
-        <button type="button" className="squad-member-toggle" aria-expanded={open} aria-label={open ? t('Squads.collapse', { value1: member.name }) : t('Squads.expand', { value1: member.name })} onClick={onToggle}><ChevronRightIcon /></button>
+    <section className="squad-seat-detail" aria-label={member.name || t('Squads.untitled')}>
+      <div className="squad-seat-detail-head">
         <span className="squad-member-icon">{profile ? <ProfileAvatar profile={profile} /> : <AgentIcon agent={effectiveAgent} />}</span>
-        <button type="button" className="squad-member-main" onClick={onToggle}>
+        <span className="squad-member-main">
           <span className="squad-member-title">
             <strong>{member.name || t('Squads.untitled')}</strong>
             <span className="squad-tag" data-kind={leader ? 'leader' : member.capability}>{capabilityText(member, leader)}</span>
             {readOnlyUnsupported && <span className="squad-tag" data-kind="error">{t('Squads.readOnlyUnsupportedTag')}</span>}
             <span className="muted squad-member-engine">{engineText({ ...member, agent: effectiveAgent, model: effectiveModel, effort: effectiveEffort })}</span>
           </span>
-          {member.role && <span className="squad-member-role">{member.role}</span>}
           {referenceIssue && <span className="squad-member-role squad-member-reference-issue">{t(referenceIssue, { name: referenceName })}</span>}
-        </button>
+        </span>
         {!leader && (
           <span className="squad-member-actions">
-            <button type="button" className="link-button" disabled={disabled || !supportsReadOnly}
-              title={!supportsReadOnly ? t('Squads.cannotLeadReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) }) : undefined} onClick={onLead}>{t('Squads.makeLeader')}</button>
+            <button type="button" className="link-button" disabled={disabled} onClick={onLead}>{t('Squads.makeLeader')}</button>
             <button type="button" className="link-button" disabled={disabled} onClick={onRemove}>{t('ChatQuoteCards.remove')}</button>
           </span>
         )}
       </div>
-      {open && (
-        <fieldset className="squad-member-fields" disabled={disabled}>
+        <fieldset className="squad-seat-fields" disabled={disabled}>
           <label className="squad-field">{t('AgentProfiles.role')}
             <ChatPicker label={t('AgentProfiles.role')} value={member.profileId ?? ''} placeholder={t('AgentProfiles.customMember')} size="field" placement="below"
-              options={[{ value: '', label: t('AgentProfiles.customMember') },
-                ...(referenceIssue && member.profileId ? [{ value: member.profileId, label: referenceName, disabled: true }] : []),
-                ...withGroupSections(profileOptions, (item) => item.groupId, groups, t('AgentGroups.ungrouped')).map((item) => ({ value: item.id, label: item.name, description: item.description, section: item.section }))]}
+              options={[{ value: '', label: t('AgentProfiles.customMember'), icon: <SlidersIcon /> },
+                ...(referenceIssue && member.profileId ? [{ value: member.profileId, label: referenceName, disabled: true, icon: <ProfileAvatar profile={{ id: member.profileId, agent: effectiveAgent }} /> }] : []),
+                ...withGroupSections(profileOptions, (item) => item.groupId, groups, t('AgentGroups.ungrouped')).map((item) => ({ value: item.id, label: item.name, description: item.description, section: item.section, icon: <ProfileAvatar profile={item} /> }))]}
               onChange={(id) => {
                 const picked = profiles[id]
-                onChange(picked ? { ...member, profileId: id, name: picked.name, agent: picked.agent, model: picked.model, effort: picked.effort, modelProvider: picked.modelProvider, capability: leader ? 'readOnly' : picked.capability } : { ...member, profileId: null, profile: undefined, agent: effectiveAgent, model: effectiveModel, effort: effectiveEffort, modelProvider })
+                onChange(picked ? { ...member, profileId: id, name: picked.name, agent: picked.agent, model: picked.model, effort: picked.effort, modelProvider: picked.modelProvider, capability: picked.capability } : { ...member, profileId: null, profile: undefined, agent: effectiveAgent, model: effectiveModel, effort: effectiveEffort, modelProvider })
               }} />
           </label>
           <div className="squad-member-options">
             <label className="squad-field">{tr('Squads.name', { value1: <input className="input" value={member.name} maxLength={60} required onChange={(event) => onChange({ ...member, name: event.target.value })} /> })}</label>
-            <div className="squad-field">{t('AgentProfiles.engine')}
-              <ChatPicker label={t('AgentProfiles.engine')} disabled={Boolean(profile)} value={effectiveAgent} placeholder={agentLabel(effectiveAgent)} size="field" placement="below"
-                options={offered.map((agent) => {
-                  const unavailable = leader && !readOnlySeat(agent, byInstruction)
-                  return { value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} />, disabled: unavailable,
-                    description: unavailable ? t('Squads.leaderReadOnlyUnsupportedOption') : agents.includes(agent) ? null : t('AgentPicker.notInstalled') }
-                })}
-                onChange={(value) => {
-                  const parsed = AgentKind.safeParse(value)
-                  if (parsed.success && parsed.data !== member.agent) onChange({ ...member, agent: parsed.data, model: null, effort: null, modelProvider: null })
-                }} />
-            </div>
-            {providersSupported && <div className="squad-field">{t('ProviderPicker.provider')}<ProviderPicker agent={effectiveAgent} value={modelProvider} disabled={Boolean(profile)} size="field" placement="below" onChange={(value) => onChange({ ...member, modelProvider: value, model: null, effort: null })} /></div>}
-            <div className="squad-field">{tr('Squads.model', { value1: <AgentModelPicker catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} size="field" disabled={Boolean(profile) || disabled}
+            <div className="squad-field squad-field-route">{t('AgentProfiles.engineRoute')}
+              <AgentRoutePicker agent={effectiveAgent} agents={agents}
+                onAgent={(agent) => { if (agent !== member.agent) onChange({ ...member, agent, model: null, effort: null, modelProvider: null }) }}
+                catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || disabled}
+                modelProvider={modelProvider} providerLocked={Boolean(profile)}
+                onProvider={providersSupported ? (value) => onChange({ ...member, modelProvider: value, model: null, effort: null }) : undefined}
                 onRefresh={profile || disabled ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
-                onChange={(next) => onChange({ ...member, model: next.model ?? null, effort: next.effort ?? null })} /> })}</div>
+                onChange={(next) => onChange({ ...member, model: next.model ?? null, effort: next.effort ?? null })} /></div>
             {!leader && <div className="squad-field">{tr('Squads.capability', { value1: <ChatPicker label={t('Squads.capability_1905')} disabled={Boolean(profile && profile.capability !== 'develop')} value={member.capability} placeholder={t('Squads.readOnlyAnalysisReview')} size="field" placement="below"
                 options={[
                   { value: 'readOnly', label: t('Squads.readOnlyAnalysisReview'), disabled: !supportsReadOnly && member.capability === 'develop',
@@ -294,18 +305,37 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
                 onChange={(value) => onChange({ ...member, capability: value === 'develop' ? 'develop' : 'readOnly' })} /> })}</div>}
             {/* A developer's own; its pick goes back to the agent's default where a new agent lacks it. */}
             {modesSupported && !leader && member.capability === 'develop' && <div className="squad-field">{tr('Squads.permissionMode', { value1: <MemberModePicker
-                agent={effectiveAgent} model={resolveModel(catalog, { model: effectiveModel ?? undefined }).model} onProvider={Boolean(provider)} loading={catalog === undefined}
+                agent={effectiveAgent} model={resolveModel(catalog, resolveEffectiveModelChoice({ model: effectiveModel ?? undefined }, agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog))).model} onProvider={Boolean(provider)} loading={catalog === undefined}
                 value={member.permissionMode ?? undefined} size="field" placement="below" disabled={disabled}
                 offer={(modes) => modes.filter((mode) => squadTeamModes(true).includes(mode))}
                 settle={(offered) => squadMemberMode({ agent: effectiveAgent, profile: profile ?? undefined, permissionMode: member.permissionMode && offered.includes(member.permissionMode) ? member.permissionMode : null }, offered)}
                 held={profile && agentMode(profile) ? (mode) => t('Squads.followsAgent', { mode: squadModeLabel(mode) }) : null}
                 onChange={(permissionMode) => onChange({ ...member, permissionMode })} /> })}</div>}
           </div>
-          {readOnlyUnsupported && <p className="modal-error" role="alert">{t(leader ? 'Squads.leaderReadOnlyUnsupportedHint' : 'Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) })}</p>}
+          {readOnlyUnsupported && <p className="modal-error" role="alert">{t('Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) })}</p>}
           <label className="squad-field">{tr('Squads.roleDescription', { value1: <textarea className="input" value={member.role} maxLength={2000} rows={2} placeholder={t('Squads.responsibilitiesExpertiseAndDeliveryRequirements')} onChange={(event) => onChange({ ...member, role: event.target.value })} /> })}</label>
         </fieldset>
-      )}
-    </li>
+    </section>
+  )
+}
+
+// A place on the chart: pick it to edit that member below, or just look at it when nothing is to pick.
+function ChartSeat({ member, lead, selected, flagged, onSelect }: { member: SquadMember; lead?: boolean; selected: boolean; flagged: boolean; onSelect?: () => void }) {
+  const title = [`${member.name} · ${engineText(member)}`, member.role].filter(Boolean).join('\n')
+  const content = (
+    <>
+      <span className="squad-org-face">{member.profileId ? <ProfileAvatar profile={{ id: member.profileId, agent: member.agent }} /> : <AgentIcon agent={member.agent} />}</span>
+      <span className="squad-org-name">{member.name || t('Squads.untitled')}</span>
+      <span className="squad-tag" data-kind={lead ? 'leader' : member.capability}>{capabilityText(member, !!lead)}</span>
+      {flagged && <span className="squad-tag" data-kind="error">{t('Squads.readOnlyUnsupportedTag')}</span>}
+    </>
+  )
+  return (
+    <span className="squad-org-slot">
+      {onSelect
+        ? <button type="button" title={title} className="squad-org-seat squad-chart-seat" data-lead={lead || undefined} data-selected={selected || undefined} data-flagged={flagged || undefined} aria-pressed={selected} onClick={onSelect}>{content}</button>
+        : <span title={title} className="squad-org-seat squad-chart-seat" data-lead={lead || undefined} data-flagged={flagged || undefined}>{content}</span>}
+    </span>
   )
 }
 
@@ -325,83 +355,135 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const [leaderId, setLeaderId] = useState(baseline?.leaderId ?? members[0]!.id)
   const form = useRef<HTMLFormElement>(null)
   const saving = useRef(false)
+  // The seat being edited below the chart.
   const [opened, setOpened] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
   const leader = members.find((member) => member.id === leaderId) ?? null
   const others = members.filter((member) => member.id !== leaderId)
-  const readOnlyIssue = squadSeatIssues({ members: resolveSquadRoster({ members, leaderId }, profiles), leaderId }, useReadsByInstruction())[0] ?? null
-  const saveError = error ?? (readOnlyIssue ? squadReadOnlyIssueText(readOnlyIssue) : null)
-  const change = (next: SquadMember) => {
-    setMembers(members.map((each) => each.id === next.id ? next : each))
-    setError(null)
-  }
+  const byInstruction = useReadsByInstruction()
+  const seatIssues = squadSeatIssues({ members: resolveSquadRoster({ members, leaderId }, profiles), leaderId }, byInstruction)
+  const readOnlyIssue = seatIssues[0] ?? null
+  const change = (next: SquadMember) => setMembers(members.map((each) => each.id === next.id ? next : each))
   const editor = (member: SquadMember) => (
-    <MemberEditor key={member.id} member={member} leader={member.id === leaderId} agents={installed} disabled={busy}
-      open={opened === member.id} onToggle={() => setOpened(opened === member.id ? null : member.id)} onChange={change}
-      // A leader only coordinates, so it reads; the one it replaces keeps what it had.
-      onLead={() => { setLeaderId(member.id); change({ ...member, capability: 'readOnly' }) }}
-      onRemove={() => { setError(null); setMembers(members.filter((each) => each.id !== member.id)); if (opened === member.id) setOpened(null) }} />
+    <MemberEditor key={member.id} member={member} leader={member.id === leaderId} agents={installed} disabled={busy} onChange={change}
+      onLead={() => setLeaderId(member.id)}
+      onRemove={() => { setMembers(members.filter((each) => each.id !== member.id)); setOpened(null) }} />
   )
   const add = () => {
     const member = defaultAddedMember(installed, defaultProvider, t('Squads.member', { value1: members.length }))
     setMembers([...members, member])
     setOpened(member.id)
   }
+  // A team that exists saves itself a moment after each change, so there is no button to miss; a new
+  // one is created on purpose.
+  const autosave = squad !== null
+  const [status, setStatus] = useState<{ state: 'saved' | 'saving' } | { state: 'error'; message: string }>({ state: 'saved' })
+  const latest = useRef({ name, description, instructions, members, leaderId })
+  latest.current = { name, description, instructions, members, leaderId }
+  const lastSaved = useRef(JSON.stringify(latest.current))
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const changed = () => JSON.stringify(latest.current) !== lastSaved.current
+  const persist = async (): Promise<boolean> => {
+    if (!squad || !changed()) return true
+    if (saving.current) return false
+    const next = latest.current
+    const issue = squadSeatIssues({ members: resolveSquadRoster(next, profiles), leaderId: next.leaderId }, byInstruction)[0]
+    if (issue) { setStatus({ state: 'error', message: squadReadOnlyIssueText(issue) }); return false }
+    const parsed = SquadFields.safeParse(next)
+    if (!parsed.success) {
+      setStatus({ state: 'error', message: problemText(parsed.error.issues[0]) })
+      return false
+    }
+    saving.current = true
+    setStatus({ state: 'saving' })
+    const failure: { message: string | null } = { message: null }
+    const saved = await saveSquad(parsed.data, squad.id, () => false, (message) => { failure.message = message })
+    saving.current = false
+    if (!saved) { setStatus({ state: 'error', message: failure.message ?? t('Squads.checkSquadConfiguration') }); return false }
+    lastSaved.current = JSON.stringify(next)
+    if (changed()) return persistRef.current()
+    setStatus({ state: 'saved' })
+    return true
+  }
+  const persistRef = useRef(persist)
+  persistRef.current = persist
+  useEffect(() => {
+    if (!autosave || !changed()) return
+    setStatus({ state: 'saving' })
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => void persistRef.current(), 600)
+  }, [name, description, instructions, members, leaderId])
+  // Leaving the page keeps what was typed last.
+  useEffect(() => () => { clearTimeout(timer.current); void persistRef.current() }, [])
   const save = async () => {
     if (saving.current) return
     if (readOnlyIssue) {
       setOpened(readOnlyIssue.memberId)
-      setError(squadReadOnlyIssueText(readOnlyIssue))
+      showSaveError(squadReadOnlyIssueText(readOnlyIssue))
       return
     }
     const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId })
     if (!parsed.success) {
-      const issue = parsed.error.issues[0]
-      const reason: unknown = issue?.code === 'custom' ? issue.params?.reason : undefined
-      setError(typeof reason === 'string' ? reasonText(reason, issue?.message ?? '') : issue?.message ?? t('Squads.checkSquadConfiguration'))
+      showSaveError(problemText(parsed.error.issues[0]))
       return
     }
     saving.current = true
     setBusy(true)
-    setError(null)
-    const saved = await saveSquad(parsed.data, squad?.id, () => form.current !== null)
+    const saved = await saveSquad(parsed.data, squad?.id, () => form.current !== null, (message) => {
+      if (form.current) showSaveError(message)
+    })
     saving.current = false
     if (!form.current) return
     setBusy(false)
     if (saved) onDone(true)
-    else setError(useCore.getState().error)
   }
   return (
-    <form ref={form} className="squad-page-body squad-editor-form" onSubmit={(event) => { event.preventDefault(); void save() }}>
+    <form ref={form} className="squad-page-body squad-editor-form" onSubmit={(event) => { event.preventDefault(); void (autosave ? persistRef.current() : save()) }}>
+      {autosave && (
+        <p className="squad-save-status" role="status" data-error={status.state === 'error' || undefined}>
+          {status.state === 'error' ? t('Squads.notSaved', { message: status.message }) : status.state === 'saving' ? t('SourceSettingsSection.saving') : t('Squads.autosaved')}
+        </p>
+      )}
       <fieldset className="squad-fields" disabled={busy}>
         {!baseline && <p className="squad-block-hint muted">{t('Squads.createWithAgentHint')}<button type="button" className="link-button" onClick={() => openConversationDraft()}>{t('AgentsPageHeader.openNewConversation')}</button></p>}
-        <label className="squad-field">{tr('Squads.squadName', { value1: <input className="input" autoFocus={!squad} value={name} maxLength={200} required placeholder={t('Squads.forExampleWebsiteTeam')} onChange={(event) => setName(event.target.value)} /> })}</label>
-        <label className="squad-field">{tr('Squads.shortDescription', { value1: <input className="input" value={description} maxLength={2000} placeholder={t('Squads.whatThisSquadDoesShownInTheSquad')} onChange={(event) => setDescription(event.target.value)} /> })}</label>
+        <div className="squad-fields-row">
+        <label className="squad-field squad-field-name">{tr('Squads.squadName', { value1: <input className="input" autoFocus={!squad} value={name} maxLength={200} required placeholder={t('Squads.forExampleWebsiteTeam')} onChange={(event) => setName(event.target.value)} /> })}</label>
+        <label className="squad-field squad-field-description">{tr('Squads.shortDescription', { value1: <input className="input" value={description} maxLength={2000} placeholder={t('Squads.whatThisSquadDoesShownInTheSquad')} onChange={(event) => setDescription(event.target.value)} /> })}</label>
+        </div>
       </fieldset>
-      <section className="squad-block" aria-label={t('SquadWorkPanel.leader')}>
-        <h3>{t('SquadWorkPanel.leader')}</h3>
-        <p className="muted squad-block-hint">{LEADER_DUTY()}</p>
-        {leader && <ul className="squad-member-lines">{editor(leader)}</ul>}
-      </section>
       <section className="squad-block" aria-label={t('Squads.teamMembers')}>
         <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
-        <p className="muted squad-block-hint">{t('Squads.atLeastOneDevelopmentTestingMemberDevelopersRun')}</p>
-        <ul className="squad-member-lines">{others.map(editor)}</ul>
-        <button type="button" className="link-button squad-add" disabled={busy || members.length >= MAX_SQUAD_MEMBERS} onClick={add}>
-          {members.length >= MAX_SQUAD_MEMBERS ? t('Squads.upToMembersIncludingTheLeader', { MAX_MEMBERS: MAX_SQUAD_MEMBERS }) : t('Squads.addMember')}
-        </button>
+        <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis')}</p>
+        <div className="squad-org squad-chart">
+          {leader && <ChartSeat member={leader} lead selected={opened === leader.id} flagged={seatIssues.some((issue) => issue.memberId === leader.id)} onSelect={() => setOpened(opened === leader.id ? null : leader.id)} />}
+          <span className="squad-org-stem" aria-hidden="true" />
+          <div className="squad-org-row">
+            {others.map((member) => <ChartSeat key={member.id} member={member} selected={opened === member.id} flagged={seatIssues.some((issue) => issue.memberId === member.id)} onSelect={() => setOpened(opened === member.id ? null : member.id)} />)}
+            {members.length < MAX_SQUAD_MEMBERS && (
+              <span className="squad-org-slot">
+                <button type="button" className="squad-org-seat squad-chart-add" disabled={busy} onClick={add}>
+                  <span className="squad-org-face"><PlusIcon /></span>
+                  <span className="squad-org-name">{t('Squads.addMember')}</span>
+                </button>
+              </span>
+            )}
+          </div>
+        </div>
+        {members.length >= MAX_SQUAD_MEMBERS && <p className="muted squad-block-hint">{t('Squads.upToMembersIncludingTheLeader', { MAX_MEMBERS: MAX_SQUAD_MEMBERS })}</p>}
+        {(() => { const picked = members.find((member) => member.id === opened); return picked ? editor(picked) : <p className="muted squad-block-hint squad-seat-empty">{t('Squads.pickSeatToEdit')}</p> })()}
       </section>
       <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>
         <label className="squad-field"><span><b>{t('Squads.instructionsForTheLeader')}</b> <span className="muted">{t('Squads.optional')}</span></span>
           <textarea className="input" value={instructions} maxLength={10000} rows={3} disabled={busy} placeholder={t('Squads.assignmentRulesCollaborationAndAcceptanceCriteriaReadBy')} onChange={(event) => setInstructions(event.target.value)} />
         </label>
       </section>
-      {saveError && <p className="modal-error" role="alert">{saveError}{error && <SupportActions error={error} />}</p>}
-      <footer className="squad-editor-footer">
-        <button type="button" className="button ghost" disabled={busy} onClick={() => onDone(false)}>{t('ChatCommandSettings.cancel')}</button>
-        <button className="button primary" type="submit" disabled={busy || Boolean(readOnlyIssue)}>{busy ? t('SourceSettingsSection.saving') : squad ? t('FileEditor.save') : t('Squads.createSquad')}</button>
-      </footer>
+      {readOnlyIssue && <p className="modal-error" role="alert">{squadReadOnlyIssueText(readOnlyIssue)}</p>}
+      {!autosave && (
+        <footer className="squad-editor-footer">
+          <button type="button" className="button ghost" disabled={busy} onClick={() => onDone(false)}>{t('ChatCommandSettings.cancel')}</button>
+          <button className="button primary" type="submit" disabled={busy || Boolean(readOnlyIssue)}>{busy ? t('SourceSettingsSection.saving') : t('Squads.createSquad')}</button>
+        </footer>
+      )}
     </form>
   )
 }
@@ -410,15 +492,15 @@ function SquadPage({ squad, onCopy }: { squad: Squad; onCopy: () => void }) {
   const [editing, setEditing] = useState(false)
   return (
     <>
-      <PageHeader title={editing ? t('Squads.edit_1926', { value1: squad.name }) : squad.name} description={editing ? null : squad.description || null} back
+      <PageHeader title={editing ? t('Squads.edit_1926', { value1: squad.name }) : squad.name} description={editing ? null : squad.description || null} back={editing ? { label: t('Squads.backToSquad', { name: squad.name }), onClick: () => setEditing(false) } : true}
         actions={editing ? null : <OverviewActions squad={squad} onCopy={onCopy} onEdit={() => setEditing(true)} />} />
       {editing ? <SquadEditor squad={squad} onDone={() => setEditing(false)} /> : <SquadOverview squad={squad} />}
     </>
   )
 }
 
-function PageHeader({ title, description, back, actions = null }: { title: string; description: string | null; back: boolean; actions?: ReactNode }) {
-  return <AgentsPageHeader title={title} description={description} back={back ? { label: t('Squads.backToSquadList'), onClick: () => selectSquad(null) } : undefined} actions={actions} />
+function PageHeader({ title, description, back, actions = null }: { title: string; description: string | null; back: boolean | { label: string; onClick(): void }; actions?: ReactNode }) {
+  return <AgentsPageHeader title={title} description={description} back={!back ? undefined : back === true ? { label: t('Squads.backToSquadList'), onClick: () => selectSquad(null) } : back} actions={actions} />
 }
 
 export function SquadsView() {

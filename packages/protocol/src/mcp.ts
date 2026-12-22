@@ -31,7 +31,9 @@ export const McpServer = z.object({
   agents: z.array(AgentKind),
   transport: McpTransport,
   createdAt: z.number(),
-  updatedAt: z.number()
+  updatedAt: z.number(),
+  // The plugin this server came from, which keeps it read-only but for enabled and agents; absent, the user's own.
+  pluginId: z.string().max(200).optional()
 })
 export type McpServer = z.infer<typeof McpServer>
 

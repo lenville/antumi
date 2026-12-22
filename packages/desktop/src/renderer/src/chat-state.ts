@@ -1,4 +1,4 @@
-import { getLocale, t } from './i18n'
+import { getLanguage, t } from './i18n'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import { isCompaction } from './chat-notices'
@@ -8,6 +8,7 @@ import { browserOperation } from './browser-activity'
 import { agentDescriptor, appendChatText, chatItemKey, mergeChatItems, prependChatItems, replaceChatStage, parseHandoffMessage, withoutMessageNotes, type AgentCall, type SquadCall, type TaskCall, type AgentKind, type AgentProfile, type ChatDiff, type ChatItem, type ChatQuestion, type ChatTodo, type ConversationStage, browserToolKind, isPlanApproval, isPreviewTool, previewRequest, toolImagePath, CODEX_IMAGE_GENERATION, terminalToolKind, todoToolKind } from '@antumi/protocol'
 import { isMemoryTool } from './memory-tool-presentation'
 import type { RpcConnection } from '@antumi/protocol'
+import { joinClauses } from './text-punctuation'
 
 // A conversation's chat items as this window holds them, in the order core first saw them;
 // `before` pages further back (olderChatParams), null when nothing older is left.
@@ -47,7 +48,7 @@ export function usePlans(conversationId: string): PlanItem[] {
   const items = useChat((s) => s[conversationId]?.items)
   return useMemo(
     () => items?.filter((item): item is PlanItem => item.kind === 'approval' && isPlanApproval(item)) ?? NO_PLANS,
-    [items, getLocale()]
+    [items, getLanguage()]
   )
 }
 
@@ -212,13 +213,13 @@ export function todoChange(previous: readonly ChatTodo[] | null, next: readonly 
   const finished = next.filter((todo) => todo.status === 'completed' && before.get(todo.content) !== 'completed')
   const started = next.filter((todo) => todo.status === 'in_progress' && before.get(todo.content) !== 'in_progress')
   const added = next.filter((todo) => !before.has(todo.content))
-  const quoted = (todos: readonly ChatTodo[]) => todos.map((todo) => `「${todo.content}」`).join('')
+  const quoted = (todos: readonly ChatTodo[]) => todos.map((todo) => t('labels.quoted', { text: todo.content })).join('')
   const said = [
     finished.length ? t('chatState.completed', { value1: quoted(finished) }) : null,
     started.length ? t('chatState.started', { value1: quoted(started) }) : null,
     added.length && added.length !== started.length ? t('chatState.addedItems', { value1: added.length }) : null
   ].filter(Boolean)
-  return said.length ? said.join('，') : null
+  return said.length ? joinClauses(said) : null
 }
 
 // Each todo list update's list before it, by item key: null for the first.

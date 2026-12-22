@@ -4,6 +4,8 @@ import { BROWSER_HOST_DECISION_WAIT_MS, isLocalHost, type BrowserNavigationOutco
 import type { Tab } from './tabs'
 
 export type HostCheck = { checkId: string; tabId: string; conversationId: string | null; host: string; url: string }
+// A popup's page belongs to its tab at the gate, but no tab reports what was blocked in it.
+type GatedTab = Pick<Tab, 'id' | 'conversationId'> & { popup?: boolean }
 
 type GatedRequest = { url: string; resourceType: string; webContentsId?: number }
 export type GatedSession = {
@@ -37,7 +39,7 @@ export class HostGate {
   private readonly sessions = new WeakSet<GatedSession>()
 
   constructor(
-    private readonly tabOf: (webContentsId: number) => Pick<Tab, 'id' | 'conversationId'> | null,
+    private readonly tabOf: (webContentsId: number) => GatedTab | null,
     private readonly ask: (check: HostCheck) => void
   ) {}
 
@@ -56,7 +58,7 @@ export class HostGate {
         if (outcome === 'done') {
           callback({})
         } else {
-          this.blocked.set(tab.id, outcome)
+          if (!tab.popup) this.blocked.set(tab.id, outcome)
           callback({ cancel: true })
         }
       })

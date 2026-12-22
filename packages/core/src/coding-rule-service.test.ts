@@ -141,6 +141,40 @@ describe('CodingRuleStore and CodingRuleService', () => {
     expect(store.snapshots(conversation.id)).toEqual([])
   })
 
+  it('keeps a snapshot fresh when a rule is saved without changes', async () => {
+    const { store } = await setup()
+    let now = 10_000
+    const service = new CodingRuleService(store, {
+      changed: () => {},
+      snapshotsChanged: () => {},
+      resolveProject: async (folder) => folder,
+      discoverNative: async () => [],
+      now: () => now
+    })
+    service.setEnabled(true)
+    const saved = await service.save({ name: 'Style', content: 'Keep diffs small.', precedence: 'override' })
+    const conversation = sampleConversation()
+    const stage = sampleStage()
+    await service.prepareForStage(conversation, stage, 0, false)
+    expect((await service.conversationSnapshots(conversation)).stages[0]?.stale).toBe(false)
+
+    // The edit form is saved again unchanged: only updatedAt moves, so the snapshot stays fresh.
+    now += 60_000
+    const same = await service.save({
+      id: saved.id,
+      name: 'Style',
+      content: 'Keep diffs small.',
+      precedence: 'override',
+      trigger: saved.trigger
+    })
+    expect(same.updatedAt).toBeGreaterThan(saved.updatedAt)
+    expect((await service.conversationSnapshots(conversation)).stages[0]?.stale).toBe(false)
+
+    // A real edit flags the snapshot stale.
+    await service.save({ id: saved.id, name: 'Style', content: 'Keep diffs tiny.', precedence: 'override' })
+    expect((await service.conversationSnapshots(conversation)).stages[0]?.stale).toBe(true)
+  })
+
   it('enforces fail-closed isolation for locked channels, group chats, helpers, conversation opt-out, and profile opt-out', async () => {
     const { store } = await setup()
     const service = new CodingRuleService(store, {

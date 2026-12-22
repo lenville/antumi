@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { agentDescriptor } from './agents'
 import { ChatItem } from './chat'
-import { evaluateModelRequest, formatTps, formatTtfb, shouldShowTurnPerformance, turnPerformance, turnPerformanceVisibility } from './turn-performance'
+import { evaluateModelRequest, formatTps, formatTtfb, outputTps, shouldShowTurnPerformance, turnAverageTps, turnPerformance, turnPerformanceVisibility } from './turn-performance'
 
 describe('turnPerformance', () => {
   it('computes TTFB and streaming TPS for a normal streamed request', () => {
@@ -110,6 +110,8 @@ describe('turnPerformance', () => {
     expect(codexMetrics).toEqual({ tps: true })
     expect(cursorMetrics).toBeUndefined()
     expect(qoderMetrics).toBeUndefined()
+    // DSH's ACP bridge sends committed blocks; its TPS is not measurable.
+    expect(agentDescriptor('dsh').capabilities.turnMetrics).toBeUndefined()
 
     // Historical or imported turn without requests -> hidden everywhere
     expect(turnPerformanceVisibility({ state: 'completed' }, claudeMetrics)).toEqual({
@@ -147,13 +149,74 @@ describe('turnPerformance', () => {
       showTps: true
     })
 
-    // A single unmeasured request can still explain why speed was unavailable.
+    // A single unmeasured request has nothing to list, even with a reason speed was unavailable.
     expect(turnPerformanceVisibility({ state: 'interrupted', requests: noMetricRequests }, claudeMetrics)).toEqual({
       visible: false,
       showTtfb: false,
       showTps: false
     })
     const requests = [{ ...noMetricRequests[0]!, tpsUnavailable: 'no-text-tokens' as const }]
-    expect(shouldShowTurnPerformance({ state: 'interrupted', requests }, claudeMetrics)).toBe(true)
+    expect(shouldShowTurnPerformance({ state: 'interrupted', requests }, claudeMetrics)).toBe(false)
+  })
+})
+
+describe('output speed over a span', () => {
+  it('converts output tokens written over a duration into tokens per second', () => {
+    expect(outputTps(480, 4000)).toBe(120)
+    expect(outputTps(46_000, 759_000)).toBeCloseTo(60.6, 1)
+    expect(formatTps(outputTps(46_000, 759_000), '暂无数据')).toBe('60.6 tokens/s')
+  })
+
+  it.each([null, undefined, 0, -1, NaN])('returns no speed for %s output tokens', (outputTokens) => {
+    expect(outputTps(outputTokens, 4000)).toBeNull()
+  })
+
+  it.each([null, undefined, 0, -1, NaN])('returns no speed over %s milliseconds', (durationMs) => {
+    expect(outputTps(480, durationMs)).toBeNull()
+  })
+
+  it('averages over the time the model actually spent writing, not over the time its turn was open', () => {
+    // 46 000 tokens over 400 s of writing, not over the 759 s the turn was open: the rest was
+    // waiting on a first token, running a tool or waiting on an approval.
+    expect(turnAverageTps({
+      requests: [{ startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 46_000, reportedOutputTokens: 46_000, generationMs: 400_000 }]
+    })).toBe(115)
+  })
+
+  it('adds a turn that sent more than one request together, across both its tokens and its writing', () => {
+    expect(turnAverageTps({
+      requests: [
+        { startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 30, reportedOutputTokens: 30, generationMs: 1000 },
+        { startedAt: 3000, firstTextAt: 3650, streamEndedAt: 5650, outputTokens: 70, reportedOutputTokens: 70, generationMs: 1000 }
+      ]
+    })).toBe(50)
+  })
+
+  it('averages nothing where no request reported a writing time, however long the turn was open', () => {
+    // A turn's duration is no substitute for a writing time: waiting on a first token, running a tool
+    // and waiting on an approval are all of it, and an older record has none of the two to divide.
+    const base = { startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: null }
+    expect(turnAverageTps({})).toBeNull()
+    expect(turnAverageTps({ requests: [] })).toBeNull()
+    expect(turnAverageTps({ requests: [base] })).toBeNull()
+    expect(turnAverageTps({ requests: [{ ...base, generationMs: 0 }] })).toBeNull()
+    expect(turnAverageTps({ requests: [{ ...base, reportedOutputTokens: 0, generationMs: 1000 }] })).toBeNull()
+    expect(turnAverageTps({ requests: [{ startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 50 }] })).toBeNull()
+  })
+
+  it('keeps a request writing time across a parse, and says nothing for a turn recorded before requests were', () => {
+    const base = { id: 't:1', stageId: 's', revision: 1, at: 1, kind: 'turn', state: 'completed', error: null, durationMs: 759_000 }
+    const measured = ChatItem.parse({
+      ...base,
+      usage: { input: 100, output: 46_000 },
+      requests: [{ startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 46_000, reportedOutputTokens: 46_000, generationMs: 400_000 }]
+    })
+    const legacy = ChatItem.parse({ ...base, usage: { input: 100, output: 46_000 } })
+    expect(measured.kind === 'turn' && turnAverageTps(measured)).toBe(115)
+    // A turn recorded before requests were kept has only a total and a duration, and neither divided by the
+    // other is a writing speed: the turn was open for 759 s, of which none of it is known to be writing.
+    expect(legacy.kind === 'turn' && turnAverageTps(legacy)).toBeNull()
+    expect(measured.kind === 'turn' && measured.requests?.[0]?.generationMs).toBe(400_000)
+    expect(legacy.kind === 'turn' && legacy.requests).toBeUndefined()
   })
 })

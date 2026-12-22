@@ -22,6 +22,7 @@ import { usePreferences, type Preferences } from '../preferences'
 import { adviceText, alternativeAgent, recommendationText } from '../quota-advice-text'
 import { formatClock, resetText, useNow, windowLabel } from '../usage-format'
 import { askConfirm } from '../confirm-dialog'
+import { parenthesized } from '../text-punctuation'
 
 // What quotaVerdict matches a model-specific window against: everything the catalog says of it,
 // since the default model names the real one only in its description.
@@ -67,6 +68,20 @@ export function quotaText(verdict: QuotaVerdict, display: Preferences['usageDisp
   return `${windowLabel(window)} ${display === 'remaining' ? t('AgentQuota.remaining', { value1: 100 - used }) : t('AgentQuota.used', { used: used })}${stale}`
 }
 
+// "5h 86%", "本周 57%", "已用完": the tightest window on a card, without the model it is for or when
+// it resets (the tooltip has those). null when there is nothing worth saying.
+export function quotaTag(verdict: QuotaVerdict, display: Preferences['usageDisplay']): string | null {
+  const { window } = verdict
+  if (!window) {
+    return null
+  }
+  if (verdict.state === 'exhausted') {
+    return t('AgentQuota.usedUp')
+  }
+  const used = Math.round(window.usedPercent)
+  return `${windowLabel({ ...window, model: null })} ${display === 'remaining' ? 100 - used : used}%`
+}
+
 // The same for whom work is delegated to; nothing for one on a model provider, which has no quota.
 export function delegationQuotaText(quota: DelegationQuota, display: Preferences['usageDisplay'], now: number): string | null {
   return quota.state === 'provider' ? null : quotaText({ state: quota.state, window: quota.window, stale: quota.stale }, display, now)
@@ -74,21 +89,29 @@ export function delegationQuotaText(quota: DelegationQuota, display: Preferences
 
 // The agent's tightest window, for wherever it is about to be picked. Says nothing while the usage
 // is unknown (signed out, an older core) rather than guessing.
-export function AgentQuotaHint({ agent, model, className }: { agent: AgentKind; model?: string | null; className?: string }) {
-  const usage = useCore((s) => s.usage?.[agent])
+export function quotaLevel(verdict: QuotaVerdict): 'normal' | 'warning' | 'critical' {
+  if (!verdict.window) return 'normal'
+  return verdict.state === 'exhausted' || verdict.state === 'tight' ? 'critical' : usageLevel(verdict.window.usedPercent)
+}
+
+export function useAgentQuota(agent: AgentKind | null, model?: string | null) {
+  const usage = useCore((s) => (agent ? s.usage?.[agent] : undefined))
   const display = usePreferences((s) => s.usageDisplay)
   const now = useNow(60_000)
   const adviceOn = usePreferences((s) => s.quotaAdvice)
+  if (!agent) return null
   const verdict = quotaVerdict(usage, now, model)
   const text = quotaText(verdict, display, now)
-  if (!text || !verdict.window) {
-    return null
-  }
-  const level = verdict.state === 'exhausted' || verdict.state === 'tight' ? 'critical' : usageLevel(verdict.window.usedPercent)
-  const advice = adviceOn ? modelAdvice(agent, model, now) : null
+  if (!text || !verdict.window) return null
+  return { text, level: quotaLevel(verdict), advice: adviceOn ? modelAdvice(agent, model, now) : null }
+}
+
+export function AgentQuotaHint({ agent, model, className }: { agent: AgentKind; model?: string | null; className?: string }) {
+  const quota = useAgentQuota(agent, model)
+  if (!quota) return null
   return (
-    <span className={['agent-quota', className].filter(Boolean).join(' ')} data-level={level} title={advice ?? undefined}>
-      {text}
+    <span className={['agent-quota', className].filter(Boolean).join(' ')} data-level={quota.level} title={quota.advice ?? undefined}>
+      {quota.text}
     </span>
   )
 }
@@ -128,14 +151,14 @@ export async function confirmQuota(agent: AgentKind, model?: string | null, acco
   const display = usePreferences.getState().usageDisplay
   const suggestion =
     other && otherVerdict && (otherVerdict.state === 'ok' || otherVerdict.state === 'tight')
-      ? t('AgentQuota.stillHasQuotaYouCanSwitchToIt', { value1: agentLabel(other), value2: otherVerdict.window ? `（${quotaText(otherVerdict, display, now)}）` : '' })
+      ? t('AgentQuota.stillHasQuotaYouCanSwitchToIt', { value1: agentLabel(other), value2: otherVerdict.window ? parenthesized(quotaText(otherVerdict, display, now) ?? '') : '' })
       : ''
   // Waiting for the reset is a choice too, where core can start things later.
   const later = useCore.getState().rpc?.features.includes('schedules')
     ? t('AgentQuota.youCanAlsoCancelAndUseTheClock')
     : ''
   return askConfirm({
-    message: t('AgentQuota.hasUsedItsQuotaStartWithAnyway', { value1: agentLabel(agent), value2: spaced(windowLabel(verdict.window)), value3: reset ? `，${reset}` : '', suggestion: suggestion, later: later, value6: agentLabel(agent) }),
+    message: t('AgentQuota.hasUsedItsQuotaStartWithAnyway', { value1: agentLabel(agent), value2: spaced(windowLabel(verdict.window)), value3: reset ? `${t('labels.clauseSeparator')}${reset}` : '', suggestion: suggestion, later: later, value6: agentLabel(agent) }),
     confirm: t('ConfirmDialog.startAnyway')
   })
 }

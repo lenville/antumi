@@ -23,25 +23,6 @@ export function useProjectBranches(project: string | null): { options: ProjectBr
   return { options, refresh }
 }
 
-// Which of the picked projects are not git repos, by what core says of each; one it has not
-// answered for yet counts as git, so the choice does not flicker away while it is asked.
-export function useNonGitProjects(projects: readonly string[]): ReadonlySet<string> {
-  const rpc = useCore((s) => s.rpc)
-  const [known, setKnown] = useState<Record<string, boolean>>({})
-  const key = projects.join('\n')
-  useEffect(() => {
-    if (!rpc) return
-    let live = true
-    for (const path of projects) {
-      void rpc.call('projects.branches', { path }).then((next) => {
-        if (live) setKnown((current) => ({ ...current, [path]: next.git }))
-      }, () => {})
-    }
-    return () => { live = false }
-  }, [rpc, key])
-  return new Set(projects.filter((path) => known[path] === false))
-}
-
 // Which branch a new conversation starts on, beside its primary project. With a worktree, the
 // branch its own is made from; without, the one the project is switched to before the agent
 // starts. picked: a full ref, or null for the branch the project has checked out.
@@ -138,6 +119,9 @@ export function switchNote(options: ProjectBranches, picked: string | null): { t
   if (!picked) return null
   const project = projectName(options.path)
   if (options.changes > 0) return { text: t('DraftBranchPicker.hasUncommittedChangesAndCannotSwitchCommitOr', { project: project, value2: options.changes }), blocked: true }
-  const shared = options.sharedWith.length > 0 ? t('DraftBranchPicker.conversationsAlsoUseThisDirectory', { value1: options.sharedWith.map((title) => `「${title}」`).join('、') }) : ''
-  return { text: t('DraftBranchPicker.sendingSwitchesFromTo', { project: project, value2: options.branch ?? t('DraftBranchPicker.currentCommit'), value3: shortRef(picked), shared: shared }), blocked: false }
+  const shared = options.sharedWith.length > 0 ? t('DraftBranchPicker.conversationsAlsoUseThisDirectory', { value1: options.sharedWith.map((title) => t('labels.quoted', { text: title })).join(t('labels.listSeparator')) }) : ''
+  const text = options.branch
+    ? t('DraftBranchPicker.sendingSwitchesFromTo', { project: project, value2: options.branch, value3: shortRef(picked), shared: shared })
+    : t('DraftBranchPicker.sendingSwitchesFromCurrentCommitTo', { project: project, value3: shortRef(picked), shared: shared })
+  return { text, blocked: false }
 }

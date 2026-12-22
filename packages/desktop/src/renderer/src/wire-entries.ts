@@ -1,4 +1,4 @@
-import { getLocale, localized, t } from './i18n'
+import { getLanguage, localized, t } from './i18n'
 import type { WireDirection, WireEntry } from '@antumi/protocol'
 
 // Which way an entry went, as the list marks it: → to the agent, ← from it.
@@ -119,7 +119,7 @@ export function wireMatches(entry: WireEntry, needle: string): boolean {
 export function wireDetail(entry: WireEntry): string {
   const json = wireJson(entry)
   const text = json === null ? entry.text : JSON.stringify(json, null, 2)
-  return entry.cut === undefined ? text : t('wireEntries.originallyCharactersOnlyTheBeginningWasRecorded', { text: text, value2: entry.cut.toLocaleString(getLocale()) })
+  return entry.cut === undefined ? text : t('wireEntries.originallyCharactersOnlyTheBeginningWasRecorded', { text: text, value2: entry.cut.toLocaleString(getLanguage()) })
 }
 
 export function wireSize(entry: WireEntry): string {

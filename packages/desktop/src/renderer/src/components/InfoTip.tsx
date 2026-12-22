@@ -21,6 +21,6 @@ export function InfoTip({ text }: { text: string }) {
   // data-tooltip's four corners: right and down is align start, left and down the default, right
   // and up side top, left and up side top-end.
   const corner = place.up ? { 'data-tooltip-side': place.right ? 'top' : 'top-end' } : place.right ? { 'data-tooltip-align': 'start' } : {}
-  return <span className="agent-profile-info" tabIndex={0} aria-label={text} data-tooltip={text} {...corner}
+  return <span className="agent-profile-info info-tip" tabIndex={0} aria-label={text} data-tooltip={text} {...corner}
     onPointerEnter={(event) => fit(event.currentTarget)} onFocus={(event) => fit(event.currentTarget)}><InfoIcon /></span>
 }

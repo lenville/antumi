@@ -1122,6 +1122,7 @@ export class Session {
     if (options.modelProvider !== null) params['modelProvider'] = options.modelProvider
     if (options.model !== null) params['model'] = options.model
     if (options.effort !== null) params['effort'] = options.effort
+    if (options.serviceTier !== null) params['serviceTier'] = options.serviceTier
     if (options.worktree) params['worktree'] = true
     const created = parseConversation(await this.call('conversations.create', params))
     if (created === null) return null
@@ -1751,6 +1752,11 @@ export class Session {
     return this.hasFeature('squad-member-mode-switch')
   }
 
+  // Whether Codex's speed tier can be picked for a conversation.
+  serviceTiersSupported(): boolean {
+    return this.hasFeature('chat-service-tier')
+  }
+
   // Pairing: the handshake, then the user's answer on the computer, with the code to show meanwhile.
   // An error to show, or null once paired.
   async pair(text: string, onCode: (code: string) => void): Promise<string | null> {
@@ -1919,6 +1925,8 @@ export interface StartOptions {
   modelProvider: string | null
   model: string | null
   effort: string | null
+  // Codex's speed tier where one was picked (chat-service-tier); null for its own default.
+  serviceTier: string | null
 }
 
 export interface NewTask {

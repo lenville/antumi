@@ -3,6 +3,7 @@ import { chatReferencesIn, type ChatItem, type FileRewind } from '@antumi/protoc
 import { perform } from './core-store'
 import { readMentionedText } from './chat-mentions'
 import { identifyQuotes, parseQuotes } from './chat-quotes'
+import { withoutAddedContext } from './added-context'
 import { saidText } from './chat-state'
 import type { ComposerDraft } from './composer-drafts'
 import { forkConversation } from './components/ConversationActions'
@@ -53,14 +54,17 @@ export async function editMessage(conversationId: string, item: Extract<ChatItem
     if (await askConfirm({ message, confirm: t('MessageEdit.fork') })) await forkConversation(conversationId, item)
     return
   }
-  const { body, quotes } = parseQuotes(saidText(item.text))
+  // What plugins added to it goes: core asks them afresh when the edited message is sent in its
+  // place (conversations.rewind), as for any message the person sends.
+  const own = withoutAddedContext(item.text, item.references)
+  const { body, quotes } = parseQuotes(saidText(own.text))
   useEdits.setState({
     [conversationId]: {
       stageId: item.stageId, itemId: item.id, files: check.files, preview: check.preview, restoreFiles: false,
       submitting: false,
       draft: {
         current: {
-          ...readMentionedText(body, chatReferencesIn(item.text, body, item.references)),
+          ...readMentionedText(body, chatReferencesIn(own.text, body, own.references)),
           images: item.images, quotes: identifyQuotes(quotes)
         }
       }

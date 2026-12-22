@@ -2,6 +2,7 @@ import type { GitAction } from '@antumi/protocol'
 import { openConversationDraft, useCore } from './core-store'
 import { t } from './i18n'
 import { dockGitWithNavigation, thisPanelKind } from './panel-window-page'
+import { labelValue } from './text-punctuation'
 
 // What went wrong on the Git page: the operation as git would name it, the error git gave, and the
 // files it stopped on.
@@ -62,7 +63,7 @@ export function gitProblemPrompt(problem: GitProblem, where: { directory: string
   const { operation } = problem
   const parts = [
     problem.conflicts.length > 0 ? t('GitHandoff.conflictIntro', { operation }) : t('GitHandoff.failureIntro', { operation }),
-    [`- ${t('GitHandoff.directory')}：${where.directory}`, `- ${t('GitHandoff.branch')}：${where.branch ?? t('GitInspector.detachedHead')}`, `- ${t('GitHandoff.operation')}：git ${operation}`].join('\n')
+    [`- ${labelValue(t('GitHandoff.directory'), where.directory)}`, `- ${labelValue(t('GitHandoff.branch'), where.branch ?? t('GitInspector.detachedHead'))}`, `- ${labelValue(t('GitHandoff.operation'), `git ${operation}`)}`].join('\n')
   ]
   if (problem.message) parts.push(`${t('GitHandoff.output')}\n\n\`\`\`\n${problem.message.trim()}\n\`\`\``)
   if (problem.conflicts.length > 0) {

@@ -1,7 +1,8 @@
 {
   "name": "@antumi/harmony",
   "private": true,
-  "version": "0.3.0",
+  "license": "AGPL-3.0-only",
+  "version": "0.3.1",
   "description": "The phone app on HarmonyOS NEXT. Built with hvigor (see docs/MOBILE.md, 鸿蒙原生版); this package.json only gives the Node tests, typecheck and release script their dependencies.",
   "type": "module",
   "scripts": {

@@ -31,7 +31,7 @@ const NO_REPOSITORY = /not a git repository \(or any/i
 // No git on the machine. Nothing to run is the plain case; on macOS /usr/bin/git is always there,
 // and without the developer tools it is a stand-in that says so and asks to install them.
 const NO_DEVELOPER_TOOLS = /xcode-select: .*no developer tools were found/i
-function gitMissing(error: unknown): boolean {
+export function gitMissing(error: unknown): boolean {
   if (!(error instanceof Error)) return false
   if ('code' in error && error.code === 'ENOENT') return true
   return process.platform === 'darwin' && 'stderr' in error && NO_DEVELOPER_TOOLS.test(String(error.stderr))

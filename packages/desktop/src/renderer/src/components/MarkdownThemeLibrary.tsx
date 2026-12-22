@@ -6,6 +6,8 @@ import { MarkdownThemePack, MAX_THEME_PACKS, exportMarkdownTheme, importMarkdown
 import { markdownThemeCss, MAX_THEME_CSS } from '../markdown-theme-css'
 import { usePreferences } from '../preferences'
 import { askConfirm } from '../confirm-dialog'
+import { refusalText, usePluginLooks } from '../plugin-looks'
+import { useMarkdownThemePacks } from '../markdown-theme-choices'
 import { communityThemeUpdate, installCommunityTheme, type CommunityTheme } from '../community-theme-catalog'
 
 function download(pack: MarkdownThemePack) {
@@ -33,7 +35,9 @@ function palettePair() {
 export function MarkdownThemeLibrary({ onPreview }: { onPreview: (pack: MarkdownThemePack | null) => void }) {
   const packs = usePreferences((state) => state.markdownThemePacks)
   const selection = usePreferences((state) => state.markdownTheme)
-  const selected = resolveMarkdownTheme(selection, packs)
+  const pluginThemes = usePluginLooks((state) => state.themes)
+  const refusedThemes = usePluginLooks((state) => state.refused).filter((each) => each.kind === 'theme')
+  const selected = resolveMarkdownTheme(selection, useMarkdownThemePacks())
   const [draft, setDraft] = useState<MarkdownThemePack | null>(null)
   const [message, setMessage] = useState('')
   const [tab, setTab] = useState<'mine' | 'community'>('mine')
@@ -118,6 +122,10 @@ export function MarkdownThemeLibrary({ onPreview }: { onPreview: (pack: Markdown
       <button type="button" className="button ghost" onClick={() => download(each)}>{t('MarkdownTheme.export')}</button>
       <button type="button" className="button ghost" disabled={Boolean(draft)} onClick={() => void remove(each)}>{t('MarkdownTheme.remove')}</button>
     </div>)}
+    {tab === 'mine' && pluginThemes.map((each) => <div className="markdown-library-row" key={`${each.plugin?.id}:${each.id}`} data-from-plugin="">
+      <div><strong>{each.name}</strong><span>{each.plugin ? t('PluginLooks.fromPlugin', { name: each.plugin.name }) : ''}{each.license && ` · ${each.license}`}</span><span>{t('PluginLooks.themeNote')}</span></div>
+    </div>)}
+    {tab === 'mine' && refusedThemes.map((each) => <p key={`${each.plugin}:${each.path}`} className="settings-note palette-refused" role="status">{t('PluginLooks.refusedTheme', { plugin: each.pluginName, path: each.path, reason: refusalText(each) })}</p>)}
     {draft && <div className="markdown-theme-editor">
       <p className="settings-note">{t('MarkdownTheme.draftHint')}</p>
       <label>{t('MarkdownTheme.name')}<input className="input" value={draft.name} maxLength={80} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>

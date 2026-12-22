@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { MAX_PLUGIN_PAGE_STATE, PluginPageFrameMessage, PluginPageHostMessage, pluginPageState } from './plugin-page'
+import { MAX_PLUGIN_PAGE_STATE, PluginPageEvents, PluginPageFrameMessage, PluginPageHostMessage, pluginPageState } from './plugin-page'
 
 const token = { antumiPluginPage: 'bridge' }
 
@@ -35,4 +35,18 @@ it('keeps a page state that is JSON within the limit', () => {
   expect(pluginPageState('界'.repeat(MAX_PLUGIN_PAGE_STATE / 3 - 10))).not.toBeNull()
   expect(pluginPageState(undefined)).toBeNull()
   expect(pluginPageState({ at: new Date(0) })).toBeNull()
+})
+
+it('carries a page\'s event subscription and the events back, within the limits', () => {
+  const names = ['task.created', 'task.statusChanged']
+  expect(PluginPageFrameMessage.parse({ ...token, kind: 'subscribe', events: names })).toMatchObject({ events: names })
+  expect(PluginPageFrameMessage.safeParse({ ...token, kind: 'unsubscribe' }).success).toBe(true)
+  expect(PluginPageFrameMessage.safeParse({ ...token, kind: 'subscribe', events: Array.from({ length: 15 }, (_, index) => `e${index}`) }).success).toBe(false)
+  expect(PluginPageFrameMessage.safeParse({ ...token, kind: 'subscribe', events: [''] }).success).toBe(false)
+  const event = { name: 'task.created', at: 1, data: { taskId: 't1' } }
+  expect(PluginPageHostMessage.parse({ ...token, kind: 'event', event })).toMatchObject({ event })
+  expect(PluginPageHostMessage.safeParse({ ...token, kind: 'event', event: { ...event, name: 'made.up' } }).success).toBe(false)
+  expect(PluginPageHostMessage.safeParse({ ...token, kind: 'subscribed', granted: ['task.created'], refused: ['quota.alert'] }).success).toBe(true)
+  expect(PluginPageHostMessage.safeParse({ ...token, kind: 'subscribed', granted: [], refused: ['quota.alert'], unsupported: true }).success).toBe(true)
+  expect(PluginPageEvents.safeParse({ plugin: 'acme.live', page: 'live', events: Array.from({ length: 21 }, () => event) }).success).toBe(false)
 })

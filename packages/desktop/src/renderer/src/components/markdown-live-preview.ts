@@ -4,6 +4,7 @@ import { Prec, type EditorState, type Range, type TransactionSpec } from '@codem
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import type { SyntaxNode } from '@lezer/common'
 import { PRIMARY_KEY_LABEL, hasPrimaryModifier } from '../shortcut-keys'
+import { parenthesized } from '../text-punctuation'
 
 // An opening or closing fence with at most a language name after it, short as language names are.
 export const BARE_FENCE = /^\s{0,3}(?:`{3,}|~{3,})[\w+#.-]{0,20}\s*$/
@@ -101,7 +102,7 @@ function buildDecorations(view: EditorView): DecorationSet {
     index === count - 1 && 'cm-lp-codeblock-last'
   ]
   const linkMark = (from: number, to: number, url: string) =>
-    out.push(Decoration.mark({ class: 'cm-lp-link', attributes: { title: `${url}（${OPEN_LINK_HINT()}）` } }).range(from, to))
+    out.push(Decoration.mark({ class: 'cm-lp-link', attributes: { title: `${url}${parenthesized(OPEN_LINK_HINT())}` } }).range(from, to))
 
   // Room between blocks, as rendered Markdown has: before each one that does not follow a blank
   // line, and between the items of a list.

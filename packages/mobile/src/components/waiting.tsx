@@ -25,11 +25,11 @@ export function useWaitingConversations(): Conversation[] {
 
 // Allow or deny a plain approval in place, as the chat would; room: how many characters of a
 // command the place shows (see quickAnswer). opens: the approval is answered in its chat instead.
-export function useQuickAnswer(conversation: Conversation, room?: number) {
+export function useQuickAnswer(conversation: Conversation, room?: number, operates = canOperate()) {
   const [busy, setBusy] = useState<'allow' | 'deny' | null>(null)
   const request = conversation.chat?.request ?? null
-  const quick = quickAnswer(request, canOperate(), room)
-  const opens = opensToAnswer(request, canOperate(), room)
+  const quick = quickAnswer(request, operates, room)
+  const opens = opensToAnswer(request, operates, room)
   const answer = async (decision: 'allow' | 'deny') => {
     if (!request) return
     confirmTap()

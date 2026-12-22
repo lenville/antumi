@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { AgentProfileFields, type ChatCatalog } from '@antumi/protocol'
-import { AGENT_PROFILE_TEMPLATES, agentProfileTemplateModel, agentProfileTemplateSeed } from './agent-profile-templates'
+import { AGENT_PROFILE_TEMPLATES, AGENT_PROFILE_TEMPLATE_SCENES, agentProfileTemplateModel, agentProfileTemplateSeed, startingAgent, templatesIn } from './agent-profile-templates'
 import { setLocale } from './i18n'
 
 afterEach(() => setLocale('zh-CN'))
@@ -12,13 +12,15 @@ const catalog: ChatCatalog = { models: [
 ] }
 
 describe('agent role templates', () => {
-  it.each(['zh-CN', 'en'] as const)('creates five valid independent drafts in %s without inheriting tools', (locale) => {
+  it.each(['zh-CN', 'en'] as const)('creates nine valid independent drafts in %s without inheriting tools', (locale) => {
     setLocale(locale)
-    expect(new Set(AGENT_PROFILE_TEMPLATES.map((item) => item.id)).size).toBe(5)
+    expect(new Set(AGENT_PROFILE_TEMPLATES.map((item) => item.id)).size).toBe(9)
     for (const template of AGENT_PROFILE_TEMPLATES) {
       const first = AgentProfileFields.parse(agentProfileTemplateSeed(template, ['codex']))
       expect(first.agent).toBe('codex')
       expect(first.instructions.length).toBeGreaterThan(300)
+      expect(template.summary.length).toBeGreaterThan(0)
+      expect(template.summary.length).toBeLessThan(template.description.length)
       expect(first).toMatchObject({ skills: [], mcpServers: [], callableProfiles: [], modelProvider: null, model: null })
       first.name = 'Customized'
       first.callableProfiles.push('11111111-1111-4111-8111-111111111111')
@@ -26,7 +28,21 @@ describe('agent role templates', () => {
       expect(second.name).toBe(template.name)
       expect(second.callableProfiles).toEqual([])
     }
-    expect(AGENT_PROFILE_TEMPLATES.filter((item) => item.capability === 'develop').map((item) => item.id)).toEqual(['tester'])
+    expect(AGENT_PROFILE_TEMPLATES.filter((item) => item.capability === 'develop').map((item) => item.id)).toEqual(['tester', 'polisher'])
+  })
+
+  it('gives every template a scene, each scene some, and the tabs every template once', () => {
+    expect(templatesIn('develop').map((item) => item.id)).toEqual(['explorer', 'reviewer', 'debugger', 'tester', 'planner'])
+    expect(templatesIn('writing').map((item) => item.id)).toEqual(['researcher', 'polisher'])
+    expect(templatesIn('daily').map((item) => item.id)).toEqual(['weekly', 'prSummary'])
+    expect(templatesIn('all')).toHaveLength(AGENT_PROFILE_TEMPLATES.length)
+    expect(AGENT_PROFILE_TEMPLATE_SCENES.flatMap((scene) => templatesIn(scene)).map((item) => item.id).sort()).toEqual(AGENT_PROFILE_TEMPLATES.map((item) => item.id).sort())
+  })
+
+  it('starts a new agent on the first installed one that can only read, else the first', () => {
+    expect(startingAgent(['gemini', 'codex'])).toBe('codex')
+    expect(startingAgent(['gemini', 'codex'], 'develop')).toBe('gemini')
+    expect(startingAgent(['gemini'])).toBe('gemini')
   })
 
   it('prefers an installed tool that can run a read-only role', () => {
