@@ -47,6 +47,7 @@ import { automaticInstructions, investigationBrief } from './investigation-brief
 import { Rejection } from './rejection'
 import type { SourceConfigStore } from './source-config'
 import { sourceProblem, sourceRejection } from './source-error'
+import { lostImagesNote } from './source-lost-images'
 import type { FlowOwner, LoginFlows } from './source-login-flow'
 import type { SourceCredential, SourceIssueDetail, SourceProvider, SourceSettings } from './source-provider'
 
@@ -765,8 +766,9 @@ export class SourceService {
     const detail = await this.fetch(this.requireReady(source.provider, source.instance), source.key, this.state(source.provider, source.instance).controller.signal)
     check()
     const updated = this.tasks.setSnapshot(task.id, detail.snapshot)
-    if (this.tasks.snapshotHeld?.(task.id)) throw new Rejection('source-fix-approval', '这个任务由 Antumi 自动处理，事项原文固定为你确认的那版，没有更新。接手任务后可以重新获取')
+    // First, held or not: what the issue says now is how a rework's approval tells that it moved.
     this.updateSink?.({ kind: 'task', id: task.id }, source, detail.snapshot)
+    if (this.tasks.snapshotHeld?.(task.id)) throw new Rejection('source-fix-approval', '这个任务由 Antumi 自动处理，事项原文固定为你确认的那版，没有更新。接手任务后可以重新获取')
     return updated
   }
 
@@ -807,7 +809,7 @@ export class SourceService {
       throw new Rejection('source-request-failed', `${ready.provider.name} answered with an issue core cannot accept`)
     }
     const { images: stored, lost } = await this.storeImages(raw.images ?? [], keep)
-    const note = lost > 0 ? `\n\n（还有 ${lost} 张图片没能保存）` : ''
+    const note = lostImagesNote(lost)
     const text = typeof raw.markdown === 'string' ? raw.markdown : ''
     const markdown = text.slice(0, MAX_SNAPSHOT_LENGTH - note.length) + note
     return { issue, snapshot: { markdown, fetchedAt: this.now(), ...(images ? { imagesFetchedAt: this.now() } : {}), ...(raw.commentState ? { commentState: raw.commentState } : {}), images: stored }, deferred: images ? 0 : Math.max(0, Math.floor(raw.imagesDeferred ?? 0)) }

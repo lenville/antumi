@@ -7399,6 +7399,17 @@ export interface MessageValues {
   "PluginAccess.installFirstBody": NoValues
   "PluginAccess.kindMarkdownTheme": NoValues
   "PluginAccess.kindPalette": NoValues
+  "PluginAccess.overview": { parts: unknown }
+  "PluginAccess.reason": { scope: unknown; why: unknown }
+  "PluginAccess.reasonsHeading": NoValues
+  "PluginAccess.addressLength": { count: unknown }
+  "PluginAccess.grantCount": { count: number | string }
+  "PluginAccess.mcpCount": { count: number | string }
+  "PluginAccess.envCount": { count: number | string }
+  "PluginAccess.signInCount": { count: number | string }
+  "PluginAccess.skillCount": { count: number | string }
+  "PluginAccess.commandCount": { count: number | string }
+  "PluginAccess.olderBackend": NoValues
   "PluginMarket.title": NoValues
   "PluginMarket.kindSources": NoValues
   "PluginMarket.kindPages": NoValues

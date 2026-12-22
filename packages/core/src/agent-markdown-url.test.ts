@@ -72,7 +72,7 @@ describe('fetchAgentMarkdown', () => {
 
     it('says so where the name cannot be looked up, rather than calling it this network', async () => {
       const web = redirecting({ 'https://example.com/a.md': 'https://unknown.example.com/a.md' })
-      await expect(fetchAgentMarkdown('https://example.com/a.md', web.fetch, async () => { throw new Error('ENOTFOUND') })).rejects.toMatchObject({ message: expect.stringMatching(/unknown\.example\.com.*查不到/) })
+      await expect(fetchAgentMarkdown('https://example.com/a.md', web.fetch, async () => { throw new Error('ENOTFOUND') })).rejects.toMatchObject({ message: expect.stringMatching(/unknown\.example\.com.*查不到.*请直接填写跳转后的链接：https:\/\/unknown\.example\.com\/a\.md$/) })
       expect(web.seen).toEqual(['https://example.com/a.md'])
     })
 

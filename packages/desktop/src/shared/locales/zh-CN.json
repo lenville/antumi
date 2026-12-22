@@ -8039,7 +8039,7 @@
     "widenedBody": "「{name}」的这个版本比现在的多要求了一些访问。不确认就继续用现在的版本。",
     "widenedSwitch": "允许并切换",
     "bringsHeading": "带来的代码、服务和指令",
-    "addedCode": "开始含代码：Antumi 会运行它的后台或 MCP 脚本",
+    "addedCode": "含代码：Antumi 会运行它的后台或 MCP 脚本",
     "addedMcpRemote": "MCP 服务 {name}：智能体会把工具调用发到 {url}",
     "addedMcpScript": "MCP 服务 {name}：智能体会运行插件里的脚本",
     "addedSignIn": "后台会带着你在 {origin} 的登录状态发请求",
@@ -8049,7 +8049,18 @@
     "installFirstTitle": "「{name}」{version} 还带有这些内容",
     "installFirstBody": "市场页面没有列出这些，确认后才会安装。",
     "kindMarkdownTheme": "Markdown 主题",
-    "kindPalette": "界面配色"
+    "kindPalette": "界面配色",
+    "overview": "共：{parts}",
+    "reason": "{scope}：{why}",
+    "reasonsHeading": "插件自己说明的用途",
+    "addressLength": "（全长 {count} 字符）",
+    "grantCount": "{count} 项 Antumi 数据",
+    "mcpCount": "{count} 个 MCP 服务",
+    "envCount": "{count} 个环境变量",
+    "signInCount": "{count} 个登录站点",
+    "skillCount": "{count} 个技能",
+    "commandCount": "{count} 个斜杠命令",
+    "olderBackend": "后台版本较旧，列不出 MCP 服务的地址、浏览器登录站点和环境变量。更新后台后可以看到完整内容。"
   },
   "PluginMarket": {
     "title": "插件市场",

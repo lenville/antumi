@@ -460,7 +460,7 @@ export class PluginInstaller {
     const untold = consent.unlisted && !consent.approval && !consent.acceptAccess
     const showsAll = untold || PLUGIN_ADDED_KINDS.every((kind) => shows.includes(kind))
     const reach = current ? pluginAccessAdded(current.manifest, next) : showsAll ? pluginBrings(next) : pluginReaches(next)
-    const listed = consent.unlisted && !current && next.access && !accessCovered({ ...NOTHING, ...next.access }, NOTHING) ? next.access : null
+    const listed = consent.unlisted && !current ? pluginAccessAdded({ contributes: {} }, { ...next, contributes: { mcpServers: next.contributes.mcpServers } }) : null
     const added = listed ? { ...reach, ...listed } : reach
     if (!added) return
     const hidden = PLUGIN_ADDED_KINDS.filter((kind) => added[kind] && !shows.includes(kind))
@@ -507,7 +507,6 @@ export class PluginInstaller {
 
 }
 
-const NOTHING: PluginAccessAdded = { antumi: [], network: [], files: [], processes: [] }
 const KIND_TEXT: Record<PluginAddedKind, string> = { code: '代码', mcpServers: 'MCP 服务', signInOrigins: '登录站点', env: '环境变量', skills: '技能', chatCommands: '斜杠命令' }
 // What a version adds of some kinds in a line, for a client that cannot list it: a few of each by name.
 function addedText(added: PluginAccessAdded, kinds: readonly PluginAddedKind[]): string {

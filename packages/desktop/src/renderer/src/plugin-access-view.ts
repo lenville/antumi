@@ -6,11 +6,13 @@ export function scopeText(scope: PluginAccessScope): string {
   return pluginAccessScopeText(scope, getLocale())
 }
 
-export type AccessLine = { id: string; text: string; why?: string }
+export type AccessLine = { id: string; text: string }
 // antumi is enforced by core; declared is the plugin's own word, which Antumi does not hold it to;
 // brings is what neither says: code, MCP servers, sign-ins, variables, skills and slash commands.
 // Text of the package's own choosing shows its invisible marks, and an address as it is reached.
-export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[] }
+// reasons is why the plugin says it wants each grant, apart from the lines: a long one between them
+// would push the rest out of sight.
+export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[]; reasons: Array<AccessLine & { why: string }> }
 
 function reason(grant: PluginAccessGrant): string | undefined {
   const why = translation(grant.translations)?.why ?? grant.why
@@ -18,16 +20,20 @@ function reason(grant: PluginAccessGrant): string | undefined {
 }
 
 // The host in the letters a browser would use (xn--), not lookalikes of another's.
+// A long one keeps its start, which says whose it is, and how long it all is.
+const ADDRESS_SHOWN = 200
 function address(url: string): string {
-  return URL.canParse(url) ? new URL(url).href : shownText(url)
+  const reached = URL.canParse(url) ? new URL(url).href : shownText(url)
+  return reached.length > ADDRESS_SHOWN ? `${reached.slice(0, ADDRESS_SHOWN)}…${t('PluginAccess.addressLength', { count: reached.length })}` : reached
 }
 
 export function accessView(access: PluginAccess | PluginAccessAdded): AccessView {
   const added: Partial<PluginAccessAdded> = access
   return {
-    antumi: access.antumi.map((grant) => {
+    antumi: access.antumi.map((grant) => ({ id: grant.scope, text: scopeText(grant.scope) })),
+    reasons: access.antumi.flatMap((grant) => {
       const why = reason(grant)
-      return { id: grant.scope, text: scopeText(grant.scope), ...(why ? { why } : {}) }
+      return why ? [{ id: grant.scope, text: t('PluginAccess.reason', { scope: scopeText(grant.scope), why }), why }] : []
     }),
     declared: [
       ...access.network.map((origin) => ({ id: `network:${origin}`, text: t('PluginAccess.site', { origin }) })),
@@ -38,12 +44,34 @@ export function accessView(access: PluginAccess | PluginAccessAdded): AccessView
     brings: [
       ...(added.code ? [{ id: 'code', text: t('PluginAccess.addedCode') }] : []),
       ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: address(server.url) }) : t('PluginAccess.addedMcpScript', { name: server.name }) })),
-      ...(added.signInOrigins ?? []).map((origin) => ({ id: `sign-in:${origin}`, text: t('PluginAccess.addedSignIn', { origin }) })),
       ...(added.env ?? []).map((name) => ({ id: `env:${name}`, text: t('PluginAccess.addedEnv', { name }) })),
+      ...(added.signInOrigins ?? []).map((origin) => ({ id: `sign-in:${origin}`, text: t('PluginAccess.addedSignIn', { origin }) })),
       ...(added.skills ?? []).map((path) => ({ id: `skill:${path}`, text: t('PluginAccess.addedSkill', { path: shownText(path) }) })),
       ...(added.chatCommands ?? []).map((name) => ({ id: `command:${name}`, text: t('PluginAccess.addedChatCommand', { name }) }))
     ]
   }
+}
+
+// How much of each kind a dialog's list holds, for its first line: the package makes the list as
+// long as it likes, and what is below the edge is still counted here.
+export function accessOverview(lists: ReadonlyArray<PluginAccess | PluginAccessAdded | undefined>): string {
+  const all: Array<Partial<PluginAccessAdded>> = lists.flatMap((list) => list ? [list] : [])
+  const count = (kind: 'antumi' | 'mcpServers' | 'env' | 'signInOrigins' | 'network' | 'files' | 'processes' | 'skills' | 'chatCommands') => all.reduce((sum, list) => sum + (list[kind]?.length ?? 0), 0)
+  const said = (key: 'PluginAccess.grantCount' | 'PluginAccess.mcpCount' | 'PluginAccess.envCount' | 'PluginAccess.signInCount' | 'PluginAccess.siteCount' | 'PluginAccess.fileCount' | 'PluginAccess.processCount' | 'PluginAccess.skillCount' | 'PluginAccess.commandCount', number: number) => number > 0 ? [t(key, { count: number })] : []
+  const parts = [
+    ...said('PluginAccess.grantCount', count('antumi')),
+    ...(all.some((list) => list.code) ? [t('PluginAccess.hasCode')] : []),
+    ...said('PluginAccess.mcpCount', count('mcpServers')),
+    ...said('PluginAccess.envCount', count('env')),
+    ...said('PluginAccess.signInCount', count('signInOrigins')),
+    ...said('PluginAccess.siteCount', count('network')),
+    ...(all.some((list) => list.networkFromSettings) ? [t('PluginAccess.siteFromSettingsShort')] : []),
+    ...said('PluginAccess.fileCount', count('files')),
+    ...said('PluginAccess.processCount', count('processes')),
+    ...said('PluginAccess.skillCount', count('skills')),
+    ...said('PluginAccess.commandCount', count('chatCommands'))
+  ]
+  return parts.length > 0 ? t('PluginAccess.overview', { parts: parts.join(t('labels.listSeparator')) }) : ''
 }
 
 // One line for a collapsed row. No list at all is not the same as an empty one: a plugin that never
@@ -77,6 +105,6 @@ export function contributionRows(contributions: readonly PluginContribution[], s
   return contributions.map((item) => {
     const why = skipped.find((entry) => entry.kind === item.kind && entry.name === item.name)?.reason
     const name = item.kind === 'skill' || item.kind === 'pet' || item.kind === 'markdownTheme' || item.kind === 'palette' ? known?.(item) ?? item.name.split('/').filter(Boolean).pop() ?? item.name : item.name
-    return { id: `${item.kind}:${item.name}`, kind: t(KIND_TEXT[item.kind]), name, ...(why !== undefined ? { skipped: why } : {}) }
+    return { id: `${item.kind}:${item.name}`, kind: t(KIND_TEXT[item.kind]), name: shownText(name), ...(why !== undefined ? { skipped: why } : {}) }
   })
 }

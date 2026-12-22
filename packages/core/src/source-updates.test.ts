@@ -6,6 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SourceComment, SourceCommentOptions, SourceCommentPage, SourceDelivery, SourceSnapshot, SourceUpdateTarget } from '@antumi/protocol'
 import { SourceUpdates, type SourceUpdateOwner, type SourceDeliveryReceipt } from './source-updates'
+import { lostImagesNote } from './source-lost-images'
 import { SourceUpdateStore, transferSourceUpdates } from './source-update-store'
 import { TaskStore } from './task-store'
 
@@ -217,6 +218,12 @@ describe('watched issue updates', () => {
     updates = make()
     expect(updates.issueMoved(target, baseline.markdown)).toBe(true)
     snapshot = baseline
+    now += 20_000
+    await updates.refresh(target)
+    expect(updates.issueMoved(target, baseline.markdown)).toBe(false)
+    // The count of images that could not be stored is this home's word, whichever text has it.
+    expect(updates.issueMoved(target, baseline.markdown + lostImagesNote(2))).toBe(false)
+    snapshot = { ...baseline, markdown: baseline.markdown + lostImagesNote(1) }
     now += 20_000
     await updates.refresh(target)
     expect(updates.issueMoved(target, baseline.markdown)).toBe(false)

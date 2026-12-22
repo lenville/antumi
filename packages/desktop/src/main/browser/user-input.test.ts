@@ -25,20 +25,22 @@ describe('UserInputs', () => {
     expect(inputs.opensForUser('t', false, 10_300)).toBeNull()
   })
 
-  it('takes Enter and Space for a click, once however long held, and no other key', () => {
+  it('lets a key open one tab, once however long held, and a window only when it presses a button', () => {
     const inputs = new UserInputs()
     const press = (key: string, isAutoRepeat = false) => inputs.key('t', { type: 'keyDown', key, isAutoRepeat }, false, 0)
-    inputs.note('t', 'rawKeyDown', false, 0)
-    press('Shift')
-    press('a')
-    expect(inputs.opensForUser('t', false, 1)).toBeNull()
-    press('Enter')
-    const credit = inputs.opensForUser('t', false, 1)
-    expect(credit).toEqual({ byUser: true, left: 3 })
-    credit!.left = 0
-    press('Enter', true)
-    expect(inputs.opensForUser('t', false, 1)).toBeNull()
-    press(' ')
-    expect(inputs.opensForUser('t', false, 1)).toMatchObject({ left: 3 })
+    const credit = () => inputs.opensForUser('t', false, 1)
+    for (const modifier of ['Shift', 'Control', 'Alt', 'Meta']) press(modifier)
+    expect(credit()).toBeNull()
+    press('v')
+    expect(credit()).toEqual({ byUser: true, key: true, popup: false, left: 1 })
+    for (const key of ['Enter', ' ']) {
+      press(key)
+      expect(credit()).toMatchObject({ key: true, popup: true, left: 1 })
+    }
+    credit()!.left = 0
+    press(' ', true)
+    expect(credit()).toBeNull()
+    inputs.note('t', 'mouseDown', false, 0)
+    expect(credit()).toEqual({ byUser: true, key: false, popup: true, left: 3 })
   })
 })

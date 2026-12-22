@@ -21,7 +21,7 @@ import { BrowserCapture } from './browser-capture'
 import { BrowserDownloads, type DownloadMirror } from './browser-downloads'
 import { OPENED_BY_INPUT_MS, UserInputs } from './user-input'
 import { pluginSessionRequest } from './plugin-session-request'
-import { type OpenCredit, OPENS_PER_CLICK, PageOpens, type TakenOpen } from './page-opens'
+import { followingCredit, openCredit, type OpenCredit, PageOpens, type TakenOpen } from './page-opens'
 import { opensAsPopup, popupTitle, popupWindowOptions, POPUPS_PER_TAB } from './popup-window'
 
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
@@ -122,6 +122,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   type Popup = { window: BrowserWindow; contentsId: number; tab: Tab }
   const popups = new Map<number, Popup>()
   const popupsOfTab = new Map<string, Set<Popup>>()
+  // Pages already made for a tab that is still opening, each with the tab that opened it, which
+  // answers for it at the site gate and for its downloads until then.
+  const arriving = new Map<number, Tab>()
   let server: HostServer | null = null
   let closing = false
 
@@ -129,7 +132,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   const downloads = new BrowserDownloads(path.join(app.getPath('downloads'), 'Antumi'), (downloads) => server?.emit({ event: 'downloads', downloads }), remote?.mirror ?? null)
   const tabOf = (webContentsId: number) => registry.all().find((tab) => views.get(tab.id)?.webContents.id === webContentsId) ?? null
   // A popup's download is the tab's that opened it.
-  const downloadTabOf = (webContentsId: number) => tabOf(webContentsId) ?? popups.get(webContentsId)?.tab ?? null
+  const openerOf = (webContentsId: number) => popups.get(webContentsId)?.tab ?? arriving.get(webContentsId) ?? null
+  const downloadTabOf = (webContentsId: number) => tabOf(webContentsId) ?? openerOf(webContentsId)
   const onDownload = (_event: Event, item: DownloadItem, contents: WebContents) => {
     const tab = downloadTabOf(contents.id)
     if (tab) downloads.start(item, tab)
@@ -152,14 +156,14 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   const gate = new HostGate((webContentsId) => {
     const tab = tabOf(webContentsId)
     if (tab) return tab
-    const popup = popups.get(webContentsId)
-    return popup ? { id: popup.tab.id, conversationId: popup.tab.conversationId, popup: true } : null
+    const opener = openerOf(webContentsId)
+    return opener ? { id: opener.id, conversationId: opener.conversationId, popup: true } : null
   }, (check) => server?.emit({ event: 'hostCheck', ...check }))
   // Tabs an agent's action is at work in: its clicks and keys reach the page as the user's do,
   // and are not to be told to core as the user taking the tab. Each with the action's number.
   const agentActing = new Map<string, number>()
   let actionCount = 0
-  // The agent's last click in each tab, with what it may still open: a link may open its tab only
+  // The agent's last click or key in each tab, with what it may still open: a link may open its tab only
   // once a request it made is answered.
   const agentClicks = new Map<string, { until: number; credit: OpenCredit }>()
   const userInputs = new UserInputs()
@@ -200,10 +204,27 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     registry.remove(tab.id)
   }
 
+  // The user clicking or typing in a tab's page, or in a popup's of it, takes the tab, as navigating
+  // it from the panel does: where it goes then is theirs to say, and the agent waits. Scrolling to
+  // read does not. Mouse and keys are heard before they reach the page, which is also where those in
+  // another site's frame are: 'input-event' tells only of the page's own.
+  const watchInput = (tab: Tab, contents: WebContents) => {
+    const heard = (type: string) => {
+      if (userInputs.note(tab.id, type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })
+    }
+    contents.on('before-mouse-event', (_event, mouse) => heard(mouse.type))
+    contents.on('before-input-event', (event, input) => {
+      if (event.defaultPrevented) return
+      heard(input.type)
+      userInputs.key(tab.id, input, agentActing.has(tab.id), Date.now())
+    })
+    contents.on('input-event', (_event, input) => { if (input.type === 'gestureTap') heard(input.type) })
+  }
+
   // The window a user's click asked a page to open for it, on the session of the tab that opened
   // it, and remembered so the site gate still asks about where it goes and it goes when the tab
   // does. A page inside it treats its input as the tab's, and opens its own popups the same way.
-  const openPopup = (tab: Tab, opener: WebContents, features: string, inherited: BrowserWindowConstructorOptions): BrowserWindow => {
+  const openPopup = (tab: Tab, opener: WebContents, features: string, inherited: BrowserWindowConstructorOptions, taken: TakenOpen): BrowserWindow => {
     const parent = BrowserWindow.fromWebContents(opener)
     const anchor = parent && !parent.isDestroyed() ? parent.getBounds() : null
     const workArea = screen.getDisplayMatching(anchor ?? { x: 0, y: 0, width: 0, height: 0 }).workArea
@@ -223,13 +244,20 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     contents.setUserAgent(opener.getUserAgent())
     followSiteUserAgent(contents, () => deviceOf(tab.viewport) !== 'desktop')
     contents.setWindowOpenHandler((details) => opensFromPage(tab, contents, details))
-    contents.on('input-event', (_event, input) => {
-      if (userInputs.note(tab.id, input.type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })
-    })
-    contents.on('before-input-event', (_event, input) => userInputs.key(tab.id, input, agentActing.has(tab.id), Date.now()))
+    watchInput(tab, contents)
     // The title bar is Antumi's word for where the window is, never the page's: a page naming its own
-    // could pass for another program's prompt.
-    const retitle = () => { if (!popup.isDestroyed()) popup.setTitle(popupTitle(contents.mainFrame, popup.getBounds().width)) }
+    // could pass for another program's prompt. One whose page has crashed keeps the name it had: there
+    // is no frame left to read.
+    const retitle = () => {
+      if (popup.isDestroyed() || contents.isDestroyed() || contents.isCrashed()) return
+      const bounds = popup.getBounds()
+      const area = screen.getDisplayMatching(bounds).workArea
+      const { title, minWidth } = popupTitle(contents.mainFrame, bounds.width)
+      const least = Math.min(minWidth, area.width)
+      popup.setMinimumSize(least, popup.getMinimumSize()[1] ?? 0)
+      popup.setTitle(title)
+      if (bounds.width < least) popup.setBounds({ ...bounds, width: least, x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - least)) })
+    }
     popup.on('resize', retitle)
     popup.on('page-title-updated', (event) => { event.preventDefault(); retitle() })
     contents.on('did-navigate', retitle)
@@ -245,6 +273,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     popupsOfTab.set(tab.id, open)
     popup.once('closed', () => {
       popups.delete(contentsId)
+      pageOpens.forget(taken.place)
       const left = popupsOfTab.get(tab.id)
       left?.delete(entry)
       if (left && !left.size) popupsOfTab.delete(tab.id)
@@ -252,6 +281,12 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     server?.emit({ event: 'userInput', tabId: tab.id })
     return popup
   }
+
+  // A page already made for a window or tab it asked for, which carries what no address does: the
+  // form it was sent, and who sent it. None when the user asked for the tab over the page's head (a
+  // form's button pressed with Command held).
+  const madePage = (options: BrowserWindowConstructorOptions): WebContents | null =>
+    'webContents' in options ? (options.webContents as WebContents | undefined) ?? null : null
 
   // What a page of a tab opens: a window of its own only when the user's click just asked for a
   // sign-in or payment popup, a tab of the same owner's for any other link, nothing else. The tab
@@ -262,29 +297,43 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const http = /^https?:\/\//i.test(url)
     const at = Date.now()
     const click = userInputs.opensForUser(tab.id, agentActing.has(tab.id), at)
-    if (click && opensAsPopup(details)) {
+    if (click?.popup && opensAsPopup(details)) {
       if (!http && url !== 'about:blank') return { action: 'deny' }
       if ((popupsOfTab.get(tab.id)?.size ?? 0) >= POPUPS_PER_TAB) return { action: 'deny' }
-      click.left--
-      return { action: 'allow', createWindow: (options) => openPopup(tab, opener, details.features, options).webContents }
+      const taken = pageOpens.spend(tab.id, click, at)
+      if (taken) return { action: 'allow', createWindow: (options) => openPopup(tab, opener, details.features, options, taken).webContents }
     }
     if (!http) return { action: 'deny' }
     // A page opens only a few a minute unless the user, or the agent, clicked for it.
     const acted = agentClicks.get(tab.id)
     const taken = pageOpens.take(tab.id, click ?? (acted && at < acted.until ? acted.credit : null), at)
-    if (taken) openLinkTab(tab, url, taken)
+    if (!taken) return { action: 'deny' }
+    // A form sent to a new tab: its page is Chromium's own, still holding what was filled in.
+    if (details.postBody) return {
+      action: 'allow',
+      outlivesOpener: true,
+      createWindow: (options) => {
+        const made = madePage(options)
+        openLinkTab(tab, url, taken, made)
+        // Typed as always there; Electron itself has none to match when it made none.
+        return made as WebContents
+      }
+    }
+    openLinkTab(tab, url, taken)
     return { action: 'deny' }
   }
 
-  const open = async (conversationId: string | null, viewport: BrowserViewport | null, userOwned = conversationId === null, partition = PARTITION): Promise<Tab> => {
+  const open = async (conversationId: string | null, viewport: BrowserViewport | null, userOwned = conversationId === null, partition = PARTITION, made: WebContents | null = null): Promise<Tab> => {
     // Off the panel a tab rests as a hidden page does (see WindowSlot), its frames and timers held
     // back, so a video or an animation left open costs nothing; keepAwake lifts that for the agent.
-    const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false } })
+    const view = new WebContentsView(made ? { webContents: made } : { webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false } })
     view.setBounds({ x: 0, y: 0, ...BROWSER_VIEWPORT })
     const contents = view.webContents
     gate.install(contents.session)
     followSiteUserAgent(contents, () => deviceOf(tabOf(contents.id)?.viewport ?? null) !== 'desktop')
-    await contents.loadURL('about:blank')
+    // One already made is on its way somewhere; what it opens before it is a tab has no one to ask.
+    if (made) contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    else await contents.loadURL('about:blank')
     let proxy = await startTabProxy(contents)
     let browser = await chromium.connectOverCDP(proxy.endpoint).catch((error: unknown) => {
       proxy.close()
@@ -387,12 +436,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // by Electron without a word unless this answers; the dialog Playwright is told of is gone by
     // the time it replies. Back, reload and the page's own links then all did nothing. The user is
     // asked, as Chrome asks.
-    // The user clicking or typing in the page takes the tab, as navigating it from the panel does:
-    // where it goes then is theirs to say, and the agent waits. Scrolling to read does not.
-    contents.on('input-event', (_event, input) => {
-      if (userInputs.note(tab.id, input.type, agentActing.has(tab.id), Date.now())) server?.emit({ event: 'userInput', tabId: tab.id })
-    })
-    contents.on('before-input-event', (_event, input) => userInputs.key(tab.id, input, agentActing.has(tab.id), Date.now()))
+    watchInput(tab, contents)
     contents.on('will-prevent-unload', (event) => {
       if (confirmLeave()) event.preventDefault()
     })
@@ -422,10 +466,15 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
 
   // A link opened from a tab gets a tab of the same owner's; one the user opened is theirs to take,
   // as their click took the tab it came from. taken: how a page came to open it, null for the user
-  // asking Antumi itself, which counts against no page.
-  const openLinkTab = (opener: Tab, url: string, taken: TakenOpen | null) => {
+  // asking Antumi itself, which counts against no page. made: the tab's page when it is there
+  // already, on its way to url by itself.
+  const openLinkTab = (opener: Tab, url: string, taken: TakenOpen | null, made: WebContents | null = null) => {
     const byUser = taken?.byUser ?? true
-    void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION).then((opened) => {
+    const madeId = made?.id
+    if (madeId !== undefined) arriving.set(madeId, opener)
+    void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION, made).finally(() => {
+      if (madeId !== undefined) arriving.delete(madeId)
+    }).then(async (opened) => {
       if (taken && views.has(opened.id)) pageOpens.opened(taken.place, opened.id)
       else if (taken) pageOpens.forget(taken.place)
       // A tab that was shared passes that on: the page that opens it may be one the agent left.
@@ -433,7 +482,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // Sent before anything else can emit tabs: core shows the new tab only when this input lands
       // on a tab its latest tabs event added (BrowserService's freshTabs).
       if (byUser) server?.emit({ event: 'userInput', tabId: opened.id })
-      return goto(opened, { url })
+      if (!made) await goto(opened, { url })
     }, (error: unknown) => {
       if (taken) pageOpens.forget(taken.place)
       throw error
@@ -441,14 +490,13 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   }
 
   // An action on a tab, then the page as it stands afterwards. One that overran its deadline stops
-  // counting the tab's input as the agent's, so the user can take it back. clicks: whether it can
-  // follow a link; what a page opens during any other is its own.
-  const act = (tabId: string, run: (tab: Tab) => Promise<void>, clicks = false): Promise<BrowserHostResult<'click'>> => {
+  // counting the tab's input as the agent's, so the user can take it back. asks: whether it can
+  // follow a link, and by what; what a page opens during any other is its own.
+  const act = (tabId: string, run: (tab: Tab) => Promise<void>, asks: 'click' | 'key' | null = null): Promise<BrowserHostResult<'click'>> => {
     const action = ++actionCount
-    // Clicks close on each other each keep theirs: the links of the first may open after the last.
+    const credit = openCredit({ byUser: false, key: asks === 'key', popup: false })
     const before = agentClicks.get(tabId)
-    const unspent = before && Date.now() < before.until ? before.credit.left : 0
-    const click = { until: Infinity, credit: { byUser: false, left: unspent + OPENS_PER_CLICK } }
+    const click = { until: Infinity, credit: before && Date.now() < before.until ? followingCredit(before.credit, credit) : credit }
     // Its own mark only: one that overran may end while the next is at work.
     const ended = () => {
       if (agentActing.get(tabId) === action) agentActing.delete(tabId)
@@ -458,7 +506,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       const tab = registry.get(tabId)
       registry.touch(tab)
       agentActing.set(tabId, action)
-      if (clicks) agentClicks.set(tabId, click)
+      if (asks) agentClicks.set(tabId, click)
       try {
         await run(tab)
         await actions.settle(tab.page)
@@ -570,9 +618,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       const jpeg = await keepAwake(tabId, () => actions.screenshot(tab.page, options))
       return { tab: registry.describe(tab), jpeg: jpeg.toString('base64') }
     },
-    click: ({ tabId, ...params }) => act(tabId, (tab) => actions.click(tab.page, params), true),
-    type: ({ tabId, ...params }) => act(tabId, (tab) => actions.type(tab.page, params), params.submit === true),
-    press: ({ tabId, ...params }) => act(tabId, (tab) => actions.press(tab.page, params), true),
+    click: ({ tabId, ...params }) => act(tabId, (tab) => actions.click(tab.page, params), 'click'),
+    type: ({ tabId, ...params }) => act(tabId, (tab) => actions.type(tab.page, params), params.submit || (!params.replace && /[\r\n]/.test(params.text)) ? 'key' : null),
+    press: ({ tabId, ...params }) => act(tabId, (tab) => actions.press(tab.page, params), 'key'),
     hover: ({ tabId, ...params }) => act(tabId, (tab) => actions.hover(tab.page, params)),
     scroll: ({ tabId, ...params }) => act(tabId, (tab) => actions.scroll(tab.page, params)),
     select: ({ tabId, ...params }) => act(tabId, (tab) => actions.select(tab.page, params)),

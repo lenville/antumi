@@ -1124,12 +1124,21 @@ describe('plugin installation and activation', () => {
     expect(await plugins.installMarket('antumi.jira', false, approval)).toMatchObject({ id: 'antumi.jira', version: '1.0.0' })
   })
 
+  it('names the skills and commands of an unlisted first install, though they reach nothing by themselves', async () => {
+    await release('antumi.jira', 'jira', '1.0.0', { entry: undefined, contributes: { sources: [], chatCommands: [{ name: 'triage', description: 'Triage', prompt: 'Triage it' }] } })
+    await expect(plugins.installMarket('antumi.jira')).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { added: { chatCommands: ['triage'] } } })
+    expect(plugins.list()).toEqual([])
+  })
+
   it('moves a plugin from the recommended list to the market path once the index pins it, rewriting nothing until it updates', async () => {
     await release('antumi.github', 'github')
     expect((await plugins.installRecommended('antumi.github')).scanned).toBeUndefined()
     await release('antumi.jira', 'jira')
     // The snapshot's unpinned entries install as the recommended list did.
-    expect(await plugins.installMarket('antumi.jira')).toMatchObject({ origin: { kind: 'github', repository: 'flyhero/antumi-plugins', tagPrefix: 'jira-v' } })
+    // The market never said it has code, so that is asked about first.
+    const refusal = await plugins.installMarket('antumi.jira').then(() => null, (error: unknown) => error as { payload: PluginWidenedRefusal })
+    expect(refusal?.payload.added).toMatchObject({ code: true })
+    expect(await plugins.installMarket('antumi.jira', false, { id: 'antumi.jira', version: '1.0.0', added: refusal!.payload.added, shows })).toMatchObject({ origin: { kind: 'github', repository: 'flyhero/antumi-plugins', tagPrefix: 'jira-v' } })
     expect(plugins.list().find((plugin) => plugin.id === 'antumi.jira')?.scanned).toBeUndefined()
     const pointer = await readFile(pointerFile(), 'utf8')
     const two = await marketRelease('1.1.0')

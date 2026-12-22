@@ -8039,7 +8039,7 @@
     "widenedBody": "This version of “{name}” asks for more access than the current one. Without your confirmation the current version stays.",
     "widenedSwitch": "Allow and switch",
     "bringsHeading": "Code, servers and instructions it brings",
-    "addedCode": "Now contains code: Antumi runs its backend or MCP scripts",
+    "addedCode": "Contains code: Antumi runs its backend or MCP scripts",
     "addedMcpRemote": "MCP server {name}: agents send tool calls to {url}",
     "addedMcpScript": "MCP server {name}: agents run a script from the plugin",
     "addedSignIn": "Its backend sends requests with your sign-in to {origin}",
@@ -8049,7 +8049,18 @@
     "installFirstTitle": "“{name}” {version} also brings these",
     "installFirstBody": "The market does not list these; it is installed only if you confirm.",
     "kindMarkdownTheme": "Markdown theme",
-    "kindPalette": "Palette"
+    "kindPalette": "Palette",
+    "overview": "In all: {parts}",
+    "reason": "{scope}: {why}",
+    "reasonsHeading": "What the plugin says it is for",
+    "addressLength": " ({count} characters in all)",
+    "grantCount": "{count} {count, plural, one {kind} other {kinds}} of Antumi data",
+    "mcpCount": "{count} {count, plural, one {MCP server} other {MCP servers}}",
+    "envCount": "{count} {count, plural, one {environment variable} other {environment variables}}",
+    "signInCount": "{count} {count, plural, one {sign-in site} other {sign-in sites}}",
+    "skillCount": "{count} {count, plural, one {skill} other {skills}}",
+    "commandCount": "{count} {count, plural, one {slash command} other {slash commands}}",
+    "olderBackend": "This older backend cannot list MCP server addresses, browser sign-in sites or environment variables. Update it to see everything."
   },
   "PluginMarket": {
     "title": "Plugin market",

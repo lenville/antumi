@@ -2,11 +2,11 @@ import type { ReactNode } from 'react'
 import type { PluginAccess, PluginAccessAdded, PluginContribution, PluginSkipped } from '@antumi/protocol'
 import { t } from '../i18n'
 import { useBackendLocationShown } from '../backend-location-state'
-import { accessSummary, accessView, contributionRows, type AccessLine } from '../plugin-access-view'
+import { accessOverview, accessSummary, accessView, contributionRows, type AccessLine } from '../plugin-access-view'
 
 function Lines({ lines }: { lines: AccessLine[] }) {
   return <ul className="plugin-access-lines">
-    {lines.map((line) => <li key={line.id}>{line.text}{line.why && <span className="plugin-access-why"> · {line.why}</span>}</li>)}
+    {lines.map((line) => <li key={line.id}>{line.text}</li>)}
   </ul>
 }
 
@@ -21,28 +21,35 @@ function Brings({ lines }: { lines: AccessLine[] }) {
 // Both parts of an access list, the enforced one first. `added` shows only what is there, for the
 // items an update brings (code and MCP servers among them); otherwise an empty part says so instead
 // of vanishing. brings: what a first install brings besides, listed even with no access list.
-export function PluginAccessList({ access, added, brings }: { access: PluginAccess | PluginAccessAdded | undefined; added?: boolean; brings?: PluginAccessAdded }) {
+// overview: how much there is of each kind comes first, as a dialog asks about all of it.
+export function PluginAccessList({ access, added, brings, overview }: { access: PluginAccess | PluginAccessAdded | undefined; added?: boolean; brings?: PluginAccessAdded; overview?: boolean }) {
   const remote = useBackendLocationShown()
   const brought = brings ? accessView(brings).brings : []
+  const total = overview ? accessOverview([access, brings]) : ''
   if (!access) return <>
     <p className="plugin-access-empty">{t('PluginAccess.missing')}</p>
+    {total && <p className="plugin-access-total">{total}</p>}
     {brought.length > 0 && <div className="plugin-access"><Brings lines={brought} /></div>}
   </>
   const view = accessView(access)
   const files = access.files.length > 0 || access.processes.length > 0
-  return <div className="plugin-access">
+  return <>{total && <p className="plugin-access-total">{total}</p>}<div className="plugin-access">
     {(!added || view.antumi.length > 0) && <section>
       <h3>{t('PluginAccess.antumiHeading')}</h3>
       {view.antumi.length > 0 ? <Lines lines={view.antumi} /> : <p className="plugin-access-empty">{t('PluginAccess.antumiNone')}</p>}
     </section>}
-    {/* After what Antumi grants, which is short: the package can make its own lists long. */}
+    {/* After what Antumi grants, a line each of a fixed few: the package can make its own lists long. */}
     <Brings lines={[...view.brings, ...brought]} />
     {(!added || view.declared.length > 0) && <section>
       <h3>{t('PluginAccess.declaredHeading')}</h3>
       {view.declared.length > 0 ? <Lines lines={view.declared} /> : <p className="plugin-access-empty">{t('PluginAccess.declaredNone')}</p>}
       {remote && files && <p className="plugin-access-empty">{t('PluginAccess.remoteNote')}</p>}
     </section>}
-  </div>
+    {view.reasons.length > 0 && <section className="plugin-access-why">
+      <h3>{t('PluginAccess.reasonsHeading')}</h3>
+      <Lines lines={view.reasons} />
+    </section>}
+  </div></>
 }
 
 export function PluginContributionList({ contributions, skipped, known }: { contributions: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; known?: (item: PluginContribution) => string | undefined }) {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { type OpenCredit, OPENS_PER_CLICK, PageOpens } from './page-opens'
+import { followingCredit, openCredit, type OpenCredit, PageOpens } from './page-opens'
 
-const click = (byUser: boolean): OpenCredit => ({ byUser, left: OPENS_PER_CLICK })
+const click = (byUser: boolean): OpenCredit => openCredit({ byUser, key: false, popup: byUser })
+const key = (byUser = true): OpenCredit => openCredit({ byUser, key: true, popup: false })
 
 // Takes a place and has the tab come to it.
 function openTab(opens: PageOpens, from: string, to: string, credit: OpenCredit | null, at: number): boolean | null {
@@ -57,6 +58,35 @@ describe('tabs pages open', () => {
     expect([4, 5, 6].map((at) => opens.take('a', first, at)?.byUser)).toEqual([false, false, false])
     expect(opens.take('a', first, 7)).toBeNull()
     expect(opens.take('a', click(true), 8)).toMatchObject({ byUser: true })
+  })
+
+  it('opens one tab a key, six a minute however fast the typing, then counts them as the page\'s own', () => {
+    const opens = new PageOpens()
+    const first = key()
+    expect(opens.spend('a', first, 0)).toMatchObject({ byUser: true })
+    expect(opens.spend('a', first, 0)).toBeNull()
+    for (let n = 1; n < 6; n++) expect(openTab(opens, 'a', `k${n}`, key(), n)).toBe(true)
+    // From a tab it opened, by an agent's key: the same count.
+    expect(opens.spend('k1', key(false), 6)).toBeNull()
+    expect([7, 8, 9, 10].map((at) => opens.take('a', key(), at)?.byUser)).toEqual([false, false, false, undefined])
+    // A click still opens its link.
+    expect(opens.take('a', click(true), 11)).toMatchObject({ byUser: true })
+  })
+
+  it('stops at twelve standing that keys opened, and goes on once some are closed', () => {
+    const opens = new PageOpens()
+    for (let n = 0; n < 12; n++) expect(openTab(opens, 'a', `k${n}`, key(), n * 60_000)).toBe(true)
+    expect(opens.spend('a', key(), 13 * 60_000)).toBeNull()
+    opens.forget('k0')
+    expect(opens.spend('a', key(), 13 * 60_000)).not.toBeNull()
+  })
+
+  it('leaves an agent\'s next click what the last has yet to open, and saves up no more', () => {
+    let credit = click(false)
+    for (let n = 0; n < 10; n++) credit = followingCredit(credit, click(false))
+    expect(credit.left).toBe(6)
+    expect(followingCredit(credit, key(false)).left).toBe(1)
+    expect(followingCredit(key(false), click(false)).left).toBe(3)
   })
 
   it('opens the link each of an agent\'s clicks asks for, however many stand and whatever ad comes first', () => {

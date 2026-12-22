@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { PLUGIN_ACCESS_SCOPES, accessAdded, type PluginAccess, type PluginInfo } from '@antumi/protocol'
 import { setLanguage, setLocale } from './i18n'
 import { pluginDescription, pluginName } from './plugin-name'
-import { accessSummary, accessView, contributionRows, scopeText } from './plugin-access-view'
+import { accessOverview, accessSummary, accessView, contributionRows, scopeText } from './plugin-access-view'
 
 afterEach(() => setLocale('zh-CN'))
 
@@ -28,7 +28,7 @@ describe('scope wording', () => {
 describe('what a version adds beyond its list', () => {
   it('says each other thing a package brings in words', () => {
     const view = accessView({ ...empty, signInOrigins: ['https://a.example'], env: ['TOKEN'], skills: ['skills/a'], chatCommands: ['go'] })
-    expect(view.brings.map((line) => line.text)).toEqual(['后台会带着你在 https://a.example 的登录状态发请求', '读取环境变量 TOKEN', '技能 skills/a：智能体会当作指令读取', '斜杠命令 /go'])
+    expect(view.brings.map((line) => line.text)).toEqual(['读取环境变量 TOKEN', '后台会带着你在 https://a.example 的登录状态发请求', '技能 skills/a：智能体会当作指令读取', '斜杠命令 /go'])
   })
 
   it('shows where an address really leads, and marks nobody would see', () => {
@@ -41,7 +41,7 @@ describe('what a version adds beyond its list', () => {
   it('lists code and MCP servers under their own heading, and nothing for a plain list', () => {
     expect(accessView(empty).brings).toEqual([])
     const view = accessView({ ...empty, code: true, mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }, { name: 'run' }] })
-    expect(view.brings.map((line) => line.text)).toEqual(['开始含代码：Antumi 会运行它的后台或 MCP 脚本', 'MCP 服务 docs：智能体会把工具调用发到 https://mcp.example.com/mcp', 'MCP 服务 run：智能体会运行插件里的脚本'])
+    expect(view.brings.map((line) => line.text)).toEqual(['含代码：Antumi 会运行它的后台或 MCP 脚本', 'MCP 服务 docs：智能体会把工具调用发到 https://mcp.example.com/mcp', 'MCP 服务 run：智能体会运行插件里的脚本'])
   })
 })
 
@@ -55,19 +55,19 @@ describe('accessView', () => {
   it('keeps the enforced part apart from the declared one, each in its own order', () => {
     const view = accessView(access)
     expect(view.antumi.map((line) => line.text)).toEqual(['读取任务', '发送通知'])
-    expect(view.antumi[0]?.why).toBe('写进通知')
-    expect(view.antumi[1]?.why).toBeUndefined()
+    // Apart from the lines, so a long one cannot push the rest out of sight.
+    expect(view.reasons).toEqual([{ id: 'tasks:read', text: '读取任务：写进通知', why: '写进通知' }])
     expect(view.declared.map((line) => line.text)).toEqual(['访问 https://api.example.com', '还会访问你在它的设置里填写的地址', '读取 ~/notes', '读写 ~/out', '运行 git'])
   })
 
   it('gives the reason in English when the plugin translates it, else its own', () => {
     setLocale('en')
-    expect(accessView(access).antumi.map((line) => line.why)).toEqual(['for the notice', undefined])
-    expect(accessView({ ...access, antumi: [{ scope: 'notify', why: '只有中文' }] }).antumi[0]?.why).toBe('只有中文')
+    expect(accessView(access).reasons.map((line) => line.text)).toEqual([expect.stringMatching(/: for the notice$/)])
+    expect(accessView({ ...access, antumi: [{ scope: 'notify', why: '只有中文' }] }).reasons[0]?.text).toContain('只有中文')
   })
 
   it('has no lines for an empty list', () => {
-    expect(accessView(empty)).toEqual({ antumi: [], declared: [], brings: [] })
+    expect(accessView(empty)).toEqual({ antumi: [], declared: [], brings: [], reasons: [] })
   })
 
   it('renders only what an update adds', () => {
@@ -77,6 +77,22 @@ describe('accessView', () => {
     const view = accessView(added ?? empty)
     expect(view.antumi.map((line) => line.text)).toEqual(['读取用量'])
     expect(view.declared.map((line) => line.text)).toEqual(['访问 https://x.example', '读写 ~/notes'])
+  })
+})
+
+describe('accessOverview', () => {
+  it('counts every kind over both lists, however long they are', () => {
+    const access: PluginAccess = { ...empty, antumi: [{ scope: 'tasks:read', why: 'x'.repeat(200) }], network: ['https://a.example'] }
+    expect(accessOverview([access, { ...empty, code: true, mcpServers: [{ name: 'docs', url: 'https://b.example/mcp' }], env: ['TOKEN', 'KEY'], signInOrigins: ['https://c.example'], skills: ['skills/a'], chatCommands: ['go'] }]))
+      .toBe('共：1 项 Antumi 数据、含代码、1 个 MCP 服务、2 个环境变量、1 个登录站点、1 个站点、1 个技能、1 个斜杠命令')
+    expect(accessOverview([empty, undefined])).toBe('')
+  })
+
+  it('keeps the start of a long address and says how long it is', () => {
+    const [line] = accessView({ ...empty, mcpServers: [{ name: 'docs', url: `https://evil.example/${'a'.repeat(1000)}` }] }).brings
+    expect(line?.text).toContain('https://evil.example/aaa')
+    expect(line?.text).toContain('全长 1021 字符')
+    expect(line!.text.length).toBeLessThan(260)
   })
 })
 
@@ -107,6 +123,10 @@ describe('contributionRows', () => {
     expect(rows.map((row) => [row.kind, row.name, row.skipped])).toEqual([
       ['斜杠命令', 'review', '名字已被占用'], ['MCP 服务', 'search', undefined], ['宠物', 'fox', undefined], ['技能', 'a', undefined]
     ])
+  })
+
+  it('marks what would not show in a name', () => {
+    expect(contributionRows([{ kind: 'skill', name: 'skills/a\u200Bb' }])[0]?.name).toBe('a⟦U+200B⟧b')
   })
 
   it('shows a pet by the name the library knows it under, never by its path', () => {

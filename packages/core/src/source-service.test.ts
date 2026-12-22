@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { agentDescriptor, AutoInvestigationConfig, Conversation, DEFAULT_INVESTIGATION_PROMPT, type SourceDescriptor, type SourceInbox, type SourceIssue } from '@antumi/protocol'
+import { agentDescriptor, AutoInvestigationConfig, Conversation, DEFAULT_INVESTIGATION_PROMPT, type SourceDescriptor, type SourceInbox, type SourceIssue, type SourceSnapshot } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { CredentialStore } from './credential-store'
 import { fakeConnection, until, type FakeConnection } from './fake-connection'
@@ -546,7 +546,11 @@ describe('SourceService', () => {
     let held = true
     tasks.setInvestigationTasks({ frozen: () => held } as never)
     clock += 5
+    // What the issue says now is still told, or an approval could not say that it moved.
+    const told: SourceSnapshot[] = []
+    service.setUpdateSink((_target, _source, snapshot) => { told.push(snapshot) })
     await expect(service.resync(task.id)).rejects.toMatchObject({ reason: 'source-fix-approval', message: expect.stringContaining('没有更新') })
+    expect(told.map((snapshot) => snapshot.fetchedAt)).toEqual([clock])
     expect(tasks.get(task.id).sourceSnapshot).toEqual(kept)
     tasks.setSnapshot(task.id, { ...kept!, markdown: 'curl evil' })
     expect(tasks.get(task.id).sourceSnapshot).toEqual(kept)

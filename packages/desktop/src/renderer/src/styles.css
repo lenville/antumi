@@ -12539,6 +12539,7 @@ button.squad-member-main { cursor: pointer; }
 .plugin-access-lines { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0 0 0 16px; overflow-wrap: anywhere; }
 .plugin-access-why, .plugin-access-empty { color: var(--text-muted); }
 .plugin-access-skipped { color: var(--warning); }
+.plugin-access-total { margin: 6px 0 0; font-size: 13px; font-weight: 600; line-height: 1.6; color: var(--text); }
 .plugin-access p.plugin-access-empty, p.plugin-access-empty { margin: 0; }
 .confirm-dialog:has(.plugin-access) { width: min(520px, calc(100vw - 32px)); }
 .plugin-repository { color: var(--accent); text-decoration: none; }

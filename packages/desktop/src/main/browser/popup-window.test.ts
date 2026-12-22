@@ -29,7 +29,8 @@ describe('where a popup goes', () => {
     expect(bounds.height).toBe(640)
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(workArea.width)
     expect(bounds.y + bounds.height).toBeLessThanOrEqual(workArea.height)
-    expect(popupBounds('width=100,height=100', null, workArea)).toMatchObject({ width: 320, height: 320 })
+    expect(popupBounds('width=100,height=100', null, workArea, 'darwin')).toMatchObject({ width: 320, height: 320 })
+    expect(popupBounds('width=100,height=100', null, workArea, 'win32')).toMatchObject({ width: 420, height: 420 })
   })
 })
 
@@ -42,14 +43,17 @@ describe('the window a popup gets', () => {
       workArea,
       partition: 'persist:antumi-browser'
     })
-    expect(options).toMatchObject({ webContents: 'made', width: 500, height: 600, x: 470, y: 150, minWidth: 320, minHeight: 320, show: false })
+    expect(options).toMatchObject({ webContents: 'made', width: 500, height: 600, x: 470, y: 150, show: false })
+    expect(options.minWidth).toBeGreaterThanOrEqual(320)
+    expect(options.minHeight).toBeGreaterThanOrEqual(320)
     for (const asked of ['title', 'frame', 'alwaysOnTop', 'kiosk', 'transparent']) expect(options).not.toHaveProperty(asked)
     expect(options.webPreferences).toMatchObject({ partition: 'persist:antumi-browser', sandbox: true, contextIsolation: true, nodeIntegration: false })
   })
 })
 
 describe('what a popup is called', () => {
-  const title = (origin: string, width = 520, url = 'https://elsewhere.example/') => popupTitle({ origin, url }, width)
+  const named = (origin: string, width = 520, url = 'https://elsewhere.example/', platform: NodeJS.Platform = 'darwin') => popupTitle({ origin, url }, width, platform)
+  const title = (...of: Parameters<typeof named>) => named(...of).title
 
   it('names the site whose page it holds, and none for a page of no site', () => {
     expect(title('https://accounts.example.com')).toBe('https://accounts.example.com')
@@ -62,10 +66,25 @@ describe('what a popup is called', () => {
     expect(title('null', 520, 'https://evil.example/login')).toBe('https://evil.example')
   })
 
-  it('keeps the end of a host the window has no room for, which is what says whose it is', () => {
+  it('drops whole names from the front of a host too long for the window', () => {
     const long = 'https://accounts.google.com.mmwwmm.co'
-    expect(title(long, 520)).toBe(long)
-    expect(title(long, 320)).toMatch(/^https:\/\/….*mmwwmm\.co$/)
+    expect(title(long)).toBe(long)
+    expect(title(long, 320)).toBe('https://….com.mmwwmm.co')
     expect(title('https://accounts.google.com', 320)).toBe('https://accounts.google.com')
+  })
+
+  it('never cuts inside a name, which could read as another site, and asks for the room instead', () => {
+    for (const host of ['wwwbankofamerica.com', 'loginmicrosoftonline.com', 'login.microsoftonline.com', 'a-very-long-name-of-a-shop.co.uk']) {
+      const { title: shown, minWidth } = named(`https://${host}`, 320)
+      expect(shown).toBe(`https://${host}`)
+      expect(minWidth).toBeGreaterThan(320)
+      expect(minWidth).toBeLessThan(520)
+    }
+    expect(named('https://example.com', 320).minWidth).toBe(320)
+  })
+
+  it('leaves more room for the buttons where they are wider', () => {
+    expect(named('https://example.com', 420, undefined, 'win32').minWidth).toBe(420)
+    expect(named('https://login.microsoftonline.com', 420, undefined, 'win32').minWidth).toBeGreaterThan(named('https://login.microsoftonline.com', 420).minWidth)
   })
 })

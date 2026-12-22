@@ -1,10 +1,23 @@
-import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, type PluginInfo, type PluginInspection, type PluginMarketEntry, type PluginInstallSource, type PluginWidenedRefusal, type RpcConnection } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
 import { pluginName } from '../plugin-name'
 import { inspectionApproval, marketApproval, updateApproval, withApproval } from '../plugin-approval'
 import { PluginAccessList, PluginContributionList } from './PluginAccessList'
 import { shownText } from './shown-text'
+
+const listsAll = (rpc: RpcConnection) => rpc.features.includes('plugin-brings')
+
+// What a package brings that PluginInspection.brings leaves out, its pets and looks. Of a core that
+// sends none (before plugin-brings) its contributions are all that is known, by name, and the
+// dialog says what it cannot tell.
+function Unlisted({ rpc, inspection }: { rpc: RpcConnection; inspection: PluginInspection }) {
+  if (listsAll(rpc)) return <PluginContributionList contributions={inspection.contributions.filter((item) => ['pet', 'markdownTheme', 'palette'].includes(item.kind))} />
+  return <>
+    <PluginContributionList contributions={inspection.contributions} />
+    <p className="plugin-access-empty">{t('PluginAccess.olderBackend')}</p>
+  </>
+}
 
 // Installs a package the user picked after showing what it asks for, holding core to that package
 // (plugin-approval). Core without plugin-access takes it as before. Null: the user declined, so
@@ -19,16 +32,15 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
   // Another package of the user's own files, taking the place of the one installed.
   const takesOver = inspection.takesOver ? `\n${t('PluginAccess.takesOver', { version: inspection.takesOver })}` : ''
   const confirmed = await askConfirm(added
-    ? { title: t('PluginAccess.installNewTitle', { name, version: inspection.version }), message: t('PluginAccess.installNewBody') + takesOver, confirm: t('PluginAccess.installConfirmAccess'), content: <PluginAccessList access={added} added /> }
+    ? { title: t('PluginAccess.installNewTitle', { name, version: inspection.version }), message: t('PluginAccess.installNewBody') + takesOver, confirm: t('PluginAccess.installConfirmAccess'), content: <><PluginAccessList access={added} added overview={listsAll(rpc)} /><Unlisted rpc={rpc} inspection={inspection} /></> }
     : {
         title: t('PluginAccess.installTitle', { name }),
         message: t('PluginAccess.installBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode') }) + takesOver,
         confirm: t('PluginAccess.installConfirm'),
         // A package with code and no list says so; one of data alone has nothing to declare.
         content: <>
-          <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} />
-          {/* A core that does not list what a package brings still names its contributions. */}
-          {!inspection.brings && <PluginContributionList contributions={inspection.contributions ?? []} />}
+          <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} overview={listsAll(rpc)} />
+          <Unlisted rpc={rpc} inspection={inspection} />
         </>
       })
   if (!confirmed) return null
@@ -45,7 +57,7 @@ export async function installDevAfterReview(rpc: RpcConnection, path: string): P
     title: t('PluginDev.confirmTitle', { name: shownText(pluginName(inspection)) }),
     message: t('PluginDev.confirmBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), path }),
     confirm: t('PluginDev.confirm'),
-    content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} />
+    content: <><PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} brings={inspection.brings} overview={listsAll(rpc)} /><Unlisted rpc={rpc} inspection={inspection} /></>
   })
   if (!confirmed) return null
   return rpc.call('plugins.installDev', { path })
@@ -62,7 +74,7 @@ export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketE
         title: t('PluginAccess.installTitle', { name }),
         message: t('PluginMarket.pinnedBody', { version: entry.version, code: entry.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), at: entry.scanned.at }),
         confirm: t('PluginAccess.installConfirm'),
-        content: <PluginAccessList access={entry.access} />
+        content: <PluginAccessList access={entry.access} overview />
       }
     : { title: t('PluginAccess.installTitle', { name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
   if (!confirmed) return null
@@ -80,7 +92,7 @@ const BODY = { first: 'PluginAccess.installFirstBody', install: 'PluginAccess.in
 const CONFIRM = { first: 'PluginAccess.installConfirmAccess', install: 'PluginAccess.installConfirmAccess', update: 'PluginAccess.updateConfirm', switch: 'PluginAccess.widenedSwitch' } as const
 
 function askAdded(name: string, kind: Kind, version: string, added: PluginAccessAdded): Promise<boolean> {
-  return askConfirm({ title: t(TITLE[kind], { name, version }), message: t(BODY[kind]), confirm: t(CONFIRM[kind]), content: <PluginAccessList access={added} added /> })
+  return askConfirm({ title: t(TITLE[kind], { name, version }), message: t(BODY[kind]), confirm: t(CONFIRM[kind]), content: <PluginAccessList access={added} added overview /> })
 }
 
 // What core found a version to add beyond what was shown, listed; a core before approvals names

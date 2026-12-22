@@ -13,9 +13,11 @@ import {
   RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
   SquadFields,
+  agentMode,
   compareVersions,
   configTransferCommandKey,
   configTransferNameKey,
+  savedPermissions,
   unsafeConfigTransferPath,
   type AgentProfile,
   type ConfigTransferAction,
@@ -39,7 +41,7 @@ import {
   type SavedChatCommand,
   type Squad
 } from '@antumi/protocol'
-import { agentNotes, commandNotes, mcpNotes, noteText, presetNotes, providerNotes, squadNotes } from './config-transfer-notes'
+import { agentNotes, commandNotes, mcpNotes, noteText, presetNotes, providerNotes, squadNotes, type AgentModes, type Referred } from './config-transfer-notes'
 import { writePrivateJson } from '@antumi/protocol/node'
 import type { AgentProfileService } from './agent-profile-service'
 import type { ChatCommandStore } from './chat-commands'
@@ -121,6 +123,14 @@ type Matches = {
   mcp: Map<string, Match<McpServer>>
 }
 type Pending = { at: number; bundle: Bundle; signature: string; mappings: ReadonlyMap<string, string> }
+// What the file's entries become in this home (ConfigTransferService.landing).
+type Landing = {
+  agent(fields: ConfigTransferAgentFields, previous: AgentProfile | null): ConfigTransferAgentFields
+  squad(squad: ConfigTransferSquad): ConfigTransferSquad['fields']
+  preset(preset: ConfigTransferDiscussionPreset): ConfigTransferDiscussionPreset['fields']
+  modes: AgentModes
+  referred: Referred
+}
 type LocalIds = { agents: Set<string>; squads: Set<string>; presets: Set<string>; providers: Set<string>; mcp: Set<string> }
 
 // One chat command's fate under a set of folder mappings. The preview and the import both read this
@@ -306,6 +316,7 @@ export class ConfigTransferService {
     const matches = this.resolveMatches(bundle)
     const commands = this.planCommands(bundle, mappings)
     const mcpPlans = this.planMcpServers(bundle, matches, mappings)
+    const landing = this.landing(bundle, matches, mappings)
     const items: ConfigTransferPreviewItem[] = []
     for (const category of ['modelProviders', 'mcpServers', 'agents', 'squads', 'discussionPresets', 'chatCommands'] as const) {
       if (category === 'chatCommands') {
@@ -338,7 +349,7 @@ export class ConfigTransferService {
           name: item.name,
           action: match.action,
           targetId: match.targetId,
-          notes: this.itemNotes(category, bundle, item.sourceId, match, mcpPlans.get(item.sourceId) ?? null)
+          notes: this.itemNotes(category, bundle, item.sourceId, match, mcpPlans.get(item.sourceId) ?? null, landing)
         })
       }
     }
@@ -736,13 +747,13 @@ export class ConfigTransferService {
     return { transport, incomplete, enabled, moved }
   }
 
-  private itemNotes(category: ConfigTransferCategory, bundle: Bundle, sourceId: string, match: Match<unknown>, mcp: McpPlan | null): ConfigTransferNote[] {
+  private itemNotes(category: ConfigTransferCategory, bundle: Bundle, sourceId: string, match: Match<unknown>, mcp: McpPlan | null, landing: Landing): ConfigTransferNote[] {
     const notes: ConfigTransferNote[] = []
     if (category === 'agents') {
       const agent = bundle.agents.find((entry) => entry.sourceId === sourceId)
       if (!agent) return notes
       const saved = match.targetId ? this.deps.profiles.list().find((entry) => entry.id === match.targetId) : undefined
-      notes.push(...agentNotes(agent.fields, saved && agentExportFields(saved)))
+      notes.push(...agentNotes(landing.agent(agent.fields, saved ?? null), saved && agentExportFields(saved), landing.referred))
       notes.push({ code: 'unsupported', message: '技能引用不会随智能体导入，需要在这台电脑上重新选择。' })
       if (agent.fields.projectPaths?.length) notes.push({ code: 'path-missing', message: '项目目录可以在这台电脑上重新选择；没有映射也没有本机目录时会去掉项目目录。' })
     }
@@ -763,12 +774,14 @@ export class ConfigTransferService {
       const server = bundle.mcpServers.find((entry) => entry.name === sourceId)
       if (!server) return notes
       notes.push({ code: 'detail', message: server.transport.type === 'stdio' ? noteText('命令：', [server.transport.command, ...server.transport.args].join(' ')) : noteText('地址：', withoutUserinfo(server.transport.url)) })
-      notes.push(...mcpNotes(server.agents, this.deps.mcp.list().find((entry) => entry.name === server.name)?.agents))
-      const keys = server.transport.type === 'stdio' ? server.transport.envKeys : server.transport.headerKeys
+      const here = this.deps.mcp.list().find((entry) => entry.name === server.name)
+      const keys = valueKeys(server)
+      // One that runs elsewhere loses them all, which the conflict below says.
+      const lost = here && match.action !== 'conflict' ? valueKeys(here).filter((key) => !keys.includes(key)) : []
+      notes.push(...mcpNotes(server.agents, here?.agents, lost))
       if (keys.length) notes.push({ code: 'credential-missing', message: `有 ${keys.length} 项环境变量或请求头的值不会随配置文件过来。` })
-      const local = match.action === 'conflict' ? this.deps.mcp.list().find((entry) => entry.name === server.name) ?? null : null
-      if (local) {
-        const saved = local.transport.type === 'stdio' ? local.transport.envKeys.length : local.transport.headerKeys.length
+      if (here && match.action === 'conflict') {
+        const saved = valueKeys(here).length
         notes.push({ code: 'conflict', message: saved ? `本机的同名服务器命令、参数、目录或地址不同；选择覆盖会清除这台电脑上已保存的 ${saved} 项值，并先停用。` : '本机的同名服务器命令、参数、目录或地址不同；选择覆盖会改成文件里的设置，并先停用。' })
       }
       if (mcp && !mcp.enabled) notes.push({ code: 'transport-disabled', message: '导入后会先停用，请在这台电脑的 MCP 设置里检查并启用。' })
@@ -778,22 +791,70 @@ export class ConfigTransferService {
       if (category === 'squads') {
         const squad = bundle.squads.find((entry) => entry.sourceId === sourceId)
         const saved = match.targetId ? this.deps.squads.list().find((entry) => entry.id === match.targetId) : undefined
-        if (squad) notes.push(...squadNotes(squad, saved && squadExportFields(saved)))
+        if (squad) notes.push(...squadNotes(landing.squad(squad), saved && squadExportFields(saved), landing))
       } else {
         const preset = bundle.discussionPresets.find((entry) => entry.sourceId === sourceId)
         const saved = match.targetId ? this.deps.presets.list().find((entry) => entry.id === match.targetId) : undefined
-        if (preset) notes.push(...presetNotes(preset, saved && DiscussionPresetFields.parse(saved)))
+        if (preset) notes.push(...presetNotes(landing.preset(preset), saved && DiscussionPresetFields.parse(saved), landing))
       }
       notes.push({ code: 'dependency-missing', message: '成员的智能体和服务商会对应到本机的条目；找不到的会留空。' })
     }
     return notes
   }
 
+  // The file's entries as an import saves them here, so what is compared with this home's is what it
+  // becomes and an id that only stands for the same entry is no change. An entry the user has yet to
+  // choose about (a conflict) counts as the one here.
+  private landing(bundle: Bundle, matches: Matches, mappings: Map<string, string>): Landing {
+    const local = this.localIds()
+    const localPaths = this.projectPaths()
+    const targets = (category: ConfigTransferCategory, items: ReadonlyArray<{ sourceId: string }>) =>
+      new Map(items.map(({ sourceId }) => [sourceId, this.matchOf(matches, category, sourceId).targetId ?? sourceId]))
+    const providers = targets('modelProviders', bundle.modelProviders)
+    const agents = targets('agents', bundle.agents)
+    const squads = targets('squads', bundle.squads)
+    const mcpNames = new Set([...local.mcp, ...bundle.mcpServers.map((server) => server.name)])
+    const move = (path: string): string | null => mappings.get(path) ?? (localPaths.has(path) ? path : null)
+    const quiet = () => {}
+    const profile = (id: string) => this.deps.profiles.list().find((entry) => entry.id === id)
+    const arriving = (id: string) => bundle.agents.find((entry) => agents.get(entry.sourceId) === id)
+    const now = (id: string) => { const saved = profile(id); return saved ? agentMode(saved) : null }
+    const providerSource = (id: string) => bundle.modelProviders.find((entry) => providers.get(entry.sourceId) === id)
+    return {
+      agent: (fields, previous) => {
+        const { skills: _skills, ...saved } = this.agentFields(fields, previous, providers, local, mcpNames, move, quiet)
+        return {
+          ...fields, ...saved,
+          callableProfiles: fields.callableProfiles.flatMap((id) => this.dependencyId('agents', agents, local, id) ?? []),
+          callableSquads: fields.callableSquads.flatMap((id) => this.dependencyId('squads', squads, local, id) ?? [])
+        }
+      },
+      squad: (squad) => SquadFields.parse(this.squadFields(squad, agents, providers, local, quiet)),
+      preset: (preset) => DiscussionPresetFields.parse(this.presetFields(preset, agents, providers, local, quiet)),
+      modes: {
+        now,
+        then: (id) => {
+          const file = arriving(id)
+          if (!file || this.matchOf(matches, 'agents', file.sourceId).action === 'conflict') return now(id)
+          return agentMode(savedPermissions(profile(id) ?? null, file.fields))
+        }
+      },
+      referred: {
+        provider: (id) => {
+          const saved = this.deps.providers.list().find((entry) => entry.id === id)
+          return { name: saved?.name ?? providerSource(id)?.name ?? id, hasKey: saved?.hasKey === true }
+        },
+        agent: (id) => profile(id)?.name ?? arriving(id)?.fields.name ?? id,
+        squad: (id) => this.deps.squads.list().find((entry) => entry.id === id)?.name ?? bundle.squads.find((entry) => squads.get(entry.sourceId) === id)?.fields.name ?? id
+      }
+    }
+  }
+
   // What the file's structure says stays on this computer; said once for the whole import.
   private staticNotes(bundle: Bundle): ConfigTransferNote[] {
     const notes: ConfigTransferNote[] = []
     if (bundle.modelProviders.length) notes.push({ code: 'credential-missing', message: 'API Key 和请求头的值留在原来的电脑上；地址没变的同名服务商会沿用本机已有的值。' })
-    if (bundle.mcpServers.length) notes.push({ code: 'credential-missing', message: 'MCP 的环境变量和请求头的值留在原来的电脑上；命令或地址没变的同名服务器会沿用本机已有的值。' })
+    if (bundle.mcpServers.length) notes.push({ code: 'credential-missing', message: 'MCP 的环境变量和请求头的值留在原来的电脑上；命令或地址没变的同名服务器会沿用本机已有的值，文件里没有列出的会删除。' })
     return notes
   }
 
@@ -926,6 +987,11 @@ function squadExportFields(squad: Squad): z.infer<typeof SquadFields> {
     // A resolved member may carry a snapshot of its agent; the file keeps the reference instead.
     members: parsed.members.map(({ profile: _profile, ...member }) => member)
   }
+}
+
+// The names of the values a server is given, its environment's or its headers'.
+function valueKeys({ transport }: Pick<McpServer, 'transport'>): string[] {
+  return transport.type === 'stdio' ? transport.envKeys : transport.headerKeys
 }
 
 function serverExportFields(server: McpServer): ConfigTransferMcpServer {

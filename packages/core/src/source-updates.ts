@@ -3,6 +3,7 @@ import { CommentCheckpoint, MAX_TASK_IMAGES, SourceCommentPage, SourceDeliveryIn
 import type { SourceService } from './source-service'
 import { SourceUpdateStore, type SourceItem, type SourceTargetRecord, type StoredComment } from './source-update-store'
 import { Rejection } from './rejection'
+import { withoutLostImagesNote } from './source-lost-images'
 
 export type SourceUpdateOwner = { target: SourceUpdateTarget; source: TaskSource; snapshot: SourceSnapshot | null; active: boolean; generation?: string; conversationId: string | null; sendBlocker: string | null }
 export type SourceDeliveryReceipt = { state: SourceDelivery['state']; error?: string | null }
@@ -154,7 +155,8 @@ export class SourceUpdates {
   issueMoved(target: SourceUpdateTarget, kept: string): boolean {
     const record = this.store.target(target)
     const now = record ? this.store.item(record.itemId)?.snapshot : null
-    return !!now && now.markdown.trim() !== kept.trim()
+    const said = (markdown: string) => withoutLostImagesNote(markdown).trim()
+    return !!now && said(now.markdown) !== said(kept)
   }
   private baseline(itemId: string, checkpoint: CommentCheckpoint): void {
     for (const target of this.store.targets().filter((target) => target.itemId === itemId && target.baseline === null && this.hooks.owners().some((owner) => key(owner.target) === key(target.target) && owner.active))) this.store.saveTarget({ ...target, baseline: checkpoint })
