@@ -42,12 +42,24 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
     canAccessOpener: false,
     browserContextId: 'antumi'
   })
+  // The frames the page added while Playwright was connecting; null once it is told of every one.
+  let added: Set<string> | null = null
   const onMessage = (_event: unknown, method: string, params: unknown, sessionId?: string) => {
     // Nothing here reads them, and there may be a great many.
     if (isWebSocketFrame(method)) return
+    if (added && !sessionId && method === 'Page.frameAttached') added.add((params as { frameId: string }).frameId)
     send({ method, params, sessionId: sessionId || rootSession })
   }
   debug.on('message', onMessage)
+
+  // Playwright makes a world of its own in the frames there are as it connects, and has one made in
+  // every page that comes after it asked for that. A frame added in between would have none, and
+  // reading the page would wait for it without end.
+  const worldInAdded = (worldName: string) => {
+    const frames = added ?? []
+    added = null
+    for (const frameId of frames) debug.sendCommand('Page.createIsolatedWorld', { frameId, grantUniveralAccess: true, worldName }).catch(() => {})
+  }
 
   const browserLevel = (id: number, method: string): void => {
     // Its opener can close a page while Playwright is still being told of it.
@@ -120,8 +132,14 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
           send({ id, sessionId, error: { code: -32000, message: 'Target crashed' } })
           return
         }
-        debug.sendCommand(method, method === 'Network.enable' ? { ...params as object, maxPostDataSize: MAX_POST_DATA } : params ?? {}, sessionId === rootSession ? undefined : sessionId).then(
-          (result) => send({ id, sessionId, result }),
+        const root = sessionId === rootSession
+        const worldName = root && method === 'Page.addScriptToEvaluateOnNewDocument' && added ? (params as { worldName?: string } | undefined)?.worldName : undefined
+        if (root && method === 'Page.getFrameTree') added = new Set()
+        debug.sendCommand(method, method === 'Network.enable' ? { ...params as object, maxPostDataSize: MAX_POST_DATA } : params ?? {}, root ? undefined : sessionId).then(
+          (result) => {
+            send({ id, sessionId, result })
+            if (worldName && !webContents.isDestroyed()) worldInAdded(worldName)
+          },
           (error: unknown) => {
             const message = error instanceof Error ? error.message : String(error)
             // A page's dialog is answered by the app (takePageDialogs) or gone with its page, which is no error.

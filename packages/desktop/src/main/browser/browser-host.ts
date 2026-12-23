@@ -639,8 +639,12 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let asking: { step: 'back' | 'forward' | 'reload'; since: number } | null = null
     // The latest until it is done; forAddress: it makes way for an address.
     let underway: { attempt: Promise<string | null>; forAddress: boolean } | null = null
-    const revive = (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
+    const revive = (wanted: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
       if (!tab.crashed) return Promise.resolve(null)
+      const { navigationHistory } = contents
+      // With nowhere to step to, the page there was is what comes back.
+      const nowhere = (wanted === 'back' && !navigationHistory.canGoBack()) || (wanted === 'forward' && !navigationHistory.canGoForward())
+      const step = nowhere ? 'reload' : wanted
       // To load again what was only just asked for is that load. After that it is asked for again,
       // as its site may answer now, but not where that might send a form twice. A step in the
       // history would be lost to a reload, which loads the page it left.
@@ -668,8 +672,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (step !== null) {
         loadAtSize()
         const { navigationHistory } = contents
-        if (step === 'back' && navigationHistory.canGoBack()) navigationHistory.goBack()
-        else if (step === 'forward' && navigationHistory.canGoForward()) navigationHistory.goForward()
+        if (step === 'back') navigationHistory.goBack()
+        else if (step === 'forward') navigationHistory.goForward()
         else reloadCrashed(contents)
       }
       const failure = await next?.failure ?? null
