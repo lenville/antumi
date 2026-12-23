@@ -33,6 +33,8 @@ export type TabAttachment = {
   // from Playwright.
   address?(): string
   title?(): string
+  // Whether its page is loading still: Playwright tells of a load only after it began.
+  loading?(): boolean
 }
 
 export type Tab = {
@@ -134,7 +136,7 @@ export class TabRegistry {
     tab.network.attach(page)
     page.on('request', (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
-        tab.loading = true
+        tab.loading = tab.attachment.loading?.() ?? true
         this.changed()
       }
     })
@@ -174,6 +176,12 @@ export class TabRegistry {
     tab.debugging = false
     this.changed()
     void this.refreshTitle(tab)
+  }
+
+  stoppedLoading(tab: Tab): void {
+    if (!tab.loading) return
+    tab.loading = false
+    this.changed()
   }
 
   crash(tab: Tab): void {

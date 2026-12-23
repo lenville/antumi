@@ -105,6 +105,21 @@ describe('TabRegistry', () => {
     expect(registry.describe(tab)).toMatchObject({ crashed: true, loading: false, url: 'https://example.com/' })
   })
 
+  it('stops saying a page loads once its load ends without one, heard of before it or after', () => {
+    const registry = new TabRegistry(() => {})
+    const page = new FakePage('https://example.com/')
+    let loading = true
+    const tab = registry.add('conv', page.asPage(), { ...attachment, loading: () => loading })
+    const asked = () => page.emit('request', { isNavigationRequest: () => true, frame: () => page, method: () => 'GET', url: () => 'https://example.com/file', resourceType: () => 'document' })
+    asked()
+    expect(tab.loading).toBe(true)
+    registry.stoppedLoading(tab)
+    expect(tab.loading).toBe(false)
+    loading = false
+    asked()
+    expect(tab.loading).toBe(false)
+  })
+
   it('reads the console since the last navigation when asked', () => {
     const registry = new TabRegistry(() => {})
     const page = new FakePage()

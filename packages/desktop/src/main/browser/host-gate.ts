@@ -7,7 +7,7 @@ export type HostCheck = { checkId: string; tabId: string; conversationId: string
 // A popup's page belongs to its tab at the gate, but no tab reports what was blocked in it.
 type GatedTab = Pick<Tab, 'id' | 'conversationId'> & { popup?: boolean }
 
-type GatedRequest = { url: string; resourceType: string; webContentsId?: number }
+type GatedRequest = { url: string; resourceType: string; method: string; webContentsId?: number }
 export type GatedSession = {
   webRequest: { onBeforeRequest(filter: WebRequestFilter, listener: (details: GatedRequest, callback: (response: CallbackResponse) => void) => void): void }
 }
@@ -37,6 +37,8 @@ export class HostGate {
   // Why the tab's last navigation was stopped, for the navigate call to report.
   private readonly blocked = new Map<string, BrowserNavigationOutcome>()
   private readonly sessions = new WeakSet<GatedSession>()
+  // The pages whose last navigation sent a form.
+  private readonly formSent = new Set<number>()
 
   constructor(
     private readonly tabOf: (webContentsId: number) => GatedTab | null,
@@ -48,6 +50,10 @@ export class HostGate {
     if (this.sessions.has(session)) return
     this.sessions.add(session)
     session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'], types: ['mainFrame'] }, (request, callback) => {
+      if (request.webContentsId !== undefined) {
+        if (request.method === 'POST') this.formSent.add(request.webContentsId)
+        else this.formSent.delete(request.webContentsId)
+      }
       const host = gatedHost(request)
       const tab = host && request.webContentsId !== undefined ? this.tabOf(request.webContentsId) : null
       if (!host || !tab) {
@@ -81,6 +87,10 @@ export class HostGate {
       })
       this.ask(check)
     })
+  }
+
+  sentForm(webContentsId: number): boolean {
+    return this.formSent.has(webContentsId)
   }
 
   resolve(checkId: string, allow: boolean): void {

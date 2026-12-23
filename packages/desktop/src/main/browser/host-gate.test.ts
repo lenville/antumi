@@ -30,9 +30,9 @@ function fakeSession() {
       }
     }
   }
-  const navigate = (url: string, webContentsId = 7) => new Promise<CallbackResponse>((resolve) => {
+  const navigate = (url: string, webContentsId = 7, method = 'GET') => new Promise<CallbackResponse>((resolve) => {
     if (!listener) throw new Error('gate not installed')
-    listener({ url, resourceType: 'mainFrame', webContentsId }, resolve)
+    listener({ url, resourceType: 'mainFrame', method, webContentsId }, resolve)
   })
   return { session, navigate, installs: () => installs }
 }
@@ -47,6 +47,18 @@ describe('HostGate', () => {
     await vi.advanceTimersByTimeAsync(BROWSER_HOST_DECISION_WAIT_MS)
     expect(await outcome).toBe('awaiting-host')
     vi.useRealTimers()
+  })
+
+  it('knows which page last sent a form, on this machine too', async () => {
+    const gate = new HostGate(() => null, () => {})
+    const { session, navigate } = fakeSession()
+    gate.install(session)
+    expect(gate.sentForm(7)).toBe(false)
+    await navigate('http://localhost:3000/pay', 7, 'POST')
+    await navigate('http://localhost:3000/', 8)
+    expect([gate.sentForm(7), gate.sentForm(8)]).toEqual([true, false])
+    await navigate('http://localhost:3000/', 7)
+    expect(gate.sentForm(7)).toBe(false)
   })
 
   it('resolves a check as core answers it, once', async () => {

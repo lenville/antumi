@@ -38,6 +38,10 @@ const RETITLE_MS = 100
 // What is said of a load that brought no page.
 const NO_PAGE = 'net::ERR_ABORTED'
 const PAGE_CRASHED = '页面已停止（崩溃或占用过多资源），重新加载或打开别的网页后再继续'
+// What an address opened on a crashed tab answers when another was asked for before it was back.
+const SUPERSEDED = '标签页已经去了别的地址'
+// How soon after a reload another is taken for the same one.
+const SAME_RELOAD_MS = 2_000
 // Chromium's code for a navigation called off, which leaves the page as it was.
 const ERR_ABORTED = -3
 const READY: BrowserStatus = { state: 'ready', running: true }
@@ -438,14 +442,18 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       ended?.proxy.close()
     }
     // Has Playwright drive the page. timeout 0 waits for as long as the page takes to be there.
-    const connect = async (timeout?: number): Promise<Page> => {
+    // wanted: whether what it is for still stands; endConnecting gives it up meanwhile.
+    let endConnecting: (() => void) | null = null
+    const connect = async (timeout?: number, wanted = () => true): Promise<Page> => {
       const proxy = await startTabProxy(contents)
       const gone = () => proxy.close()
       contents.once('destroyed', gone)
+      endConnecting = gone
       try {
+        if (!wanted()) throw new HostError('browser-page-crashed', PAGE_CRASHED)
         const browser = await chromium.connectOverCDP(proxy.endpoint, timeout === undefined ? {} : { timeout })
         const page = browser.contexts()[0]?.pages()[0]
-        if (!page || contents.isDestroyed()) {
+        if (!page || contents.isDestroyed() || !wanted()) {
           await browser.close().catch(() => {})
           throw new HostError('browser-unavailable', '标签页没有打开')
         }
@@ -455,6 +463,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         proxy.close()
         throw error
       } finally {
+        if (endConnecting === gone) endConnecting = null
         if (!contents.isDestroyed()) contents.off('destroyed', gone)
       }
     }
@@ -486,11 +495,29 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let had = !made
     // The size the page on its way was asked for at, where it is one that may be asked for again.
     let askedAt: { viewport: BrowserViewport | null } | null = null
+    // Gives up connecting Playwright to a page that crashed meanwhile: nothing would answer it, and
+    // what it got would be of the page that is gone, not of the next.
+    let dropRestore: (() => void) | null = null
     const restore = (timeout?: number) => {
       if (restoring) return restoring
-      restoring = (async () => {
+      let lost = false
+      const drop = () => {
+        lost = true
+        restoring = null
+        dropRestore = null
+        // The page on its way, if any, may come as another device now that the debugger is off it.
+        if (askedAt) askedAt = { viewport: null }
+        endConnecting?.()
+        const ended = link
+        link = null
+        ended?.proxy.close()
+        void ended?.browser.close().catch(() => {})
+      }
+      const stillThere = () => { if (lost) throw new HostError('browser-page-crashed', PAGE_CRASHED) }
+      const run: Promise<void> = (async () => {
         if (!views.has(tab.id) || contents.isDestroyed()) return
-        const resumed = await connect(timeout)
+        const resumed = await connect(timeout, () => !lost).catch((error: unknown) => { stillThere(); throw error })
+        stillThere()
         if (!views.has(tab.id)) { await unlink(); return }
         // A size chosen before there was a page to hold to it, again if another was chosen meanwhile.
         // One that came as another device is loaded again, but not a form's answer in its new tab:
@@ -501,7 +528,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         while (tab.toCome && tab.viewport !== held) {
           const next: BrowserViewport | null = tab.viewport
           held = next
-          await applyViewport(contents, next, had ? cameAt : next).catch(async (error: unknown) => { await unlink(); throw error })
+          await applyViewport(contents, next, had ? cameAt : next).catch(async (error: unknown) => { stillThere(); await unlink(); throw error })
+          stillThere()
           cameAt = next
           if (!views.has(tab.id)) { await unlink(); return }
         }
@@ -514,8 +542,14 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         had = true
         openedBy.delete(tab.id)
         registry.replacePage(tab, resumed, contents.isLoading())
-      })().finally(() => { restoring = null })
-      return restoring
+      })().finally(() => {
+        if (lost) return
+        restoring = null
+        dropRestore = null
+      })
+      restoring = run
+      dropRestore = drop
+      return run
     }
     // Nothing has come yet of a page that is on its way.
     const awaited = () => tab.toCome && !contents.isDestroyed() && contents.getURL() === ''
@@ -549,8 +583,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
           clearTimeout(late)
           contents.off('did-fail-load', failed)
           contents.off('did-stop-loading', stopped)
+          contents.off('destroyed', closed)
           resolve(said)
         }
+        const closed = () => done(null)
         // Given up for another, which is waited for in its place; or the answer was a file, or
         // nothing at all, and no page comes of it.
         const stopped = () => { setTimeout(() => { if (contents.isDestroyed() || !contents.isLoadingMainFrame()) done(NO_PAGE) }, 100) }
@@ -563,7 +599,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         contents.once('did-navigate', () => { came = true; done(null) })
         contents.on('did-fail-load', failed)
         contents.on('did-stop-loading', stopped)
-        contents.once('destroyed', () => done(null))
+        contents.once('destroyed', closed)
       })
       return { failure, came: () => came }
     }
@@ -586,17 +622,28 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       contents.once('did-start-navigation', () => { if (contents.debugger.isAttached()) void applyViewport(contents, viewport, viewport).catch(() => {}) })
     }
     // Has a crashed page back, answering why a step in its history did not get there. Asked again
-    // before it is back, the later try counts, and the earlier one answers as that does.
+    // before it is back, the later try counts, and the earlier one answers as that does, unless it
+    // was for an address of its own.
     let tries = 0
     let latest: Promise<string | null> = Promise.resolve(null)
-    // Whether the latest is still waiting on its site.
-    let asking = false
+    // Since when the latest has been waiting on its site, null once it no longer is.
+    let asking: number | null = null
+    // The latest until it is done; forAddress: it makes way for an address.
+    let underway: { attempt: Promise<string | null>; forAddress: boolean } | null = null
     const revive = (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
       if (!tab.crashed) return Promise.resolve(null)
-      // To load again what is being loaded is that load: a form is not sent twice for it.
-      if (step === 'reload' && asking) return latest
-      latest = reviveOnce(step, ++tries)
-      return latest
+      // To load again what was only just asked for is that load; a form is never sent twice for it.
+      // Any other is asked for again: its site may answer now.
+      if (step === 'reload' && asking !== null && (Date.now() - asking < SAME_RELOAD_MS || gate.sentForm(contents.id))) return latest
+      // Nor is there anything yet to load again but the blank page the address is opened from.
+      if (step === 'reload' && underway?.forAddress) return underway.attempt
+      const attempt = reviveOnce(step, ++tries)
+      latest = attempt
+      const mine = { attempt, forAddress: step === null }
+      underway = mine
+      const ended = () => { if (underway === mine) underway = null }
+      attempt.then(ended, ended)
+      return attempt
     }
     const reviveOnce = async (step: 'back' | 'forward' | 'reload' | null, turn: number): Promise<string | null> => {
       // Playwright's own word that the page has gone is not the tab's end.
@@ -605,7 +652,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (!restoring) await unlink()
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
       const next = step === null ? null : nextPage()
-      if (turn === tries) asking = step !== null
+      if (turn === tries) asking = step === null ? null : Date.now()
       if (step !== null) {
         loadAtSize()
         const { navigationHistory } = contents
@@ -614,10 +661,16 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         else reloadCrashed(contents)
       }
       const failure = await next?.failure ?? null
-      if (turn === tries) asking = false
+      if (turn === tries) asking = null
       const nothing = failure === NO_PAGE && !next?.came()
       if (nothing) await restoring?.catch(() => {})
-      if (turn !== tries) return latest
+      // An earlier try had its page back, which crashed as this one was on its way: Playwright lets
+      // go of it, which is not the tab's end either.
+      if (tab.crashed && !tab.toCome) {
+        registry.standIn(tab, pageToCome(contents, address))
+        await unlink()
+      }
+      if (turn !== tries) return step === null ? SUPERSEDED : latest
       if (!views.has(tab.id) || contents.isDestroyed()) throw new HostError('browser-tab-not-found', '标签页已关闭')
       // An earlier try's page is back, and stays as this one brought none.
       if (nothing && !tab.crashed) return failure
@@ -629,7 +682,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         return failure ?? PAGE_CRASHED
       }
       if (contents.isDevToolsOpened()) contents.closeDevTools()
-      if (tab.toCome || tab.debugging) await restore()
+      if (tab.toCome || tab.debugging) await restore().catch((error: unknown) => { if (turn === tries) throw error })
+      if (turn !== tries) return step === null ? SUPERSEDED : latest
       // One later than it was waited for may have come by now.
       return next?.came() ? null : failure
     }
@@ -658,6 +712,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         slot.setViewport(tab.id, next)
       }),
       address: () => address,
+      loading: () => !contents.isDestroyed() && contents.isLoading(),
       title: () => contents.isDestroyed() ? '' : contents.getTitle()
     }, viewport, userOwned)
     if (made && openerId) openedBy.set(tab.id, openerId)
@@ -668,8 +723,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     contents.on('render-process-gone', (_event, { reason }) => {
       if (reason === 'clean-exit' || !views.has(tab.id)) return
       // One Playwright never had has nothing to come back to.
-      if (!had) void close()
-      else registry.crash(tab)
+      if (!had) { void close(); return }
+      dropRestore?.()
+      registry.crash(tab)
     })
     stopEndlessPage(contents, () => { if (!contents.isDestroyed() && !contents.isCrashed()) contents.forcefullyCrashRenderer() })
     contents.once('destroyed', () => {
@@ -752,6 +808,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     contents.on('page-title-updated', (_event, title, explicit) => { if (explicit && !awaited()) registry.titled(tab, title) })
     contents.on('focus', () => slot.sendToRenderer('antumi:browser-focused', { tabId: tab.id, focused: true }))
     contents.on('blur', () => slot.sendToRenderer('antumi:browser-focused', { tabId: tab.id, focused: false }))
+    // Also where no page came of it: a file to download, or nothing at all.
+    contents.on('did-stop-loading', () => registry.stoppedLoading(tab))
     if (made) {
       tab.loading = true
       // An answer that is no page (a file to download) leaves nothing to show. The download is told of
