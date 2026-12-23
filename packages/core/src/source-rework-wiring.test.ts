@@ -402,6 +402,28 @@ describe('after the handover, wired as core runs it', () => {
     expect(fetches).toBe(2)
   })
 
+  it('reads a source again once a read ends that its connection was set right during', async () => {
+    await delivered(); await round()
+    const target = { kind: 'task' as const, id: task.id }
+    commentsDown = true
+    clock += OBSERVE_INTERVAL_MS
+    fetches = 0
+    const read = updates.refresh(target)
+    updates.connectionsChanged()
+    await read
+    // The first was made on the old connection; the one after it, on the new, fails as well, and is
+    // the last until the next is due.
+    await settled()
+    expect(fetches).toBe(2)
+    expect(updates.summary(target).problem).toBe('tracker down')
+    clock += OBSERVE_INTERVAL_MS
+    const again = updates.refresh(target)
+    updates.connectionsChanged()
+    commentsDown = false
+    await again; await settled()
+    expect(updates.summary(target).problem).toBeNull()
+  })
+
   it('hands over every comment the user let go, however many', async () => {
     await delivered(); await round()
     issue = { ...issue, status: 'Reopened', statusCategory: 'doing', assignees: [me] }

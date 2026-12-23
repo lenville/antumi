@@ -64,6 +64,8 @@ export class SourceUpdates {
   private readonly inFlight = new Map<string, Promise<void>>()
   // When each item's last read ended: one slow to fail is not read again at once.
   private readonly readAt = new Map<string, number>()
+  // Being read as its connection changed: read again once that ends, whatever came of it.
+  private readonly outdated = new Set<string>()
   private readonly sends = new Map<string, Promise<SourceDelivery>>()
   private readonly continuations = new Map<string, ReturnType<typeof setTimeout>>()
   private running = 0
@@ -355,7 +357,9 @@ export class SourceUpdates {
   connectionsChanged(): void {
     for (const item of this.store.items()) {
       const connection = this.sources.updateConnection(item.source)
-      if (connection && (!item.binding || item.binding === connection.binding)) this.store.saveItem({ ...item, blocked: false, retryAt: 0, ...(item.problem ? { attemptedAt: 0 } : {}) })
+      if (!connection || (item.binding && item.binding !== connection.binding)) continue
+      if (this.inFlight.has(item.id)) this.outdated.add(item.id)
+      this.store.saveItem({ ...item, blocked: false, retryAt: 0, ...(item.problem ? { attemptedAt: 0 } : {}) })
     }
     this.changed()
     if (!this.started) return
@@ -398,11 +402,20 @@ export class SourceUpdates {
       this.inFlight.delete(item.id)
       this.readAt.set(item.id, this.now())
       this.emit()
+      if (this.outdated.delete(item.id)) this.readAnew(item.id)
     })
     this.inFlight.set(item.id, operation)
     this.emit()
     await operation
     return this.summary(target)
+  }
+  // Only this one: starting them all over would have two that keep failing set each other off.
+  private readAnew(itemId: string): void {
+    const item = this.store.item(itemId)
+    if (this.stopped || !item) return
+    this.store.saveItem({ ...item, blocked: false, retryAt: 0, attemptedAt: 0 })
+    const owner = this.hooks.owners().find((each) => each.active && this.store.target(each.target)?.itemId === itemId && this.store.target(each.target)?.watching)
+    if (owner) void this.refresh(owner.target).catch(() => {})
   }
   private async sync(original: SourceItem, connection: NonNullable<ReturnType<SourceService['updateConnection']>>): Promise<void> {
     let item = { ...original, attemptedAt: this.now() }

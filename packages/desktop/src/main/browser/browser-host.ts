@@ -496,8 +496,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         // One that came as another device is loaded again, but not a form's answer in its new tab:
         // that would send the form a second time.
         let cameAt = askedAt ? askedAt.viewport : tab.viewport
-        // undefined for one not held to anything yet, though it is to be, or was.
-        let held: BrowserViewport | null | undefined = tab.viewport || cameAt ? undefined : null
+        // undefined for one that is to be held to its size, or let go of one, whatever that is.
+        let held: BrowserViewport | null | undefined = had || tab.viewport ? undefined : null
         while (tab.toCome && tab.viewport !== held) {
           const next: BrowserViewport | null = tab.viewport
           held = next
@@ -573,7 +573,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const loadAtSize = () => {
       const { viewport } = tab
       askedAt = { viewport: null }
-      if (!viewport) return
+      // Attached still where an earlier try, maybe at another size, is on its way.
+      if (!viewport && !contents.debugger.isAttached()) return
       try {
         if (!contents.debugger.isAttached()) contents.debugger.attach('1.3')
       } catch {
@@ -584,14 +585,27 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       void applyDevice(contents, viewport).catch(() => {})
       contents.once('did-start-navigation', () => { if (contents.debugger.isAttached()) void applyViewport(contents, viewport, viewport).catch(() => {}) })
     }
-    // Has a crashed page back, answering why a step in its history did not get there.
-    const revive = async (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
-      if (!tab.crashed) return null
+    // Has a crashed page back, answering why a step in its history did not get there. Asked again
+    // before it is back, the later try counts, and the earlier one answers as that does.
+    let tries = 0
+    let latest: Promise<string | null> = Promise.resolve(null)
+    // Whether the latest is still waiting on its site.
+    let asking = false
+    const revive = (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
+      if (!tab.crashed) return Promise.resolve(null)
+      // To load again what is being loaded is that load: a form is not sent twice for it.
+      if (step === 'reload' && asking) return latest
+      latest = reviveOnce(step, ++tries)
+      return latest
+    }
+    const reviveOnce = async (step: 'back' | 'forward' | 'reload' | null, turn: number): Promise<string | null> => {
       // Playwright's own word that the page has gone is not the tab's end.
       registry.standIn(tab, pageToCome(contents, address))
-      await unlink()
+      // Being connected again for an earlier try: that goes on, and has whatever comes now.
+      if (!restoring) await unlink()
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
       const next = step === null ? null : nextPage()
+      if (turn === tries) asking = step !== null
       if (step !== null) {
         loadAtSize()
         const { navigationHistory } = contents
@@ -600,15 +614,22 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         else reloadCrashed(contents)
       }
       const failure = await next?.failure ?? null
+      if (turn === tries) asking = false
+      const nothing = failure === NO_PAGE && !next?.came()
+      if (nothing) await restoring?.catch(() => {})
+      if (turn !== tries) return latest
       if (!views.has(tab.id) || contents.isDestroyed()) throw new HostError('browser-tab-not-found', '标签页已关闭')
+      // An earlier try's page is back, and stays as this one brought none.
+      if (nothing && !tab.crashed) return failure
       // Nothing came: there is still no page to have back, nor one for a size to be left on.
-      if (contents.isCrashed() || (failure === NO_PAGE && !next?.came())) {
-        if (contents.debugger.isAttached()) contents.debugger.detach()
+      if (contents.isCrashed() || nothing) {
+        await unlink()
+        if (!contents.isDestroyed() && contents.debugger.isAttached()) contents.debugger.detach()
         registry.crash(tab)
         return failure ?? PAGE_CRASHED
       }
       if (contents.isDevToolsOpened()) contents.closeDevTools()
-      await restore()
+      if (tab.toCome || tab.debugging) await restore()
       // One later than it was waited for may have come by now.
       return next?.came() ? null : failure
     }
@@ -672,6 +693,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         openLink: (url) => openLinkTab(tab, url, null),
         copyText: (text) => clipboard.writeText(text),
         navigate: (step) => {
+          if (tab.crashed) { void goto(tab, { history: step }).catch(() => {}); return }
           stayed.delete(tab.id)
           touched.add(tab.id)
           if (step === 'back') contents.navigationHistory.goBack()
