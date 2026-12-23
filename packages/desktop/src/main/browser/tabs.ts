@@ -147,7 +147,8 @@ export class TabRegistry {
     })
     page.on('domcontentloaded', () => { void this.refreshTitle(tab) })
     page.on('load', () => {
-      tab.loading = false
+      // Its handler may have gone on to another page already.
+      tab.loading = tab.attachment.loading?.() ?? false
       void this.refreshTitle(tab)
     })
     page.on('console', (message) => {

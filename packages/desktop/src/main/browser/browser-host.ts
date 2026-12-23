@@ -40,6 +40,8 @@ const NO_PAGE = 'net::ERR_ABORTED'
 const PAGE_CRASHED = '页面已停止（崩溃或占用过多资源），重新加载或打开别的网页后再继续'
 // What an address opened on a crashed tab answers when another was asked for before it was back.
 const SUPERSEDED = '标签页已经去了别的地址'
+// The debugger's word that the page crashed, which it may have before the page's own isCrashed().
+const CRASHED_MEANWHILE = /Target crashed/i
 // How soon after a reload another is taken for the same one.
 const SAME_RELOAD_MS = 2_000
 // Chromium's code for a navigation called off, which leaves the page as it was.
@@ -626,15 +628,17 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // was for an address of its own.
     let tries = 0
     let latest: Promise<string | null> = Promise.resolve(null)
-    // Since when the latest has been waiting on its site, null once it no longer is.
-    let asking: number | null = null
+    const pageId = contents.id
+    // The latest while it waits on its site, and since when.
+    let asking: { step: 'back' | 'forward' | 'reload'; since: number } | null = null
     // The latest until it is done; forAddress: it makes way for an address.
     let underway: { attempt: Promise<string | null>; forAddress: boolean } | null = null
     const revive = (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
       if (!tab.crashed) return Promise.resolve(null)
-      // To load again what was only just asked for is that load; a form is never sent twice for it.
-      // Any other is asked for again: its site may answer now.
-      if (step === 'reload' && asking !== null && (Date.now() - asking < SAME_RELOAD_MS || gate.sentForm(contents.id))) return latest
+      // To load again what was only just asked for is that load. One known to send no form is asked
+      // for again: its site may answer now. A step in the history would be lost to a reload, which
+      // loads the page it left.
+      if (step === 'reload' && asking && (asking.step !== 'reload' || Date.now() - asking.since < SAME_RELOAD_MS || !gate.askedWithoutForm(pageId))) return latest
       // Nor is there anything yet to load again but the blank page the address is opened from.
       if (step === 'reload' && underway?.forAddress) return underway.attempt
       const attempt = reviveOnce(step, ++tries)
@@ -652,8 +656,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (!restoring) await unlink()
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
       const next = step === null ? null : nextPage()
-      if (turn === tries) asking = step === null ? null : Date.now()
+      if (turn === tries) asking = step === null ? null : { step, since: Date.now() }
       if (step !== null) {
+        gate.watchForForm(pageId)
         loadAtSize()
         const { navigationHistory } = contents
         if (step === 'back' && navigationHistory.canGoBack()) navigationHistory.goBack()
@@ -661,7 +666,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         else reloadCrashed(contents)
       }
       const failure = await next?.failure ?? null
-      if (turn === tries) asking = null
+      if (turn === tries) { asking = null; gate.unwatch(pageId) }
       const nothing = failure === NO_PAGE && !next?.came()
       if (nothing) await restoring?.catch(() => {})
       // An earlier try had its page back, which crashed as this one was on its way: Playwright lets
@@ -707,7 +712,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       cancelCapture: () => unasked(tab.id, () => capture.cancel()),
       setViewport: (next) => unasked(tab.id, async () => {
         // One that crashes meanwhile takes the size once it is back.
-        if (!tab.toCome && !tab.crashed) await applyViewport(contents, next, tab.viewport).catch((error: unknown) => { if (contents.isDestroyed() || !contents.isCrashed()) throw error })
+        if (!tab.toCome && !tab.crashed) await applyViewport(contents, next, tab.viewport).catch((error: unknown) => { if (contents.isDestroyed() || (!contents.isCrashed() && !CRASHED_MEANWHILE.test(String(error)))) throw error })
         registry.setViewport(tab, next)
         slot.setViewport(tab.id, next)
       }),

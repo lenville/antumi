@@ -37,8 +37,8 @@ export class HostGate {
   // Why the tab's last navigation was stopped, for the navigate call to report.
   private readonly blocked = new Map<string, BrowserNavigationOutcome>()
   private readonly sessions = new WeakSet<GatedSession>()
-  // The pages whose last navigation sent a form.
-  private readonly formSent = new Set<number>()
+  // The pages being loaded again, and what each was asked for with since.
+  private readonly watched = new Map<number, 'nothing' | 'plain' | 'form'>()
 
   constructor(
     private readonly tabOf: (webContentsId: number) => GatedTab | null,
@@ -50,10 +50,9 @@ export class HostGate {
     if (this.sessions.has(session)) return
     this.sessions.add(session)
     session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'], types: ['mainFrame'] }, (request, callback) => {
-      if (request.webContentsId !== undefined) {
-        if (request.method === 'POST') this.formSent.add(request.webContentsId)
-        else this.formSent.delete(request.webContentsId)
-      }
+      const page = request.webContentsId
+      const asked = page === undefined ? undefined : this.watched.get(page)
+      if (page !== undefined && asked && asked !== 'form') this.watched.set(page, request.method === 'GET' ? 'plain' : 'form')
       const host = gatedHost(request)
       const tab = host && request.webContentsId !== undefined ? this.tabOf(request.webContentsId) : null
       if (!host || !tab) {
@@ -89,8 +88,18 @@ export class HostGate {
     })
   }
 
-  sentForm(webContentsId: number): boolean {
-    return this.formSent.has(webContentsId)
+  watchForForm(webContentsId: number): void {
+    this.watched.set(webContentsId, 'nothing')
+  }
+
+  // Whether the page was asked for since without a form being sent, wherever its site led on to.
+  // What a service worker asks for in its place is not seen here, and is not known to be so.
+  askedWithoutForm(webContentsId: number): boolean {
+    return this.watched.get(webContentsId) === 'plain'
+  }
+
+  unwatch(webContentsId: number): void {
+    this.watched.delete(webContentsId)
   }
 
   resolve(checkId: string, allow: boolean): void {

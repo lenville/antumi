@@ -49,16 +49,24 @@ describe('HostGate', () => {
     vi.useRealTimers()
   })
 
-  it('knows which page last sent a form, on this machine too', async () => {
+  it('knows which page was asked for without a form, on this machine too', async () => {
     const gate = new HostGate(() => null, () => {})
     const { session, navigate } = fakeSession()
     gate.install(session)
-    expect(gate.sentForm(7)).toBe(false)
+    gate.watchForForm(7)
+    gate.watchForForm(8)
+    expect(gate.askedWithoutForm(7)).toBe(false)
     await navigate('http://localhost:3000/pay', 7, 'POST')
+    // Where the form's answer led on to does not undo that it was sent.
+    await navigate('http://localhost:3000/paid', 7)
     await navigate('http://localhost:3000/', 8)
-    expect([gate.sentForm(7), gate.sentForm(8)]).toEqual([true, false])
+    expect([gate.askedWithoutForm(7), gate.askedWithoutForm(8)]).toEqual([false, true])
+    gate.watchForForm(7)
     await navigate('http://localhost:3000/', 7)
-    expect(gate.sentForm(7)).toBe(false)
+    expect(gate.askedWithoutForm(7)).toBe(true)
+    gate.unwatch(7)
+    await navigate('http://localhost:3000/', 7)
+    expect(gate.askedWithoutForm(7)).toBe(false)
   })
 
   it('resolves a check as core answers it, once', async () => {

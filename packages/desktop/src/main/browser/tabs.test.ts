@@ -118,6 +118,11 @@ describe('TabRegistry', () => {
     loading = false
     asked()
     expect(tab.loading).toBe(false)
+    // Told of the old page's load only once its handler has gone on to a slow one.
+    loading = true
+    asked()
+    page.emit('load')
+    expect(tab.loading).toBe(true)
   })
 
   it('reads the console since the last navigation when asked', () => {
