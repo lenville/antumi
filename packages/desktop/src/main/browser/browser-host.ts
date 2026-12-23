@@ -438,11 +438,16 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     gate.install(contents.session)
     followSiteUserAgent(contents, () => deviceOf(tabOf(contents.id)?.viewport ?? null) !== 'desktop')
     let link: { proxy: TabProxy; browser: Browser } | null = null
-    const unlink = async () => {
+    // Done once the last has let go of the debugger, whoever asked: it would take it from the next.
+    let unlinking: Promise<void> = Promise.resolve()
+    const unlink = () => {
       const ended = link
       link = null
-      await ended?.browser.close().catch(() => {})
-      ended?.proxy.close()
+      if (ended) unlinking = unlinking.then(async () => {
+        await ended.browser.close().catch(() => {})
+        ended.proxy.close()
+      })
+      return unlinking
     }
     // Has Playwright drive the page. timeout 0 waits for as long as the page takes to be there.
     // wanted: whether what it is for still stands; endConnecting gives it up meanwhile.
@@ -494,8 +499,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let address = made ? '' : 'about:blank'
     // Whether its page is on its way to another; one opened by a page is before it is ours.
     let leaving = contents.isLoading()
-    // Whether the last to come has not crashed since: isCrashed() says so as soon as another is asked for.
-    let alive = true
+    // The last page to come, crashed since or not: isCrashed() says it is not as soon as another is asked for.
+    let standing: 'crashed' | 'loading' | 'loaded' = 'loaded'
     const capture = new BrowserCapture(() => tab.page)
     let restoring: Promise<void> | null = null
     // Whether Playwright ever had its page.
@@ -668,6 +673,23 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       attempt.then(ended, ended)
       return attempt
     }
+    // Whether the page there is is that entry's, by its address: while another is about to come in
+    // its place, the entry Chromium stands on is already that one's.
+    const isThere = (index: number | null) => index !== null && contents.navigationHistory.getEntryAtIndex(index)?.url === address
+    // Calls off what is on its way. Another page that has answered already comes all the same, once
+    // the one there is not busy: a step to the one there waits for that, to step back from it.
+    const callOff = async () => {
+      contents.stop()
+      if (!isThere(heading) || !contents.isLoadingMainFrame()) return
+      let done = () => {}
+      const stopped = new Promise<void>((resolve) => { done = resolve })
+      const late = setTimeout(done, NAVIGATION_TIMEOUT_MS)
+      const ends = ['did-stop-loading', 'render-process-gone', 'destroyed'] as const
+      for (const end of ends) contents.once(end as 'did-stop-loading', done)
+      await stopped
+      clearTimeout(late)
+      if (!contents.isDestroyed()) for (const end of ends) contents.off(end as 'did-stop-loading', done)
+    }
     // Sets a crashed tab on its way to the entry it is heading for; null where that page is there.
     const goTo = (step: 'back' | 'forward' | 'reload') => {
       const { navigationHistory } = contents
@@ -677,10 +699,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       const active = navigationHistory.getActiveIndex()
       const target = Math.min(heading ?? active, navigationHistory.length() - 1)
       heading = null
-      const stays = step === 'reload' || target === active
-      // An earlier try has had it back already, and only Playwright is still to reach it: loaded
-      // again, it might send a form a second time.
-      if (step !== 'reload' && stays && alive) return null
+      const stays = step === 'reload' || (target === active && (isThere(target) || !contents.isLoadingMainFrame()))
+      // An earlier try has had it back already, and only Playwright is still to reach it. One that
+      // was still loading has just been cut off, and comes again unless that might send a form twice.
+      if (step !== 'reload' && stays && (standing === 'loaded' || (standing === 'loading' && resendsForm()))) return null
       const next = nextPage()
       loadAtSize()
       if (stays) reloadCrashed(contents)
@@ -692,9 +714,13 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       registry.standIn(tab, pageToCome(contents, address))
       // Being connected again for an earlier try: that goes on, and has whatever comes now.
       if (!restoring) await unlink()
-      if (step === null) await contents.loadURL('about:blank').catch(() => {})
       // One asked for meanwhile may be on its way already, and is not to be called off.
-      else if (turn !== tries) return latest
+      if (turn !== tries) return step === null ? SUPERSEDED : latest
+      if (step === null) await contents.loadURL('about:blank').catch(() => {})
+      else if (step !== 'reload' && standing !== 'crashed') {
+        await callOff()
+        if (turn !== tries || contents.isDestroyed()) return latest
+      }
       const next = step === null ? null : goTo(step)
       const failure = await next?.failure ?? null
       if (turn === tries) asking = null
@@ -772,7 +798,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     slot.rest(view)
     contents.on('render-process-gone', (_event, { reason }) => {
       if (reason === 'clean-exit' || !views.has(tab.id)) return
-      alive = false
+      standing = 'crashed'
       // One Playwright never had has nothing to come back to.
       if (!had) { void close(); return }
       dropRestore?.()
@@ -847,7 +873,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       tabDialogs.moved(tab.id, !touched.delete(tab.id))
       registry.moved(tab)
     }
-    contents.on('did-navigate', (_event, url) => { alive = true; arrived(url) })
+    contents.on('did-navigate', (_event, url) => { standing = 'loading'; arrived(url) })
+    contents.on('did-finish-load', () => { if (standing === 'loading') standing = 'loaded' })
     // An error page is another page too, and told of only here. One called off leaves the page there was.
     contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => { if (isMainFrame && code !== ERR_ABORTED) arrived(url) })
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
