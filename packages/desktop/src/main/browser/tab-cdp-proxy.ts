@@ -42,12 +42,13 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
     canAccessOpener: false,
     browserContextId: 'antumi'
   })
-  // The frames the page added while Playwright was connecting; null once it is told of every one.
-  let added: Set<string> | null = null
+  // The frames added while Playwright was connecting to a session, by session, until it has its
+  // world made in every one that comes.
+  const added = new Map<string, Set<string>>()
   const onMessage = (_event: unknown, method: string, params: unknown, sessionId?: string) => {
     // Nothing here reads them, and there may be a great many.
     if (isWebSocketFrame(method)) return
-    if (added && !sessionId && method === 'Page.frameAttached') added.add((params as { frameId: string }).frameId)
+    if (method === 'Page.frameAttached') added.get(sessionId || rootSession)?.add((params as { frameId: string }).frameId)
     send({ method, params, sessionId: sessionId || rootSession })
   }
   debug.on('message', onMessage)
@@ -55,10 +56,10 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
   // Playwright makes a world of its own in the frames there are as it connects, and has one made in
   // every page that comes after it asked for that. A frame added in between would have none, and
   // reading the page would wait for it without end.
-  const worldInAdded = (worldName: string) => {
-    const frames = added ?? []
-    added = null
-    for (const frameId of frames) debug.sendCommand('Page.createIsolatedWorld', { frameId, grantUniveralAccess: true, worldName }).catch(() => {})
+  const worldInAdded = (sessionId: string, worldName: string) => {
+    const frames = added.get(sessionId) ?? []
+    added.delete(sessionId)
+    for (const frameId of frames) debug.sendCommand('Page.createIsolatedWorld', { frameId, grantUniveralAccess: true, worldName }, sessionId === rootSession ? undefined : sessionId).catch(() => {})
   }
 
   const browserLevel = (id: number, method: string): void => {
@@ -132,16 +133,16 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
           send({ id, sessionId, error: { code: -32000, message: 'Target crashed' } })
           return
         }
-        const root = sessionId === rootSession
-        const worldName = root && method === 'Page.addScriptToEvaluateOnNewDocument' && added ? (params as { worldName?: string } | undefined)?.worldName : undefined
-        if (root && method === 'Page.getFrameTree') added = new Set()
-        debug.sendCommand(method, method === 'Network.enable' ? { ...params as object, maxPostDataSize: MAX_POST_DATA } : params ?? {}, root ? undefined : sessionId).then(
+        const worldName = method === 'Page.addScriptToEvaluateOnNewDocument' ? (params as { worldName?: string } | undefined)?.worldName : undefined
+        if (method === 'Page.enable') added.set(sessionId, new Set())
+        debug.sendCommand(method, method === 'Network.enable' ? { ...params as object, maxPostDataSize: MAX_POST_DATA } : params ?? {}, sessionId === rootSession ? undefined : sessionId).then(
           (result) => {
             send({ id, sessionId, result })
-            if (worldName && !webContents.isDestroyed()) worldInAdded(worldName)
+            if (worldName && !webContents.isDestroyed()) worldInAdded(sessionId, worldName)
           },
           (error: unknown) => {
             const message = error instanceof Error ? error.message : String(error)
+            if (worldName) added.delete(sessionId)
             // A page's dialog is answered by the app (takePageDialogs) or gone with its page, which is no error.
             if (method === 'Page.handleJavaScriptDialog') send({ id, sessionId, result: {} })
             else send({ id, sessionId, error: { code: -32000, message } })

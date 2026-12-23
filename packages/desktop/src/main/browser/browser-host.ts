@@ -649,8 +649,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // as its site may answer now, but not where that might send a form twice. A step in the
       // history would be lost to a reload, which loads the page it left.
       if (step === 'reload' && asking && (asking.step !== 'reload' || Date.now() - asking.since < SAME_RELOAD_MS || resendsForm())) return latest
-      // Nor is there anything yet to load again but the blank page the address is opened from.
-      if (step === 'reload' && underway?.forAddress) return underway.attempt
+      // Nor is there anything yet to load again but the blank page the address is opened from, or
+      // any need to for a step that leads nowhere.
+      if (step === 'reload' && underway && (underway.forAddress || nowhere)) return underway.attempt
       asking = step === null ? null : { step, since: Date.now() }
       const attempt = reviveOnce(step, ++tries)
       latest = attempt
@@ -666,15 +667,16 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // Being connected again for an earlier try: that goes on, and has whatever comes now.
       if (!restoring) await unlink()
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
-      // Chromium takes a reload soon after another for the same one, and asks nothing.
-      if (step === 'reload') contents.stop()
+      const { navigationHistory } = contents
+      const target = navigationHistory.getActiveIndex() + (step === 'back' ? -1 : step === 'forward' ? 1 : 0)
+      // Chromium takes a reload soon after another for the same one, and asks nothing; and a step
+      // back to the page that crashed, while another is on its way, only calls that one off.
+      if (step !== null) contents.stop()
       const next = step === null ? null : nextPage()
       if (step !== null) {
         loadAtSize()
-        const { navigationHistory } = contents
-        if (step === 'back') navigationHistory.goBack()
-        else if (step === 'forward') navigationHistory.goForward()
-        else reloadCrashed(contents)
+        if (step === 'reload' || navigationHistory.getActiveIndex() === target) reloadCrashed(contents)
+        else navigationHistory.goToIndex(target)
       }
       const failure = await next?.failure ?? null
       if (turn === tries) asking = null
