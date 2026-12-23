@@ -43,6 +43,8 @@ const PAGE_CRASHED = '页面已停止（崩溃或占用过多资源），重新�
 const SUPERSEDED = '标签页已经去了别的地址'
 // The debugger's word that the page crashed, which it may have before the page's own isCrashed().
 const CRASHED_MEANWHILE = /Target crashed/i
+// How often a page that is not to come any more is called off, until it is or has come.
+const CALLED_OFF_POLL_MS = 20
 // How soon after a reload another is taken for the same one.
 const SAME_RELOAD_MS = 2_000
 // Chromium's code for a navigation called off, which leaves the page as it was.
@@ -649,7 +651,13 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // The entry the latest is for, until its navigation is under way and Chromium counts from there.
     let heading: number | null = null
     const revive = (wanted: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
-      if (!tab.crashed) return Promise.resolve(null)
+      if (!tab.crashed) {
+        // It is back, and goes where it is told now: a try still on its way there gives way.
+        tries++
+        latest = Promise.resolve(null)
+        asking = underway = heading = null
+        return latest
+      }
       const { navigationHistory } = contents
       const from = heading ?? navigationHistory.getActiveIndex()
       const to = from + (wanted === 'back' ? -1 : wanted === 'forward' ? 1 : 0)
@@ -678,17 +686,19 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const isThere = (index: number | null) => index !== null && contents.navigationHistory.getEntryAtIndex(index)?.url === address
     // Calls off what is on its way. Another page that has answered already comes all the same, once
     // the one there is not busy: a step to the one there waits for that, to step back from it.
-    const callOff = async () => {
+    const callOff = async (turn: number) => {
       contents.stop()
-      if (!isThere(heading) || !contents.isLoadingMainFrame()) return
-      let done = () => {}
-      const stopped = new Promise<void>((resolve) => { done = resolve })
-      const late = setTimeout(done, NAVIGATION_TIMEOUT_MS)
-      const ends = ['did-stop-loading', 'render-process-gone', 'destroyed'] as const
-      for (const end of ends) contents.once(end as 'did-stop-loading', done)
-      await stopped
-      clearTimeout(late)
-      if (!contents.isDestroyed()) for (const end of ends) contents.off(end as 'did-stop-loading', done)
+      if (!isThere(heading)) return
+      let came = false
+      const arrived = () => { came = true }
+      contents.once('did-navigate', arrived)
+      // Not until the tab stops loading: a frame of another site can go on with that by itself.
+      const until = Date.now() + NAVIGATION_TIMEOUT_MS
+      while (!came && turn === tries && !contents.isDestroyed() && contents.isLoadingMainFrame() && Date.now() < until) {
+        await new Promise((resolve) => { setTimeout(resolve, CALLED_OFF_POLL_MS) })
+        if (!came && turn === tries && !contents.isDestroyed()) contents.stop()
+      }
+      if (!contents.isDestroyed()) contents.off('did-navigate', arrived)
     }
     // Sets a crashed tab on its way to the entry it is heading for; null where that page is there.
     const goTo = (step: 'back' | 'forward' | 'reload') => {
@@ -718,8 +728,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (turn !== tries) return step === null ? SUPERSEDED : latest
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
       else if (step !== 'reload' && standing !== 'crashed') {
-        await callOff()
-        if (turn !== tries || contents.isDestroyed()) return latest
+        await callOff(turn)
+        if (turn !== tries) return latest
+        if (contents.isDestroyed()) throw new HostError('browser-tab-not-found', '标签页已关闭')
       }
       const next = step === null ? null : goTo(step)
       const failure = await next?.failure ?? null
@@ -933,7 +944,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const revived = tab.crashed
     // One of an earlier navigation nobody waited for.
     gate.takeOutcome(tab.id)
-    const failed = revived ? await tab.attachment.revive?.('url' in to ? null : to.history) : null
+    const failed = await tab.attachment.revive?.('url' in to ? null : to.history) ?? null
     if (!failed) await tab.attachment.ready?.()
     stillWanted(since)
     const { page } = tab
