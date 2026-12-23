@@ -21,16 +21,13 @@ class FakePage extends EventEmitter {
   mainFrame() {
     return this
   }
+  async waitForLoadState() {}
   go(href: string, name: string) {
     this.href = href
     this.name = name
     this.emit('request', { isNavigationRequest: () => true, frame: () => this, method: () => 'GET', url: () => href, resourceType: () => 'document' })
     this.emit('framenavigated', this)
     this.emit('load')
-  }
-  moveTo(href: string) {
-    this.href = href
-    this.emit('framenavigated', this)
   }
   close() {
     this.closed = true
@@ -135,28 +132,17 @@ describe('TabRegistry', () => {
     expect(tab.loading).toBe(false)
   })
 
-  it('knows whether to load its page again would send a form', () => {
+  it('stops saying a page it has back loads once that has loaded, whatever its frames still do', async () => {
     const registry = new TabRegistry(() => {})
-    const page = new FakePage()
-    const tab = registry.add('conv', page.asPage(), attachment)
-    const ask = (href: string, method: string) => page.emit('request', { isNavigationRequest: () => true, frame: () => page, method: () => method, url: () => href, resourceType: () => 'document' })
-    expect(tab.byForm).toBeNull()
-    page.go('https://shop.example/cart', '')
-    expect(tab.byForm).toBe(false)
-    ask('https://shop.example/pay', 'POST')
-    // Not there yet; an address the page gives itself meanwhile is still of the cart.
-    page.emit('framenavigated', page)
-    expect(tab.byForm).toBe(false)
-    page.moveTo('https://shop.example/pay#done')
-    expect(tab.byForm).toBe(true)
-    ask('https://shop.example/slow', 'GET')
-    page.moveTo('https://shop.example/pay#more')
-    expect(tab.byForm).toBe(true)
-    // Led on elsewhere, which is what would be loaded again.
-    ask('https://shop.example/pay', 'POST')
-    ask('https://shop.example/paid', 'GET')
-    page.moveTo('https://shop.example/paid')
-    expect(tab.byForm).toBe(false)
+    let leaving = true
+    const tab = registry.add('conv', new FakePage('https://example.com/').asPage(), { ...attachment, leaving: () => leaving })
+    registry.replacePage(tab, new FakePage('https://example.com/').asPage(), true)
+    await Promise.resolve()
+    expect(tab.loading).toBe(true)
+    leaving = false
+    registry.replacePage(tab, new FakePage('https://example.com/').asPage(), true)
+    await Promise.resolve()
+    expect(tab.loading).toBe(false)
   })
 
   it('reads the console since the last navigation when asked', () => {

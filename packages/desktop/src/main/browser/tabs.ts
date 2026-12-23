@@ -39,8 +39,6 @@ export type TabAttachment = {
   leaving?(): boolean
 }
 
-const withoutHash = (url: string) => url.replace(/#.*$/s, '')
-
 export type Tab = {
   id: string
   conversationId: string | null
@@ -61,9 +59,6 @@ export type Tab = {
   // How many documents it has had: a title read is only of the one there when it was asked for.
   documents: number
   loading: boolean
-  // Whether its page is what a form was answered with, so that to load it again sends the form
-  // again; null where that is not known.
-  byForm: boolean | null
   // What the page's dialogs said that were answered without the user, the latest few, and how many
   // there have been.
   dialogs: string[]
@@ -123,7 +118,6 @@ export class TabRegistry {
       title: '',
       documents: 0,
       loading: false,
-      byForm: null,
       dialogs: [],
       dialogCount: 0,
       viewport,
@@ -142,18 +136,14 @@ export class TabRegistry {
 
   private listen(tab: Tab, page: Page): void {
     tab.network.attach(page)
-    let asked: { url: string; form: boolean } | null = null
     page.on('request', (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
-        asked = { url: withoutHash(request.url()), form: request.method() !== 'GET' }
         tab.loading = tab.attachment.loading?.() ?? true
         this.changed()
       }
     })
     page.on('framenavigated', (frame) => {
       if (frame !== page.mainFrame()) return
-      // Not of an address the page only gave itself while another was on its way.
-      if (asked && asked.url === withoutHash(frame.url())) tab.byForm = asked.form
       tab.navigationMark = { messages: tab.messages.length, errors: tab.errors.length, failedRequests: tab.failedRequests.length }
       this.changed()
     })
@@ -186,6 +176,8 @@ export class TabRegistry {
     tab.crashed = false
     tab.loading = loading
     this.listen(tab, page)
+    // It may have loaded before Playwright had it, and only have a frame of its own to wait for.
+    if (loading) page.waitForLoadState('load', { timeout: 0 }).then(() => { if (tab.page === page && !tab.attachment.leaving?.()) this.stoppedLoading(tab) }, () => {})
     tab.debugging = false
     this.changed()
     void this.refreshTitle(tab)

@@ -24,6 +24,7 @@ import { TabDialogs, takePageDialogs } from './page-dialogs'
 import { pluginSessionRequest } from './plugin-session-request'
 import { followingCredit, openCredit, type OpenCredit, PageOpens, type TakenOpen } from './page-opens'
 import { stopEndlessPage } from './endless-page'
+import { mayResendForm } from './form-answer'
 import { opensAsPopup, popupTitle, popupWindowOptions, POPUPS_PER_TAB, PAGE_DIALOGS } from './popup-window'
 
 // One session for every tab: cookies and logins outlive the app, apart from its own UI's.
@@ -491,7 +492,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let tab: Tab
     // Of the document that is open, not one on its way.
     let address = made ? '' : 'about:blank'
-    let leaving = false
+    // Whether its page is on its way to another; one opened by a page is before it is ours.
+    let leaving = contents.isLoading()
     const capture = new BrowserCapture(() => tab.page)
     let restoring: Promise<void> | null = null
     // Whether Playwright ever had its page.
@@ -627,6 +629,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // Has a crashed page back, answering why a step in its history did not get there. Asked again
     // before it is back, the later try counts, and the earlier one answers as that does, unless it
     // was for an address of its own.
+    const resendsForm = () => {
+      const { navigationHistory } = contents
+      return mayResendForm(navigationHistory.getEntryAtIndex(navigationHistory.getActiveIndex())?.pageState)
+    }
     let tries = 0
     let latest: Promise<string | null> = Promise.resolve(null)
     // The latest while it waits on its site, and since when.
@@ -638,7 +644,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // To load again what was only just asked for is that load. After that it is asked for again,
       // as its site may answer now, but not where that might send a form twice. A step in the
       // history would be lost to a reload, which loads the page it left.
-      if (step === 'reload' && asking && (asking.step !== 'reload' || Date.now() - asking.since < SAME_RELOAD_MS || tab.byForm !== false)) return latest
+      if (step === 'reload' && asking && (asking.step !== 'reload' || Date.now() - asking.since < SAME_RELOAD_MS || resendsForm())) return latest
       // Nor is there anything yet to load again but the blank page the address is opened from.
       if (step === 'reload' && underway?.forAddress) return underway.attempt
       asking = step === null ? null : { step, since: Date.now() }
@@ -656,6 +662,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // Being connected again for an earlier try: that goes on, and has whatever comes now.
       if (!restoring) await unlink()
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
+      // Chromium takes a reload soon after another for the same one, and asks nothing.
+      if (step === 'reload') contents.stop()
       const next = step === null ? null : nextPage()
       if (step !== null) {
         loadAtSize()
@@ -810,9 +818,6 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     const arrived = (url: string) => {
       address = url
       leaving = false
-      // Playwright tells what it came of right after, where it has the page. Loaded again after a
-      // crash it does not, but it came of the same as before.
-      if (asking?.step !== 'reload') tab.byForm = null
       stayed.delete(tab.id)
       tabDialogs.moved(tab.id, !touched.delete(tab.id))
       registry.moved(tab)
