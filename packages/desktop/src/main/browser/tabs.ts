@@ -35,7 +35,11 @@ export type TabAttachment = {
   title?(): string
   // Whether its page is loading still: Playwright tells of a load only after it began.
   loading?(): boolean
+  // Whether its page is on its way to another, which has not come yet.
+  leaving?(): boolean
 }
+
+const withoutHash = (url: string) => url.replace(/#.*$/s, '')
 
 export type Tab = {
   id: string
@@ -57,6 +61,9 @@ export type Tab = {
   // How many documents it has had: a title read is only of the one there when it was asked for.
   documents: number
   loading: boolean
+  // Whether its page is what a form was answered with, so that to load it again sends the form
+  // again; null where that is not known.
+  byForm: boolean | null
   // What the page's dialogs said that were answered without the user, the latest few, and how many
   // there have been.
   dialogs: string[]
@@ -116,6 +123,7 @@ export class TabRegistry {
       title: '',
       documents: 0,
       loading: false,
+      byForm: null,
       dialogs: [],
       dialogCount: 0,
       viewport,
@@ -134,21 +142,25 @@ export class TabRegistry {
 
   private listen(tab: Tab, page: Page): void {
     tab.network.attach(page)
+    let asked: { url: string; form: boolean } | null = null
     page.on('request', (request) => {
       if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+        asked = { url: withoutHash(request.url()), form: request.method() !== 'GET' }
         tab.loading = tab.attachment.loading?.() ?? true
         this.changed()
       }
     })
     page.on('framenavigated', (frame) => {
       if (frame !== page.mainFrame()) return
+      // Not of an address the page only gave itself while another was on its way.
+      if (asked && asked.url === withoutHash(frame.url())) tab.byForm = asked.form
       tab.navigationMark = { messages: tab.messages.length, errors: tab.errors.length, failedRequests: tab.failedRequests.length }
       this.changed()
     })
     page.on('domcontentloaded', () => { void this.refreshTitle(tab) })
     page.on('load', () => {
       // Its handler may have gone on to another page already.
-      tab.loading = tab.attachment.loading?.() ?? false
+      tab.loading = tab.attachment.leaving?.() ?? false
       void this.refreshTitle(tab)
     })
     page.on('console', (message) => {

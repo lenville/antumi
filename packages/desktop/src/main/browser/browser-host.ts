@@ -491,6 +491,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let tab: Tab
     // Of the document that is open, not one on its way.
     let address = made ? '' : 'about:blank'
+    let leaving = false
     const capture = new BrowserCapture(() => tab.page)
     let restoring: Promise<void> | null = null
     // Whether Playwright ever had its page.
@@ -628,19 +629,19 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // was for an address of its own.
     let tries = 0
     let latest: Promise<string | null> = Promise.resolve(null)
-    const pageId = contents.id
     // The latest while it waits on its site, and since when.
     let asking: { step: 'back' | 'forward' | 'reload'; since: number } | null = null
     // The latest until it is done; forAddress: it makes way for an address.
     let underway: { attempt: Promise<string | null>; forAddress: boolean } | null = null
     const revive = (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
       if (!tab.crashed) return Promise.resolve(null)
-      // To load again what was only just asked for is that load. One known to send no form is asked
-      // for again: its site may answer now. A step in the history would be lost to a reload, which
-      // loads the page it left.
-      if (step === 'reload' && asking && (asking.step !== 'reload' || Date.now() - asking.since < SAME_RELOAD_MS || !gate.askedWithoutForm(pageId))) return latest
+      // To load again what was only just asked for is that load. After that it is asked for again,
+      // as its site may answer now, but not where that might send a form twice. A step in the
+      // history would be lost to a reload, which loads the page it left.
+      if (step === 'reload' && asking && (asking.step !== 'reload' || Date.now() - asking.since < SAME_RELOAD_MS || tab.byForm !== false)) return latest
       // Nor is there anything yet to load again but the blank page the address is opened from.
       if (step === 'reload' && underway?.forAddress) return underway.attempt
+      asking = step === null ? null : { step, since: Date.now() }
       const attempt = reviveOnce(step, ++tries)
       latest = attempt
       const mine = { attempt, forAddress: step === null }
@@ -656,9 +657,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (!restoring) await unlink()
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
       const next = step === null ? null : nextPage()
-      if (turn === tries) asking = step === null ? null : { step, since: Date.now() }
       if (step !== null) {
-        gate.watchForForm(pageId)
         loadAtSize()
         const { navigationHistory } = contents
         if (step === 'back' && navigationHistory.canGoBack()) navigationHistory.goBack()
@@ -666,7 +665,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         else reloadCrashed(contents)
       }
       const failure = await next?.failure ?? null
-      if (turn === tries) { asking = null; gate.unwatch(pageId) }
+      if (turn === tries) asking = null
       const nothing = failure === NO_PAGE && !next?.came()
       if (nothing) await restoring?.catch(() => {})
       // An earlier try had its page back, which crashed as this one was on its way: Playwright lets
@@ -692,6 +691,20 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // One later than it was waited for may have come by now.
       return next?.came() ? null : failure
     }
+    // One that crashes meanwhile takes the size once it is back. The debugger may leave a size it was
+    // given before the crash without an answer until the page is loaded again.
+    const sizeOrCrash = async (next: BrowserViewport | null) => {
+      let gone = () => {}
+      const crash = new Promise<void>((resolve) => { gone = resolve })
+      contents.once('render-process-gone', gone)
+      try {
+        await Promise.race([crash, applyViewport(contents, next, tab.viewport)])
+      } catch (error) {
+        if (contents.isDestroyed() || (!contents.isCrashed() && !CRASHED_MEANWHILE.test(String(error)))) throw error
+      } finally {
+        contents.off('render-process-gone', gone)
+      }
+    }
     const close = async () => {
       if (!views.has(tab.id)) return
       await unasked(tab.id, () => capture.cancel())
@@ -711,13 +724,13 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       revive,
       cancelCapture: () => unasked(tab.id, () => capture.cancel()),
       setViewport: (next) => unasked(tab.id, async () => {
-        // One that crashes meanwhile takes the size once it is back.
-        if (!tab.toCome && !tab.crashed) await applyViewport(contents, next, tab.viewport).catch((error: unknown) => { if (contents.isDestroyed() || (!contents.isCrashed() && !CRASHED_MEANWHILE.test(String(error)))) throw error })
+        if (!tab.toCome && !tab.crashed) await sizeOrCrash(next)
         registry.setViewport(tab, next)
         slot.setViewport(tab.id, next)
       }),
       address: () => address,
       loading: () => !contents.isDestroyed() && contents.isLoading(),
+      leaving: () => leaving,
       title: () => contents.isDestroyed() ? '' : contents.getTitle()
     }, viewport, userOwned)
     if (made && openerId) openedBy.set(tab.id, openerId)
@@ -796,6 +809,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     })
     const arrived = (url: string) => {
       address = url
+      leaving = false
+      // Playwright tells what it came of right after, where it has the page. Loaded again after a
+      // crash it does not, but it came of the same as before.
+      if (asking?.step !== 'reload') tab.byForm = null
       stayed.delete(tab.id)
       tabDialogs.moved(tab.id, !touched.delete(tab.id))
       registry.moved(tab)
@@ -814,7 +831,11 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     contents.on('focus', () => slot.sendToRenderer('antumi:browser-focused', { tabId: tab.id, focused: true }))
     contents.on('blur', () => slot.sendToRenderer('antumi:browser-focused', { tabId: tab.id, focused: false }))
     // Also where no page came of it: a file to download, or nothing at all.
-    contents.on('did-stop-loading', () => registry.stoppedLoading(tab))
+    contents.on('did-start-navigation', (details) => { if (details.isMainFrame && !details.isSameDocument) leaving = true })
+    contents.on('did-stop-loading', () => {
+      leaving = false
+      registry.stoppedLoading(tab)
+    })
     if (made) {
       tab.loading = true
       // An answer that is no page (a file to download) leaves nothing to show. The download is told of

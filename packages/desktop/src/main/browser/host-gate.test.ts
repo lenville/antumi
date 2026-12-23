@@ -30,9 +30,9 @@ function fakeSession() {
       }
     }
   }
-  const navigate = (url: string, webContentsId = 7, method = 'GET') => new Promise<CallbackResponse>((resolve) => {
+  const navigate = (url: string, webContentsId = 7) => new Promise<CallbackResponse>((resolve) => {
     if (!listener) throw new Error('gate not installed')
-    listener({ url, resourceType: 'mainFrame', method, webContentsId }, resolve)
+    listener({ url, resourceType: 'mainFrame', webContentsId }, resolve)
   })
   return { session, navigate, installs: () => installs }
 }
@@ -47,26 +47,6 @@ describe('HostGate', () => {
     await vi.advanceTimersByTimeAsync(BROWSER_HOST_DECISION_WAIT_MS)
     expect(await outcome).toBe('awaiting-host')
     vi.useRealTimers()
-  })
-
-  it('knows which page was asked for without a form, on this machine too', async () => {
-    const gate = new HostGate(() => null, () => {})
-    const { session, navigate } = fakeSession()
-    gate.install(session)
-    gate.watchForForm(7)
-    gate.watchForForm(8)
-    expect(gate.askedWithoutForm(7)).toBe(false)
-    await navigate('http://localhost:3000/pay', 7, 'POST')
-    // Where the form's answer led on to does not undo that it was sent.
-    await navigate('http://localhost:3000/paid', 7)
-    await navigate('http://localhost:3000/', 8)
-    expect([gate.askedWithoutForm(7), gate.askedWithoutForm(8)]).toEqual([false, true])
-    gate.watchForForm(7)
-    await navigate('http://localhost:3000/', 7)
-    expect(gate.askedWithoutForm(7)).toBe(true)
-    gate.unwatch(7)
-    await navigate('http://localhost:3000/', 7)
-    expect(gate.askedWithoutForm(7)).toBe(false)
   })
 
   it('resolves a check as core answers it, once', async () => {
