@@ -1,4 +1,4 @@
-import { agentDescriptor, agentMode, checkChannelConnections, checkChannelProfile, heldMode, routineProfileRun, savesMemoryDirectly, type AgentKind, type AgentPermissions, type AgentProfileFields, type ChannelProfileBlocker, type DelegationMode } from '@antumi/protocol'
+import { agentDescriptor, agentMode, checkChannelConnections, checkChannelProfile, heldStartMode, routineProfileRun, savesMemoryDirectly, type AgentKind, type AgentPermissions, type AgentProfileFields, type ChannelProfileBlocker, type DelegationMode } from '@antumi/protocol'
 
 // What the editor reads and writes of an agent's permissions. It always names them (null for none),
 // so core knows this writer knows them, and keeps delegationMode the same as the mode, as core does:
@@ -46,7 +46,7 @@ export function channelAgentChoices(fields: Permitted, agents: readonly AgentKin
 // is how a routine's run of it goes (routineProfileRun):
 // - allowed: everything allowed, nobody asked; modeSet says whether the user chose that, since an
 //   agent held to no mode runs this way too.
-// - waits: in the mode it is held to (the next one down its agent has, as heldMode), what it asks
+// - waits: in the mode it is held to (the next one down its agent has, as heldStartMode), what it asks
 //   waiting for the user in Antumi.
 // - reads: one that only reads, held to no mode or to allowing everything: everything allowed as
 //   well, told to read and change nothing.
@@ -56,7 +56,7 @@ export function openChannelRun(fields: Permitted & { agent: AgentKind }): OpenCh
   const run = routineProfileRun(fields, {})
   if (run.kind === 'allowed' && fields.capability !== 'develop') return { kind: 'reads' }
   if (run.kind === 'allowed') return { kind: 'allowed', modeSet: agentMode(fields) !== null }
-  return { kind: 'waits', mode: heldMode(fields, Object.keys(agentDescriptor(fields.agent).modes)) ?? run.mode }
+  return { kind: 'waits', mode: heldStartMode(fields, Object.keys(agentDescriptor(fields.agent).modes)) ?? run.mode }
 }
 
 // What a save opens that was closed as last saved, each said aloud before it takes effect: the

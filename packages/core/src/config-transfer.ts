@@ -12,6 +12,7 @@ import {
   CONFIG_TRANSFER_SCHEMA_VERSION,
   RPC_MAX_FRAME_BYTES,
   DiscussionPresetFields,
+  MAX_AGENT_GROUP_NAME,
   SquadFields,
   agentDescriptor,
   compareVersions,
@@ -782,16 +783,16 @@ export class ConfigTransferService {
       const saved = match.targetId ? this.deps.profiles.list().find((entry) => entry.id === match.targetId) : undefined
       notes.push(...agentNotes(landing.agent(agent.fields, saved ?? null), saved && agentExportFields(saved), landing.referred))
       if (match.targetId) {
-        // One the file replaces for certain is compared as its own entry: not one with an agent that
-        // may stay out, which leaves it as it is here.
+        // One the file replaces is compared as its own entry, and here for if it cannot be saved: not
+        // one with an agent that may stay out, which leaves it as it is here all the same.
         const local = this.localIds()
         const out = refusedIds(false)
         const settled = (matched: Match<{ id: string }> | undefined, { fields }: ConfigTransferSquad | ConfigTransferDiscussionPreset) =>
           matched?.action === 'update' && !this.usesAny(fields.members, out, local) ? matched.targetId : null
         const squads = new Set(bundle.squads.map((entry) => settled(matches.squads.get(entry.sourceId), entry)))
         const presets = new Set(bundle.discussionPresets.map((entry) => settled(matches.presets.get(entry.sourceId), entry)))
-        notes.push(...joinedNotes(match.targetId, this.deps.squads.list().filter((each) => !squads.has(each.id) && each.archivedAt === null).map(squadExportFields),
-          this.deps.presets.list().filter((each) => !presets.has(each.id)).map((each) => DiscussionPresetFields.parse(each)), landing.agents))
+        notes.push(...joinedNotes(match.targetId, this.deps.squads.list().filter((each) => each.archivedAt === null).map((each) => ({ fields: squadExportFields(each), replaced: squads.has(each.id) })),
+          this.deps.presets.list().map((each) => ({ fields: DiscussionPresetFields.parse(each), replaced: presets.has(each.id) })), landing.agents))
       }
       notes.push({ code: 'unsupported', message: '技能引用不会随智能体导入，需要在这台电脑上重新选择。' })
       if (agent.fields.projectPaths?.length) notes.push({ code: 'path-missing', message: '项目目录可以在这台电脑上重新选择；没有映射也没有本机目录时会去掉项目目录。' })
@@ -950,7 +951,10 @@ export class ConfigTransferService {
 
   private groupId(name: string | null): string | null {
     if (!name) return null
-    const existing = this.deps.profiles.groups().find((group) => group.name.trim().toLowerCase() === name.trim().toLowerCase())
+    // A file may hold a longer name than a group takes: cut, whole characters only.
+    while (name.length > MAX_AGENT_GROUP_NAME) name = [...name].slice(0, -1).join('')
+    name = name.trim()
+    const existing = this.deps.profiles.groups().find((group) => group.name.trim().toLowerCase() === name!.toLowerCase())
     return existing?.id ?? this.deps.profiles.saveGroup(name).id
   }
 

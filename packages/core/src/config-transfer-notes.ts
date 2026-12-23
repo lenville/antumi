@@ -328,21 +328,24 @@ export function presetNotes(fields: ConfigTransferDiscussionPreset['fields'], sa
   ]
 }
 
-// The teams and group chats here that the import leaves as they are, but whose members it makes wider
-// by changing a saved agent. id: that agent's, whose entry says so.
+// The teams and group chats here whose members the import makes wider by changing a saved agent: those
+// it leaves as they are, and those it replaces, should the file's not be saved (replaced). id: that
+// agent's, whose entry says so.
 const MAX_JOINED = 10
-export function joinedNotes(id: string, squads: readonly ConfigTransferSquad['fields'][], presets: readonly ConfigTransferDiscussionPreset['fields'][], agents: SavedAgents): ConfigTransferNote[] {
-  const uses = ({ members }: { members: readonly Member[] }) => members.some((member) => member.profileId === id)
+type Here<T> = { fields: T; replaced: boolean }
+export function joinedNotes(id: string, squads: readonly Here<ConfigTransferSquad['fields']>[], presets: readonly Here<ConfigTransferDiscussionPreset['fields']>[], agents: SavedAgents): ConfigTransferNote[] {
+  const uses = ({ fields: { members } }: Here<{ members: readonly Member[] }>) => members.some((member) => member.profileId === id)
   const all = [
-    ...squads.filter(uses).map((fields) => ({ what: '团队', fields, seating: squadSeats(fields) })),
-    ...presets.filter(uses).map((fields) => ({ what: '群聊配置', fields, seating: presetSeats(fields) }))
-  ].flatMap(({ what, fields, seating }) => {
+    ...squads.filter(uses).map(({ fields, replaced }) => ({ what: '团队', fields, replaced, seating: squadSeats(fields) })),
+    ...presets.filter(uses).map(({ fields, replaced }) => ({ what: '群聊配置', fields, replaced, seating: presetSeats(fields) }))
+  ].sort((one, other) => Number(one.replaced) - Number(other.replaced)).flatMap(({ what, fields, replaced, seating }) => {
     const { said, more } = opened(fields.members, seating, { members: fields.members, seating }, agents)
     const note = (seats: readonly Seat[], lead: string) => MODES.flatMap((mode) => {
       const at = seats.filter((seat) => seat.width === WIDTH[mode])
       return at.length > 0 ? [widened(noteText(`${lead}这台电脑上的${what}「${invisibleShown(fields.name)}」里，这些成员会以「${MODE_TEXT[mode]}」运行：`, names(at)))] : []
     })
-    return [...note(said, '导入此配置后，'), ...note(more, '如果对同名智能体选择覆盖，')]
+    const unsaved = `文件里的同一个${what}没能保存，`
+    return [...note(said, replaced ? `如果${unsaved}` : '导入此配置后，'), ...note(more, `如果对同名智能体选择覆盖，${replaced ? `而${unsaved}` : ''}`)]
   })
   return all.length > MAX_JOINED ? [...all.slice(0, MAX_JOINED), widened(`还有 ${all.length - MAX_JOINED} 处这台电脑上的团队或群聊权限也会变宽，请导入后检查它们的权限模式。`)] : all
 }

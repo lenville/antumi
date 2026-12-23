@@ -568,12 +568,26 @@ describe('portable config transfer', () => {
     expect(about()).toEqual([
       expect.stringMatching(/^导入此配置后，这台电脑上的团队「Here」里.*「完全访问」运行：Lead、Coder$/), expect.stringMatching(/^导入.*群聊配置「Panel」里.*「完全访问」运行：Two$/)
     ])
-    // Compared as its own entry once the file has it.
-    expect(about({ ...file, squads: h.service.export(['squads']).squads })).toHaveLength(1)
+    // Compared as its own entry once the file has it, and here for if that one cannot be saved.
+    expect(about({ ...file, squads: h.service.export(['squads']).squads })).toEqual([
+      expect.stringContaining('群聊配置「Panel」'), expect.stringMatching(/^如果文件里的同一个团队没能保存，这台电脑上的团队「Here」里.*「完全访问」运行：Lead、Coder$/)
+    ])
     // Another's of the same name, which the user has yet to choose about.
     const other = structuredClone(file)
     other.agents[0]!.sourceId = '88888888-8888-4888-8888-888888888888'
     expect(messages(h, other, other.agents[0]!.sourceId).filter((message) => message.includes('团队「Here」'))).toEqual([expect.stringMatching(/^如果对同名智能体选择覆盖，/)])
+  })
+
+  it('files an agent under as much of a group\'s name as a group takes', async () => {
+    const source = harness()
+    const agent = source.profiles.save({ name: 'New', agent: 'claude' })
+    const file = source.service.export(['agents'])
+    file.agents[0]!.groupName = `${'长'.repeat(39)}😀${'x'.repeat(15)}`
+    const h = harness()
+    const { token } = h.service.preview(JSON.stringify(file), { pathMappings: [] })
+    expect((await h.service.import({ token, pathMappings: [] })).failed).toEqual([])
+    expect(h.profiles.groups().map(({ name }) => name)).toEqual(['长'.repeat(39)])
+    expect(h.profiles.list().map(({ id }) => id)).toEqual([agent.id])
   })
 
   it('takes each agent the user may overwrite at its widest, as they choose one by one', async () => {

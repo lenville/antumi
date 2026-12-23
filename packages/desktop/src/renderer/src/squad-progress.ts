@@ -1,5 +1,5 @@
 import { t } from './i18n'
-import { squadMemberOwnMode, squadTeamModes, squadWorkActive, widerMode, squadWorkOpen, type ChatPermissionMode, type Conversation, type ConversationDoing, type SquadMember, type SquadRun, type SquadWork } from '@antumi/protocol'
+import { squadMemberOwnMode, squadReaderRunMode, squadTeamModes, squadWorkActive, widerMode, squadWorkOpen, type ChatPermissionMode, type Conversation, type ConversationDoing, type SquadMember, type SquadRun, type SquadWork } from '@antumi/protocol'
 import { toolLabel } from './chat-tools'
 
 // How a squad's run reads at a glance: who works now and at what, and its work in the order the
@@ -78,14 +78,16 @@ export function membersOffMode(run: SquadRun, conversations: Readonly<Record<str
   })
 }
 
-// Develop members whose agent has nothing as narrow as they are to be held to, their own mode or
-// else the run's, and so go on in the one of its that asks most. One the user switched by hand is
-// where they put it.
+// Members whose agent has nothing as narrow as they are to be held to, a developer's own mode or else
+// the run's, and so go on in the one of its that asks most. One the user switched by hand is where
+// they put it.
 export function membersWider(run: SquadRun): { member: SquadMember; mode: ChatPermissionMode }[] {
   if (run.state !== 'running' && run.state !== 'paused') return []
   return run.squad.members.flatMap((member) => {
-    const mode = member.id !== run.squad.leaderId && member.capability === 'develop' && !run.manualMemberIds?.includes(member.id) ? run.memberModes?.[member.id] : undefined
-    return mode && widerMode(mode, squadMemberOwnMode(member) ?? run.permissionMode) ? [{ member, mode }] : []
+    if (run.manualMemberIds?.includes(member.id)) return []
+    const develops = member.id !== run.squad.leaderId && member.capability === 'develop'
+    const mode = develops ? run.memberModes?.[member.id] : squadReaderRunMode(member.agent, run.permissionMode, run.allowBypass)
+    return mode && widerMode(mode, (develops ? squadMemberOwnMode(member) : null) ?? run.permissionMode) ? [{ member, mode }] : []
   })
 }
 

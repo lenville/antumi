@@ -140,6 +140,7 @@ describe('sourceStartMode', () => {
     ['the agent lacks its mode, so the next one down', develops('auto'), null, ['plan', 'ask', 'bypass'], 'bypass', 'ask', 'agent'],
     ['the hub holds a mode its agent lacks, so the next one down', develops(), 'auto', ['plan', 'ask', 'bypass'], 'bypass', 'ask', 'hub'],
     ['the agent offers nothing that far down', develops('ask'), null, ['plan', 'bypass'], 'bypass', 'plan', 'default'],
+    ['the hub asks and the agent offers nothing that narrow', develops(), 'ask', ['acceptEdits', 'plan', 'auto', 'bypass'], 'acceptEdits', 'plan', 'default'],
     ['dependencies leave only a plan', develops('ask'), 'ask', ['plan'], 'plan', 'plan', 'default']
   ] as const)('%s', (_name, saved, hub, offered, fallback, mode, from) => {
     expect(sourceStartMode(saved, hub, offered, fallback)).toEqual({ mode, from })

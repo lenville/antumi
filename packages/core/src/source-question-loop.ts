@@ -52,6 +52,10 @@ type Deps = {
   changed(): void
 }
 
+// Whether a comment was made no later than the reply: by its time, as one read late is stored last.
+const madeBy = (comment: StoredComment, wake: { createdAt: number; sequence: number }) =>
+  comment.createdAt < wake.createdAt || (comment.createdAt === wake.createdAt && comment.sequence <= wake.sequence)
+
 // A run's first pass; being sent back for rework starts another.
 const FIRST_CYCLE = 1
 // Tries at reading the issue before a question that could not be posted is given up on, and how
@@ -218,7 +222,7 @@ export class SourceQuestionLoop {
     const question = this.store.get(questionId)
     if (question?.state !== QUESTION_STATE.asked || !question.wake) return null
     const { responders } = this.deps.options(question.source.provider, question.source.instance)
-    const kept = this.deps.comments(question.target).filter((comment) => comment.sequence <= question.wake!.sequence &&
+    const kept = this.deps.comments(question.target).filter((comment) => madeBy(comment, question.wake!) &&
       heard(comment, question, { responders: responders ?? [] }) && !this.deps.delivered(question.target, comment.id))
     return { comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
   }
@@ -235,9 +239,11 @@ export class SourceQuestionLoop {
       const { responders } = this.deps.options(current.source.provider, current.source.instance)
       // Only what the question may hear from goes, images included: the user let the question out,
       // not whatever else anyone wrote under it, which waits for them.
-      const images = (comment: StoredComment) => heard(comment, current, { responders: responders ?? [] })
+      const images = (comment: StoredComment) => madeBy(comment, wake) && heard(comment, current, { responders: responders ?? [] })
+      // One made before the reply but read after it has the higher sequence.
+      const through = this.deps.comments(current.target).filter((comment) => madeBy(comment, wake)).reduce((last, { sequence }) => Math.max(last, sequence), wake.sequence)
       // Let go from a card, only its text goes: the card shows no image, so none goes with it.
-      const batch = await this.deps.send(current.target, current.requestId, wake.sequence, { intro: REPLY_INTRO, images: approved ? () => false : images, only: images, ...(approved ? { approved } : {}) })
+      const batch = await this.deps.send(current.target, current.requestId, through, { intro: REPLY_INTRO, images: approved ? () => false : images, only: images, ...(approved ? { approved } : {}) })
       if (!sourceRunSent(batch.state)) failure = batch.error ?? NOT_SENT[batch.state] ?? '没有发出'
       // In: but only the batch that holds the reply answers the question.
       else if (!batch.commentIds.includes(wake.commentId) && !this.deps.delivered(current.target, wake.commentId)) failure = '回复不在送出的评论里'

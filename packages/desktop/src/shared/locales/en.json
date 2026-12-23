@@ -3706,7 +3706,8 @@
     "escToReturnToAppShiftEscTo": "Esc to return to app · Shift+Esc to send to page",
     "noPagesInThisChat": "This chat has no pages open yet.",
     "noTabsOpenYet": "No tabs open yet.",
-    "permissionRefusedSinceShared": "This tab has been shared with an agent, so the page's requests for the camera, location and the like are refused. Open it in a new tab if it needs them"
+    "permissionRefusedSinceShared": "This tab has been shared with an agent, so the page's requests for the camera, location and the like are refused. Open it in a new tab if it needs them",
+    "pageCrashed": "This page stopped: it crashed, or used too much. Reload to open it again"
   },
   "BrowserSidePanel": {
     "browser": "Browser",

@@ -5,7 +5,7 @@ import type { WebContents } from 'electron'
 export type PageDialog = { kind: 'alert' | 'confirm'; site: string; text: string }
 export type AnswerDialog = (dialog: PageDialog, signal: AbortSignal) => boolean | Promise<boolean>
 
-type DialogFrame = { origin: string; processId: number; routingId: number; detached: boolean; isDestroyed(): boolean }
+type DialogFrame = { origin: string; parent: DialogFrame | null; processId: number; routingId: number; detached: boolean; isDestroyed(): boolean }
 type RunDialog = { frame: DialogFrame | null; dialogType: string; messageText: string }
 type DialogEvents = {
   removeAllListeners(event: '-run-dialog'): unknown
@@ -14,7 +14,7 @@ type DialogEvents = {
 }
 
 const MAX_TEXT = 2_000
-// Nothing tells of a frame being removed while its dialog waits.
+// Nothing tells of a frame going while its dialog waits.
 const LOOK_EVERY_MS = 500
 
 function siteOf(origin: string | undefined): string {
@@ -29,34 +29,56 @@ function raisedBy(frame: DialogFrame): () => boolean {
   return () => !frame.isDestroyed() && !frame.detached && frame.processId === processId && frame.routingId === routingId
 }
 
+// Whether a frame is the page's own: every one above it is of its origin, so the page stands still
+// with it. Another site's frame can be taken away while its dialog waits, which leaves nothing to
+// answer and Chromium taking the dialog for open: no other site's frame then loads in that tab again.
+// Chrome shows none of theirs either.
+function ofPage(frame: DialogFrame): boolean {
+  if (!frame.parent) return true
+  if (frame.origin === 'null') return false
+  for (let above: DialogFrame | null = frame.parent; above; above = above.parent) if (above.origin !== frame.origin) return false
+  return true
+}
+
 // Takes a page's dialogs from Electron, whose own box names no site, holds up the whole app where no
 // window has it, and comes again for as long as the page likes. The page waits for answer; the app
 // does not. One at a time: a second frame's waits for the first's. Should Electron stop emitting
 // these (they are its own), PAGE_DIALOGS still keeps its box away, and every dialog is answered no.
-export function takePageDialogs(contents: WebContents, answer: AnswerDialog): void {
+// refused: told of one answered no there and then, as it is of another site's frame.
+export function takePageDialogs(contents: WebContents, answer: AnswerDialog, refused: (dialog: PageDialog) => void = () => {}): void {
   const events = contents as unknown as DialogEvents
-  const waiting = new Set<AbortController>()
+  const waiting = new Set<() => void>()
   let before: Promise<unknown> = Promise.resolve()
   events.removeAllListeners('-run-dialog')
   events.on('-run-dialog', (info, reply) => {
     const dialog: PageDialog = { kind: info.dialogType === 'confirm' ? 'confirm' : 'alert', site: siteOf(info.frame?.origin), text: info.messageText.slice(0, MAX_TEXT) }
-    // With no frame to look after, there is only now to answer.
-    if (!info.frame) { reply(false, ''); return }
+    // There is only now to answer.
+    if (!info.frame || !ofPage(info.frame)) {
+      reply(false, '')
+      refused(dialog)
+      return
+    }
     const there = raisedBy(info.frame)
     const abort = new AbortController()
-    waiting.add(abort)
-    const look = setInterval(() => { if (!there()) abort.abort() }, LOOK_EVERY_MS)
+    let look: NodeJS.Timeout | null = null
+    const settle = (ok: boolean) => {
+      if (!waiting.delete(callOff)) return
+      if (look) clearInterval(look)
+      if (there()) reply(ok, '')
+    }
+    // Answered there and then, while there is still a frame to answer; one whose page stays (another
+    // frame's moving calls off them all) would otherwise stand still for ever.
+    const callOff = () => {
+      settle(false)
+      abort.abort()
+    }
+    waiting.add(callOff)
+    look = setInterval(() => { if (!there()) callOff() }, LOOK_EVERY_MS)
     const turn = before.then(() => !abort.signal.aborted && answer(dialog, abort.signal)).catch(() => false)
     before = turn
-    // Answered even once called off: another frame's page moving calls off them all, and this one's
-    // would stand still for ever.
-    void turn.then((ok) => {
-      clearInterval(look)
-      waiting.delete(abort)
-      if (there()) reply(ok && !abort.signal.aborted, '')
-    })
+    void turn.then(settle)
   })
-  events.on('-cancel-dialogs', () => { for (const abort of waiting) abort.abort() })
+  events.on('-cancel-dialogs', () => { for (const callOff of [...waiting]) callOff() })
 }
 
 // What the panel shows of a tab's dialogs: the one waiting for the user, and the last one answered
@@ -111,6 +133,12 @@ export class TabDialogs {
     })
   }
 
+  // One nobody could be asked about (takePageDialogs).
+  refuse(tabId: string, dialog: PageDialog): void {
+    const kept = this.of(tabId)
+    if (!kept.stopped) this.miss(tabId, kept, dialog)
+  }
+
   // The user's answer, to the dialog they saw. stop: and no more of them from this page.
   reply(tabId: string, id: number, ok: boolean, stop: boolean): void {
     const kept = this.tabs.get(tabId)
@@ -128,8 +156,8 @@ export class TabDialogs {
     settle(false)
   }
 
-  // Another page is in the tab: what the last one said is over. byItself: the same site's, and
-  // nobody asked for it, so a page told to stop is not free to go on by loading itself again.
+  // Another page is in the tab: what the last one said is over. byItself: nobody asked for it, so a
+  // page told to stop is not free to go on by loading itself again, or another site that sends it back.
   moved(tabId: string, byItself: boolean): void {
     const kept = this.tabs.get(tabId)
     if (!kept) return

@@ -613,6 +613,8 @@ describe('reusable agent roles and delegated work', () => {
     expect(await profiles.heldMode(allowed)).toBe('bypass')
     // An agent with no mode that allows everything is held to the widest it has.
     expect(await profiles.heldMode(profiles.save({ name: 'Hermes', agent: 'hermes', capability: 'develop', permissions: { mode: 'bypass' } }))).toBe('auto')
+    // One held to asking on an agent that never asks plans.
+    expect(await profiles.heldMode(profiles.save({ name: 'Trae', agent: 'trae', capability: 'develop', permissions: { mode: 'ask' } }))).toBe('plan')
     expect(await profiles.heldMode(profiles.save({ name: 'Unheld', agent: 'claude', capability: 'develop' }))).toBeNull()
   })
   it('keeps an agent\'s permissions for a writer that does not know them, which changes the mode alone', () => {

@@ -47,7 +47,7 @@ import { automaticInstructions, investigationBrief } from './investigation-brief
 import { Rejection } from './rejection'
 import type { SourceConfigStore } from './source-config'
 import { sourceProblem, sourceRejection } from './source-error'
-import { lostImagesNote } from './source-lost-images'
+import { lostImagesNote, textDigest } from './source-lost-images'
 import type { FlowOwner, LoginFlows } from './source-login-flow'
 import type { SourceCredential, SourceIssueDetail, SourceProvider, SourceSettings } from './source-provider'
 
@@ -812,7 +812,7 @@ export class SourceService {
     const note = lostImagesNote(lost)
     const text = typeof raw.markdown === 'string' ? raw.markdown : ''
     const markdown = text.slice(0, MAX_SNAPSHOT_LENGTH - note.length) + note
-    return { issue, snapshot: { markdown, lostImages: lost, fetchedAt: this.now(), ...(images ? { imagesFetchedAt: this.now() } : {}), ...(raw.commentState ? { commentState: raw.commentState } : {}), images: stored }, deferred: images ? 0 : Math.max(0, Math.floor(raw.imagesDeferred ?? 0)) }
+    return { issue, snapshot: { markdown, lostImages: lost, ...(markdown.length < MAX_SNAPSHOT_LENGTH ? {} : { textDigest: textDigest(text) }), fetchedAt: this.now(), ...(images ? { imagesFetchedAt: this.now() } : {}), ...(raw.commentState ? { commentState: raw.commentState } : {}), images: stored }, deferred: images ? 0 : Math.max(0, Math.floor(raw.imagesDeferred ?? 0)) }
   }
 
   // Each image passes the same checks as one the user uploads; one that fails is counted, not fatal.

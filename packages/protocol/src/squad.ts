@@ -5,7 +5,7 @@ import { AgentKind } from './agent'
 import { agentMode } from './agent-permissions'
 import { agentDescriptor } from './agents'
 import { ChatPermissionMode, COMMON_PERMISSION_MODES } from './chat'
-import { handedOutMode } from './delegation-policy'
+import { handedOutMode, mostAskingMode } from './delegation-policy'
 import { agentBypassMode, defaultStartMode, restorePermissionMode, leastAskingMode } from './unattended-permission'
 
 export const SQUAD_TOOL_NAMES = { roster: 'antumi_squad_roster', dispatch: 'antumi_squad_dispatch', steer: 'antumi_squad_steer', finish: 'antumi_squad_finish' } as const
@@ -141,6 +141,14 @@ export function squadModes(squad: Pick<Squad, 'members'>, allowBypass = false): 
 export function squadReaderMode(agent: AgentKind, mode: string, allowBypass: boolean): ChatPermissionMode {
   const { startModes, capabilities } = agentDescriptor(agent)
   return ChatPermissionMode.parse(handedOutMode({ caller: mode, allowsBypass: allowBypass, offered: [...startModes, ...(capabilities.bypass ? [agentBypassMode(agent)] : [])] }))
+}
+
+// What one goes on in where the team's mode changed under it: as squadReaderMode, or, where its agent
+// has nothing as narrow (TRAE CLI, for a team turned down to asking), the mode of its that asks most.
+export function squadReaderRunMode(agent: AgentKind, mode: string, allowBypass: boolean): ChatPermissionMode {
+  const { startModes, capabilities } = agentDescriptor(agent)
+  const wanted = squadReaderMode(agent, mode, allowBypass)
+  return startModes.includes(wanted) || (capabilities.bypass && wanted === agentBypassMode(agent)) ? wanted : mostAskingMode(startModes) ?? wanted
 }
 
 // What a team can be started or switched to as a whole: each developer without a mode of its own

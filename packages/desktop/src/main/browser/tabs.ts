@@ -9,6 +9,9 @@ type ConsoleEntry = BrowserConsole['messages'][number]
 type FailedRequest = BrowserConsole['failedRequests'][number]
 // How much of a page's console a tab keeps; the oldest goes first.
 const CONSOLE_LIMIT = 200
+// A page can change its title thousands of times a second, and each change told of is the whole list
+// sent to core, a line of history and a word to every client.
+const TITLES_EVERY_MS = 250
 // How many of a page's dialogs an agent is told of after its action.
 const DIALOGS_TOLD = 5
 
@@ -22,9 +25,14 @@ export type TabAttachment = {
   ready?(now?: boolean): Promise<void>
   // Gives up a page whose site has yet to answer, for another to be loaded in its place.
   leaveAwaited?(): Promise<void>
+  // Brings a tab whose page crashed back to life, with Playwright on it: on a blank page, for an
+  // address to be opened from, or where the step in its history leads.
+  revive?(step: 'back' | 'forward' | 'reload' | null): Promise<void>
   cancelCapture?(): Promise<void>
-  // Where the tab is, as the app has it, for while DevTools has taken the page from Playwright.
+  // Where the tab is and what it is called, as the app has it, for while DevTools has taken the page
+  // from Playwright.
   address?(): string
+  title?(): string
 }
 
 export type Tab = {
@@ -41,6 +49,7 @@ export type Tab = {
   page: Page
   // Whether page is only standing in for one Playwright does not have yet.
   toCome: boolean
+  crashed: boolean
   attachment: TabAttachment
   title: string
   // How many documents it has had: a title read is only of the one there when it was asked for.
@@ -97,6 +106,7 @@ export class TabRegistry {
       network: new BrowserNetwork(),
       page,
       toCome: toCome.has(page),
+      crashed: false,
       attachment,
       title: '',
       documents: 0,
@@ -150,11 +160,24 @@ export class TabRegistry {
   replacePage(tab: Tab, page: Page, loading = false): void {
     tab.page = page
     tab.toCome = false
+    tab.crashed = false
     tab.loading = loading
     this.listen(tab, page)
     tab.debugging = false
     this.changed()
     void this.refreshTitle(tab)
+  }
+
+  crash(tab: Tab): void {
+    tab.crashed = true
+    tab.loading = false
+    this.changed()
+  }
+
+  // Playwright is to have the tab's page anew: until then only what stands for it is there.
+  standIn(tab: Tab, page: Page): void {
+    tab.page = page
+    tab.toCome = true
   }
 
   // A permission refused to a page in a tab the user shares or shared, which the panel tells them of.
@@ -256,6 +279,7 @@ export class TabRegistry {
       userOwned: tab.userOwned,
       debugging: tab.debugging,
       ...(tab.permissionRefused ? { permissionRefused: true } : {}),
+      ...(tab.crashed ? { crashed: true } : {}),
       url: ((tab.debugging ? tab.attachment.address?.() : undefined) ?? tab.page.url()).slice(0, 4096),
       title: tab.title.slice(0, 500),
       loading: tab.loading,
@@ -274,17 +298,36 @@ export class TabRegistry {
     void this.refreshTitle(tab)
   }
 
+  // The same document has another address.
+  addressed(): void {
+    this.changed()
+  }
+
   titled(tab: Tab, title: string): void {
     if (title === tab.title) return
     tab.title = title
+    if (this.titlesHeld) { this.titleWaits = true; return }
     this.changed()
+    this.holdTitles()
+  }
+  private titlesHeld = false
+  private titleWaits = false
+  private holdTitles(): void {
+    this.titlesHeld = true
+    setTimeout(() => {
+      this.titlesHeld = false
+      if (!this.titleWaits) return
+      this.titleWaits = false
+      this.changed()
+      this.holdTitles()
+    }, TITLES_EVERY_MS).unref()
   }
 
   // Read as well as told of (titled), as going back to a page tells of nothing.
   async refreshTitle(tab: Tab): Promise<void> {
     const { documents } = tab
     try {
-      const title = await tab.page.title()
+      const title = tab.debugging && tab.attachment.title ? tab.attachment.title() : await tab.page.title()
       if (tab.documents === documents) this.titled(tab, title)
     } catch {
       // The page went away under us; its close event has the rest.

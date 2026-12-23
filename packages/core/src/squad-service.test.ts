@@ -961,6 +961,18 @@ describe('squad execution', () => {
       expect(await squads.setPermissionMode(current().id, 'ask')).toMatchObject({ memberModes: { [id(2)]: 'acceptEdits', [id(3)]: 'ask' } })
     })
 
+    it('turns down a leader that has nothing that narrow as far as it goes, and forgets switches by hand it replaces', async () => {
+      await start()
+      const { squad: team } = current()
+      store.patchRun(current().id, { permissionMode: 'bypass', allowBypass: true, manualMemberIds: [id(2)], memberModes: { [id(2)]: 'auto', [id(3)]: 'bypass' },
+        squad: { ...team, members: team.members.map((member) => member.id === team.leaderId ? { ...member, agent: 'trae' } : member) } })
+      const follow = vi.spyOn(chats, 'followSquadMode').mockResolvedValue()
+      try {
+        expect(await squads.setPermissionMode(current().id, 'ask')).toMatchObject({ permissionMode: 'ask', manualMemberIds: [] })
+        expect(follow).toHaveBeenLastCalledWith(leaderId(), 'acceptEdits', false)
+      } finally { follow.mockRestore() }
+    })
+
     it('lets the user switch a member\'s mode in its conversation for the rest of the run, and nothing else', async () => {
       await start()
       const first = await dispatch(id(2))

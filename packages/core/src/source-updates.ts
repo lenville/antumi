@@ -153,7 +153,7 @@ export class SourceUpdates {
   }
   // Has the issue read again from there, if it has been read past it.
   private readFrom(item: SourceItem, from: CommentCheckpoint): void {
-    if (item.checkpoint && earlier(item.checkpoint, from) !== item.checkpoint) this.store.saveItem({ ...item, checkpoint: from, continuation: null })
+    if (item.checkpoint && earlier(item.checkpoint, from) !== item.checkpoint) this.store.saveItem({ ...item, checkpoint: from, continuation: null, refreshedAt: null, attemptedAt: 0 })
   }
   initial(target: SourceUpdateTarget, source: TaskSource, snapshot: SourceSnapshot): void {
     const owner = this.hooks.owners().find((owner) => key(owner.target) === key(target))
@@ -182,16 +182,19 @@ export class SourceUpdates {
     }
   }
   // Whether the issue, as last read, says something else than the text a task keeps of it.
-  issueMoved(target: SourceUpdateTarget, kept: Pick<SourceSnapshot, 'markdown' | 'lostImages'>): boolean {
+  issueMoved(target: SourceUpdateTarget, kept: Pick<SourceSnapshot, 'markdown' | 'lostImages' | 'textDigest'>): boolean {
     const record = this.store.target(target)
     const now = record ? this.store.item(record.itemId)?.snapshot : null
     return !!now && !sameIssueText(now, kept)
   }
-  // Where each target that had none begins, and so the earliest comment an item is to be read from.
+  // Where each target that had none begins, and so the earliest comment an item is to be read from:
+  // of one never read, that of every target that has a beginning too, whoever may yet go on.
   private baseline(itemId: string, snapshot: SourceSnapshot): CommentCheckpoint {
     let first = CommentCheckpoint.parse(snapshot.commentState?.checkpoint)
     const owners = this.hooks.owners().filter((owner) => owner.active)
+    const unread = !this.store.item(itemId)?.checkpoint
     for (const target of this.store.targets()) {
+      if (unread && target.itemId === itemId && target.baseline) first = earlier(first, target.baseline)
       const owner = target.itemId === itemId && target.baseline === null ? owners.find((owner) => key(owner.target) === key(target.target)) : undefined
       const baseline = owner && readUpTo(owner.snapshot, snapshot)
       if (!baseline) continue
@@ -217,7 +220,7 @@ export class SourceUpdates {
     const owner = this.owner(target)
     const connection = this.sources.updateConnection(owner.source)
     const { item, comments, reserved } = this.records(owner)
-    const synced = !connection?.supported || (item.problem === null && (item.refreshedAt ?? 0) >= since)
+    const synced = !connection?.supported || (item.problem === null && item.continuation === null && (item.refreshedAt ?? 0) >= since)
     const kept = comments.filter((comment) => !reserved.has(comment.id)).sort(byTime)
     return { synced, comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
   }
@@ -379,7 +382,8 @@ export class SourceUpdates {
       const snapshot = item.continuation === null ? await connection.fetch() : item.snapshot
       if (!snapshot) throw new Rejection('source-comments-unsupported', '来源未返回评论数据')
       if (!snapshot.commentState) {
-        const latest = { ...snapshot, images: item.snapshot?.images ?? [], imagesFetchedAt: item.snapshot?.imagesFetchedAt ?? item.snapshot?.fetchedAt }
+        const had = this.store.item(item.id)?.snapshot ?? item.snapshot
+        const latest = { ...snapshot, images: had?.images ?? [], imagesFetchedAt: had?.imagesFetchedAt ?? had?.fetchedAt }
         this.store.saveItem({ ...item, snapshot: latest, refreshedAt: this.now(), problem: '来源无法提供稳定的评论标识，当前只更新原文快照' })
         for (const owner of this.hooks.owners().filter((owner) => owner.active && this.store.target(owner.target)?.itemId === item.id && owner.target.kind === 'task')) {
           if (owner.snapshot?.markdown !== latest.markdown) this.hooks.snapshot(owner.target, latest)
@@ -393,12 +397,15 @@ export class SourceUpdates {
       // quit before the end would leave the comments between never read.
       const { commentState } = snapshot
       item = this.store.together(() => {
-        const checkpointed = this.store.item(item.id)?.checkpoint ?? null
+        // As it is now: images may have come, or a target begun, while the issue was fetched.
+        const now = this.store.item(item.id)
+        const checkpointed = now?.checkpoint ?? null
+        item = { ...item, snapshot: now?.snapshot ?? item.snapshot }
         if (!checkpointed) this.store.saveComments(item.id, commentState.comments)
         const from = this.baseline(item.id, snapshot)
         const next = checkpointed && earlier(checkpointed, from) === checkpointed
           ? { ...item, checkpoint: checkpointed, continuation: JSON.stringify(checkpointed) === JSON.stringify(item.checkpoint) ? item.continuation : null }
-          : { ...item, checkpoint: from, continuation: null }
+          : { ...item, checkpoint: from, continuation: null, refreshedAt: null }
         this.store.saveItem(next)
         return next
       })
@@ -423,7 +430,7 @@ export class SourceUpdates {
       item = { ...item, snapshot: latest, refreshedAt: this.now(), failures: 0, retryAt: 0, blocked: false, problem: null }
       // A target that came while the pages were read may begin before where they did.
       const back = stored?.checkpoint && earlier(checkpoint, stored.checkpoint) !== checkpoint ? stored.checkpoint : null
-      this.store.saveItem(back ? { ...item, checkpoint: back, continuation: null, attemptedAt: 0 } : item)
+      this.store.saveItem(back ? { ...item, checkpoint: back, continuation: null, refreshedAt: null, attemptedAt: 0 } : item)
       if (before !== null) {
         const own = this.own(item.source)
         if (this.store.comments(item.id).some((comment) => comment.sequence > before && !own.has(comment.id))) this.arrivals?.arrived(item.source)
@@ -449,8 +456,8 @@ export class SourceUpdates {
     } catch (error) {
       const code = error instanceof Rejection ? error.reason.replace(/^source-/, '') : error && typeof error === 'object' && 'code' in error ? error.code : null
       const failures = item.failures + 1
-      const reached = this.store.item(item.id)?.checkpoint ?? item.checkpoint
-      this.store.saveItem({ ...item, checkpoint: reached, continuation: null, failures, retryAt: this.now() + Math.min(60, 15 * 2 ** Math.min(failures - 1, 2)) * 60_000,
+      const stored = this.store.item(item.id)
+      this.store.saveItem({ ...item, snapshot: stored?.snapshot ?? item.snapshot, checkpoint: stored?.checkpoint ?? item.checkpoint, continuation: null, failures, retryAt: this.now() + Math.min(60, 15 * 2 ** Math.min(failures - 1, 2)) * 60_000,
         blocked: ['auth-failed', 'forbidden', 'not-found'].includes(String(code)), problem: error instanceof Error ? error.message : String(error) })
     }
   }

@@ -335,6 +335,31 @@ describe('questions on the issue', () => {
       expect(loop.awaiting()).toEqual([])
     })
 
+    it('takes what was said before the reply by its time, not by when it was read', async () => {
+      await posted()
+      comments.push(comment('reply', { createdAt: clock + 2000, sequence: 2 }), comment('after', { createdAt: clock + 3000, sequence: 3 }), comment('read late', { createdAt: clock + 1500, sequence: 4 }))
+      const state = loop.state(subject())
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      // The first the question may hear from is the one that wakes it, by time.
+      expect(state.question.wake.commentId).toBe('read late')
+      const later = loop.pendingReply(state.question.id)
+      expect(later?.shown.map(({ id }) => id)).toEqual(['read late'])
+      expect(await loop.deliver(state.question)).toBe(true)
+      expect(sends.at(-1)?.[2]).toBe(4)
+      expect(pictured).toEqual(['read late'])
+    })
+
+    it('delivers one made before the reply but read after it', async () => {
+      await posted()
+      comments.push(comment('reply', { createdAt: clock + 2000, sequence: 2 }))
+      const state = loop.state(subject())
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      comments.push(comment('read late', { createdAt: clock + 1500, sequence: 3 }))
+      expect(loop.pendingReply(state.question.id)?.shown.map(({ id }) => id)).toEqual(['reply', 'read late'])
+      expect(await loop.deliver(state.question)).toBe(true)
+      expect(sends.at(-1)?.[2]).toBe(3)
+    })
+
     it('delivers under the same request after a restart, and tries again when it did not go', async () => {
       await posted()
       comments.push(comment('c-1'))

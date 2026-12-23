@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, agentCallModeSource, callerFenced, callerMode, checkCallerMode, handedOutMode, handedOutModeSource, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentBypassMode, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, type ChannelProfileBlocker, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DelegationWriter, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, heldStartMode, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, agentCallModeSource, callerFenced, callerMode, checkCallerMode, handedOutMode, handedOutModeSource, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentBypassMode, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, type ChannelProfileBlocker, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DelegationWriter, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { backgroundWork } from './background-work'
@@ -157,14 +157,13 @@ export class AgentProfileService {
     }
   }
   // The mode the user holds a developing agent to, as its agent has it: the next one down where it
-  // lacks that one (handedOutMode). Null where they set none.
+  // lacks that one, and planning where it has none as narrow (heldStartMode). Null where they set none.
   async heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> {
-    const mode = agentMode(profile)
-    if (!mode) return null
+    if (!agentMode(profile)) return null
     const adapter = adapterOf(profile.agent)
     const onProvider = Boolean(profile.modelProvider)
     const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
-    return ChatPermissionMode.parse(handedOutMode({ user: mode, caller: null, allowsBypass: false, offered: adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes }))
+    return ChatPermissionMode.parse(heldStartMode(profile, adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes) ?? 'ask')
   }
   // Its home conversation: the one it has, or one opened now. Pinned, under the agent's name, and
   // started only by its first message, so opening it spends nothing. It runs in the agent's

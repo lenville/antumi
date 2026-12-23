@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Page } from 'playwright-core'
 import { pageToCome, TabRegistry, type TabAttachment } from './tabs'
 
@@ -68,6 +68,31 @@ describe('TabRegistry', () => {
     // Noticed twice, from the page and the view: the second is nothing.
     registry.remove(tab.id)
     expect(registry.size).toBe(0)
+  })
+
+  it('tells of a title at once, then of the last of many a few times a second', () => {
+    vi.useFakeTimers()
+    try {
+      const told: string[] = []
+      const registry: TabRegistry = new TabRegistry(() => { told.push(tab ? registry.describe(tab).title : '') })
+      let tab: ReturnType<TabRegistry['add']> | null = null
+      tab = registry.add('conv', new FakePage('https://example.com/').asPage(), attachment)
+      told.length = 0
+      for (let at = 0; at < 1000; at++) registry.titled(tab, `t${at}`)
+      expect(told).toEqual(['t0'])
+      vi.advanceTimersByTime(250)
+      expect(told).toEqual(['t0', 't999'])
+      vi.advanceTimersByTime(1000)
+      registry.titled(tab, 'later')
+      expect(told).toEqual(['t0', 't999', 'later'])
+    } finally { vi.useRealTimers() }
+  })
+
+  it('says a page crashed until it goes somewhere', () => {
+    const registry = new TabRegistry(() => {})
+    const tab = registry.add('conv', new FakePage('https://example.com/').asPage(), attachment)
+    registry.crash(tab)
+    expect(registry.describe(tab)).toMatchObject({ crashed: true, loading: false, url: 'https://example.com/' })
   })
 
   it('reads the console since the last navigation when asked', () => {

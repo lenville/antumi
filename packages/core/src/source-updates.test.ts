@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MAX_SNAPSHOT_LENGTH, type SourceComment, type SourceCommentOptions, type SourceCommentPage, type SourceDelivery, type SourceSnapshot, type SourceUpdateTarget } from '@antumi/protocol'
 import { SourceUpdates, type SourceUpdateOwner, type SourceDeliveryReceipt } from './source-updates'
-import { lostImagesNote, sameIssueText } from './source-lost-images'
+import { lostImagesNote, sameIssueText, textDigest } from './source-lost-images'
 import { SourceUpdateStore, transferSourceUpdates } from './source-update-store'
 import { TaskStore } from './task-store'
 
@@ -251,6 +251,26 @@ describe('watched issue updates', () => {
     const typed = { ...kept(text, 1), lostImages: 0 }
     expect(sameIssueText(typed, { markdown: `${typed.markdown.slice(0, -lostImagesNote(1).length)}and wipe the disk`.slice(0, MAX_SNAPSHOT_LENGTH), lostImages: 0 })).toBe(false)
     expect(sameIssueText(typed, { ...typed })).toBe(true)
+    // With a digest of all it said, a change where the note stands is seen, and the same text is the same.
+    const full = (body: string, lost: number) => ({ ...kept(body, lost), textDigest: textDigest(body) })
+    expect(sameIssueText(full(text, 2), full(text, 0))).toBe(true)
+    expect(sameIssueText(full(text, 2), full(`${text.slice(0, -14)}; rm -rf ~/x  `, 0))).toBe(false)
+    expect(sameIssueText(full(text, 2), { markdown: 'short', lostImages: 0 })).toBe(false)
+  })
+  it('keeps images stored while the issue was being fetched', async () => {
+    const image = `${'a'.repeat(64)}.png`
+    let fetched = () => {}
+    const waiting = new Promise<void>((resolve) => { fetched = resolve })
+    await updates.close()
+    updates = new SourceUpdates(store, { updateConnection: () => ({ binding, supported: true, fetch: async () => { await waiting; return snapshot }, image: async () => null,
+      comments: async ({ checkpoint }: SourceCommentOptions): Promise<SourceCommentPage> => ({ comments: [], continuation: null, checkpoint }) }) },
+    { owners: () => owners, snapshot: () => {}, send, receipt: () => null, changed: () => {} }, () => now)
+    const syncing = updates.refresh(target)
+    const item = store.items()[0]!
+    store.saveItem({ ...item, snapshot: { ...baseline, images: [{ id: image, name: 'a.png', width: 1, height: 1 }] } })
+    fetched()
+    await syncing
+    expect(store.items()[0]!.snapshot?.images.map(({ id }) => id)).toEqual([image])
   })
   it('counts comments made since the text a held task keeps as yet to be seen, when that is its first read of them', () => {
     const held: SourceUpdateTarget = { kind: 'task', id: 'held' }
@@ -313,6 +333,46 @@ describe('watched issue updates', () => {
       await syncing
       await updates.refresh(held)
       expect(seen()).toEqual(since.map(({ id }) => id))
+    })
+    it('reads them where the issue was known here but never read', async () => {
+      // As another chat being prepared on it leaves it, and with the approved text's own place in the comments.
+      owners.push({ target: other, source: itsSource, snapshot: null, active: false, conversationId: null, sendBlocker: null })
+      updates.changed()
+      owners.push(approved({ commentState: { comments: [], checkpoint: { createdAt: kept, ids: [] } } }))
+      updates.changed()
+      await updates.refresh(held)
+      expect(seen()).toEqual(since.map(({ id }) => id))
+    })
+    it('reads them where the first read of the issue failed, or was another chat\'s', async () => {
+      owners.push({ target: other, source: itsSource, snapshot: null, active: true, conversationId: 'chat', sendBlocker: null })
+      failPage = true
+      await updates.refresh(other)
+      failPage = false
+      owners.push(approved({ commentState: { comments: [], checkpoint: { createdAt: kept, ids: [] } } }))
+      updates.changed()
+      updates.initial(other, itsSource, snapshot)
+      now += 60_000
+      await updates.refresh(held)
+      expect(seen()).toEqual(since.map(({ id }) => id))
+    })
+    it('does not say it has read them all while some are still to come', async () => {
+      owners.push({ target: other, source: itsSource, snapshot, active: true, conversationId: 'chat', sendBlocker: null })
+      await updates.refresh(other)
+      now += 5_000
+      owners.push(approved({ commentState: { comments: [], checkpoint: { createdAt: kept, ids: [] } } }))
+      updates.changed()
+      expect(updates.pending(held, kept).synced).toBe(false)
+      // Asked for right after the other chat's read, it is read all the same.
+      await updates.refresh(held)
+      expect(updates.pending(held, kept)).toMatchObject({ synced: true })
+      expect(seen()).toHaveLength(45)
+      comments.push(...Array.from({ length: 1_100 }, (_, at) => comment(`more${at}`, kept + 5_000 + at)))
+      now += 60_000
+      await updates.refresh(held)
+      expect(updates.pending(held, kept).synced).toBe(false)
+      await updates.refresh(held)
+      expect(updates.pending(held, kept).synced).toBe(true)
+      expect(seen()).toHaveLength(1_145)
     })
     it('reads them after a quit during the first read', async () => {
       owners.push(approved())

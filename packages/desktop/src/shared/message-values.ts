@@ -3490,6 +3490,7 @@ export interface MessageValues {
   "BrowserPanel.noPagesInThisChat": NoValues
   "BrowserPanel.noTabsOpenYet": NoValues
   "BrowserPanel.permissionRefusedSinceShared": NoValues
+  "BrowserPanel.pageCrashed": NoValues
   "BrowserSidePanel.browser": NoValues
   "BrowserSidePanel.restore": NoValues
   "BrowserSidePanel.maximize": NoValues

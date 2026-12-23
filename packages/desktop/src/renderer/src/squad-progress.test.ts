@@ -65,6 +65,12 @@ describe('a squad run at a glance', () => {
     expect(membersWider({ ...wider, state: 'review' })).toEqual([])
     expect(membersWider(run)).toEqual([])
   })
+  it('names a leader and readers that work in more than the team does', () => {
+    const [lead, dev, reader] = squad.members
+    const trae = { ...run, squad: { ...squad, members: [{ ...lead!, agent: 'trae' as const }, dev!, { ...reader!, agent: 'trae' as const }] } }
+    expect(membersWider(trae).map(({ member, mode }) => [member.name, mode])).toEqual([['队长', 'acceptEdits'], ['审查', 'acceptEdits']])
+    expect(membersWider({ ...trae, permissionMode: 'bypass', allowBypass: true })).toEqual([])
+  })
   it('puts what goes on first, then what ended, the latest first', () => {
     const { open, ended } = orderedWorks(run.works)
     expect(open.map((each) => each.id)).toEqual([id(31), id(32)])

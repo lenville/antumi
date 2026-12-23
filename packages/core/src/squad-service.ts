@@ -1,6 +1,6 @@
 import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, mostAskingMode, squadReaderMode, agentBypassMode, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
+import { agentDescriptor, mostAskingMode, squadReaderMode, squadReaderRunMode, agentBypassMode, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { backgroundWork } from './background-work'
 import type { ConversationService } from './conversation-service'
 import { midTurn } from './delegation-delivery-service'
@@ -20,11 +20,11 @@ type Member = Squad['members'][number]
 const manualMembers = (run: SquadRun) => run.manualMemberIds ?? run.works.filter((work) => work.conversationId).map((work) => work.memberId)
 const providerOf = (member: Member) => member.modelProvider ?? member.profile?.modelProvider ?? undefined
 // What a work starts in: a developer's settled mode (memberModes), or a reader's one switched by hand
-// in this run; else the run's, read-only work no wider (squadReaderMode). A developer reading keeps the
+// in this run; else the run's, read-only work no wider (squadReaderRunMode). A developer reading keeps the
 // reader's mode.
 const squadWorkMode = (run: SquadRun, member: Member | undefined, capability = member?.capability): ChatPermissionMode => {
   const own = member && (capability === 'develop' || member.capability === 'readOnly') ? run.memberModes?.[member.id] : undefined
-  return own ?? (capability === 'readOnly' && member ? squadReaderMode(member.agent, run.permissionMode, run.allowBypass) : run.permissionMode)
+  return own ?? (capability === 'readOnly' && member ? squadReaderRunMode(member.agent, run.permissionMode, run.allowBypass) : run.permissionMode)
 }
 
 type SquadRunPolicy = {
@@ -463,7 +463,9 @@ export class SquadService {
       // One whose agent has nothing that narrow goes as far down as it can rather than hold up the
       // others: the work is under way, and the panel says who that is (membersWider).
       const { modes: memberModes } = await this.developModes(run.squad, mode, allowBypass, kept)
-      const updated = this.store.patchRun(id, { permissionMode: mode, allowBypass, memberModes })
+      const updated = this.store.patchRun(id, { permissionMode: mode, allowBypass, memberModes,
+        // The user's own choice only while it is what the member works in.
+        ...(run.manualMemberIds ? { manualMemberIds: run.manualMemberIds.filter((each) => kept[each]) } : {}) })
       for (const work of run.works.filter((each) => each.conversationId && squadWorkActive(each))) {
         const member = run.squad.members.find((entry) => entry.id === work.memberId)
         const next = squadWorkMode(updated, member, work.capability)
@@ -475,7 +477,7 @@ export class SquadService {
       const leader = run.squad.members.find((member) => member.id === run.squad.leaderId)
       // A leader that refuses takes the mode when it next goes on (leaderOptions).
       if (leader && run.leaderConversationId) {
-        const next = squadReaderMode(leader.agent, mode, allowBypass)
+        const next = squadReaderRunMode(leader.agent, mode, allowBypass)
         await this.chats.followSquadMode(run.leaderConversationId, next, allowBypass && next === agentBypassMode(leader.agent)).catch((error: unknown) => console.error('[antumi-core] switching squad leader mode failed', error))
       }
       // Told once its members have switched, so the panel never shows one lagging that merely acks.
@@ -592,7 +594,7 @@ export class SquadService {
   // Resume from the run's snapshot, even if the task was started with a different model.
   private leaderOptions(run: SquadRun) {
     const leader = run.squad.members.find((member) => member.id === run.squad.leaderId)
-    return leader && { model: leader.model, effort: leader.effort, permissionMode: squadReaderMode(leader.agent, run.permissionMode, run.allowBypass), allowBypass: run.allowBypass }
+    return leader && { model: leader.model, effort: leader.effort, permissionMode: squadReaderRunMode(leader.agent, run.permissionMode, run.allowBypass), allowBypass: run.allowBypass }
   }
 
   async resume(taskId: string, reason: 'user' | 'recovery' = 'user'): Promise<Task> {

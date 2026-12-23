@@ -42,6 +42,9 @@ export const SourceSnapshot = z.object({
   // How many of the issue's images could not be stored, which the text's last line then says; absent
   // from one kept before this was counted.
   lostImages: z.number().int().nonnegative().optional(),
+  // Of an issue whose text fills markdown or more: a digest of all it says, which markdown may have
+  // had to cut. Absent from one kept before this was.
+  textDigest: z.string().max(64).optional(),
   commentState: SourceCommentState.optional(),
   // The issue's own images, stored by core; untrusted like the text.
   images: z.array(TaskImage).default([])

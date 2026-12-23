@@ -3706,7 +3706,8 @@
     "escToReturnToAppShiftEscTo": "Esc 回到应用 · Shift+Esc 发给页面",
     "noPagesInThisChat": "这个会话还没有打开网页。",
     "noTabsOpenYet": "还没有打开标签页。",
-    "permissionRefusedSinceShared": "这个标签页共享过给 Agent，网页请求的摄像头、定位等权限会自动拒绝。需要时请在新标签页里打开"
+    "permissionRefusedSinceShared": "这个标签页共享过给 Agent，网页请求的摄像头、定位等权限会自动拒绝。需要时请在新标签页里打开",
+    "pageCrashed": "这个网页已停止：它崩溃了，或者占用了过多资源。刷新可以重新打开"
   },
   "BrowserSidePanel": {
     "browser": "浏览器",

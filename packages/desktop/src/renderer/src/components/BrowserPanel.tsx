@@ -69,6 +69,7 @@ export function BrowserTabStrip({ scope, tabs, selectedId }: BrowserPanelTabs) {
 
 // What is happening on the tab, in a word, for the line under the page.
 function tabState(tab: BrowserTab, focused: boolean): string {
+  if (tab.crashed) return t('BrowserPanel.pageCrashed')
   if (tab.debugging) return t('BrowserActions.debugging')
   if (tab.userDriving) return t('BrowserPanel.youAreInControl')
   if (tab.agentActing) return t('BrowserPanel.agentIsInControl')

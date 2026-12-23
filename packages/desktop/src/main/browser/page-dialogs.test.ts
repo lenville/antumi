@@ -1,20 +1,21 @@
 import { EventEmitter } from 'node:events'
 import type { WebContents } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
-import { type AnswerDialog, takePageDialogs, TabDialogs, type TabDialogState } from './page-dialogs'
+import { type AnswerDialog, type PageDialog, takePageDialogs, TabDialogs, type TabDialogState } from './page-dialogs'
 
 const never = new AbortController().signal
 const confirm = { kind: 'confirm', site: 'shop.example', text: 'Delete it?' } as const
 
 describe('page dialogs', () => {
-  function page(answer: AnswerDialog) {
+  function page(answer: AnswerDialog, refused?: (dialog: PageDialog) => void) {
     const contents = new EventEmitter()
     const electrons = vi.fn()
     contents.on('-run-dialog', electrons)
-    takePageDialogs(contents as unknown as WebContents, answer)
-    const raise = (dialogType: string, messageText: string, origin: string | null = 'https://shop.example') => {
+    takePageDialogs(contents as unknown as WebContents, answer, refused)
+    type Above = { origin: string; parent: Above | null }
+    const raise = (dialogType: string, messageText: string, origin: string | null = 'https://shop.example', parent: Above | null = null) => {
       const reply = vi.fn()
-      const frame = { origin, processId: 1, routingId: 1, detached: false, gone: false, isDestroyed: () => frame.gone }
+      const frame = { origin, parent, processId: 1, routingId: 1, detached: false, gone: false, isDestroyed: () => frame.gone }
       contents.emit('-run-dialog', { frame: origin === null ? null : frame, dialogType, messageText }, reply)
       return Object.assign(reply, { frame })
     }
@@ -28,6 +29,35 @@ describe('page dialogs', () => {
     await expect.poll(() => replies.map((reply) => reply.mock.calls)).toEqual([[[true, '']], [[false, '']], [[false, '']]])
     expect(electrons).not.toHaveBeenCalled()
     expect(seen).toEqual([confirm, { kind: 'alert', site: '', text: 'x'.repeat(2000) }])
+  })
+
+  it('answers another site\'s frame no there and then, as it may be gone before anyone does', () => {
+    const answer = vi.fn(() => true)
+    const refused = vi.fn()
+    const { raise } = page(answer, refused)
+    const top = { origin: 'https://shop.example', parent: null }
+    const replies = [
+      raise('alert', 'ad', 'https://ad.example', top),
+      raise('confirm', 'sandboxed', 'null', { origin: 'null', parent: null }),
+      raise('alert', 'inside an ad', 'https://shop.example', { origin: 'https://ad.example', parent: top })
+    ]
+    for (const reply of replies) expect(reply.mock.calls).toEqual([[false, '']])
+    expect(refused.mock.calls).toEqual([
+      [{ kind: 'alert', site: 'ad.example', text: 'ad' }], [{ kind: 'confirm', site: '', text: 'sandboxed' }], [{ kind: 'alert', site: 'shop.example', text: 'inside an ad' }]])
+    expect(answer).not.toHaveBeenCalled()
+  })
+
+  it('asks for a frame of the page\'s own site', async () => {
+    const { raise } = page(() => true)
+    const reply = raise('confirm', 'Delete it?', 'https://shop.example', { origin: 'https://shop.example', parent: null })
+    await expect.poll(() => reply.mock.calls).toEqual([[true, '']])
+  })
+
+  it('answers no there and then when they are called off', () => {
+    const { contents, raise } = page(() => new Promise(() => {}))
+    const reply = raise('confirm', '1')
+    contents.emit('-cancel-dialogs')
+    expect(reply.mock.calls).toEqual([[false, '']])
   })
 
   it('never answers a frame that is gone, which would take the app down', async () => {
