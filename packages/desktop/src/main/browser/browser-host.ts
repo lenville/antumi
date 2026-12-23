@@ -626,13 +626,13 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       void applyDevice(contents, viewport).catch(() => {})
       contents.once('did-start-navigation', () => { if (contents.debugger.isAttached()) void applyViewport(contents, viewport, viewport).catch(() => {}) })
     }
-    // Has a crashed page back, answering why a step in its history did not get there. Asked again
-    // before it is back, the later try counts, and the earlier one answers as that does, unless it
-    // was for an address of its own.
     const resendsForm = () => {
       const { navigationHistory } = contents
       return mayResendForm(navigationHistory.getEntryAtIndex(navigationHistory.getActiveIndex())?.pageState)
     }
+    // Has a crashed page back, answering why a step in its history did not get there. Asked again
+    // before it is back, the later try counts, and the earlier one answers as that does, unless it
+    // was for an address of its own.
     let tries = 0
     let latest: Promise<string | null> = Promise.resolve(null)
     // The latest while it waits on its site, and since when.
