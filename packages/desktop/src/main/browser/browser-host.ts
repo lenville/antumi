@@ -494,6 +494,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let address = made ? '' : 'about:blank'
     // Whether its page is on its way to another; one opened by a page is before it is ours.
     let leaving = contents.isLoading()
+    // Whether the last to come has not crashed since: isCrashed() says so as soon as another is asked for.
+    let alive = true
     const capture = new BrowserCapture(() => tab.page)
     let restoring: Promise<void> | null = null
     // Whether Playwright ever had its page.
@@ -639,11 +641,15 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let asking: { step: 'back' | 'forward' | 'reload'; since: number } | null = null
     // The latest until it is done; forAddress: it makes way for an address.
     let underway: { attempt: Promise<string | null>; forAddress: boolean } | null = null
+    // The entry the latest is for, until its navigation is under way and Chromium counts from there.
+    let heading: number | null = null
     const revive = (wanted: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
       if (!tab.crashed) return Promise.resolve(null)
       const { navigationHistory } = contents
+      const from = heading ?? navigationHistory.getActiveIndex()
+      const to = from + (wanted === 'back' ? -1 : wanted === 'forward' ? 1 : 0)
       // With nowhere to step to, the page there was is what comes back.
-      const nowhere = (wanted === 'back' && !navigationHistory.canGoBack()) || (wanted === 'forward' && !navigationHistory.canGoForward())
+      const nowhere = to !== from && (to < 0 || to >= navigationHistory.length())
       const step = nowhere ? 'reload' : wanted
       // To load again what was only just asked for is that load. After that it is asked for again,
       // as its site may answer now, but not where that might send a form twice. A step in the
@@ -653,13 +659,33 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // any need to for a step that leads nowhere.
       if (step === 'reload' && underway && (underway.forAddress || nowhere)) return underway.attempt
       asking = step === null ? null : { step, since: Date.now() }
+      heading = step === null ? null : nowhere ? from : to
       const attempt = reviveOnce(step, ++tries)
       latest = attempt
       const mine = { attempt, forAddress: step === null }
       underway = mine
-      const ended = () => { if (underway === mine) underway = null }
+      const ended = () => { if (underway === mine) underway = heading = null }
       attempt.then(ended, ended)
       return attempt
+    }
+    // Sets a crashed tab on its way to the entry it is heading for; null where that page is there.
+    const goTo = (step: 'back' | 'forward' | 'reload') => {
+      const { navigationHistory } = contents
+      // Chromium takes a reload soon after another for the same one, and asks nothing; and a step
+      // back to the page that crashed, while another is on its way, only calls that one off.
+      contents.stop()
+      const active = navigationHistory.getActiveIndex()
+      const target = Math.min(heading ?? active, navigationHistory.length() - 1)
+      heading = null
+      const stays = step === 'reload' || target === active
+      // An earlier try has had it back already, and only Playwright is still to reach it: loaded
+      // again, it might send a form a second time.
+      if (step !== 'reload' && stays && alive) return null
+      const next = nextPage()
+      loadAtSize()
+      if (stays) reloadCrashed(contents)
+      else navigationHistory.goToIndex(target)
+      return next
     }
     const reviveOnce = async (step: 'back' | 'forward' | 'reload' | null, turn: number): Promise<string | null> => {
       // Playwright's own word that the page has gone is not the tab's end.
@@ -667,17 +693,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // Being connected again for an earlier try: that goes on, and has whatever comes now.
       if (!restoring) await unlink()
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
-      const { navigationHistory } = contents
-      const target = navigationHistory.getActiveIndex() + (step === 'back' ? -1 : step === 'forward' ? 1 : 0)
-      // Chromium takes a reload soon after another for the same one, and asks nothing; and a step
-      // back to the page that crashed, while another is on its way, only calls that one off.
-      if (step !== null) contents.stop()
-      const next = step === null ? null : nextPage()
-      if (step !== null) {
-        loadAtSize()
-        if (step === 'reload' || navigationHistory.getActiveIndex() === target) reloadCrashed(contents)
-        else navigationHistory.goToIndex(target)
-      }
+      // One asked for meanwhile may be on its way already, and is not to be called off.
+      else if (turn !== tries) return latest
+      const next = step === null ? null : goTo(step)
       const failure = await next?.failure ?? null
       if (turn === tries) asking = null
       const nothing = failure === NO_PAGE && !next?.came()
@@ -754,6 +772,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     slot.rest(view)
     contents.on('render-process-gone', (_event, { reason }) => {
       if (reason === 'clean-exit' || !views.has(tab.id)) return
+      alive = false
       // One Playwright never had has nothing to come back to.
       if (!had) { void close(); return }
       dropRestore?.()
@@ -828,7 +847,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       tabDialogs.moved(tab.id, !touched.delete(tab.id))
       registry.moved(tab)
     }
-    contents.on('did-navigate', (_event, url) => arrived(url))
+    contents.on('did-navigate', (_event, url) => { alive = true; arrived(url) })
     // An error page is another page too, and told of only here. One called off leaves the page there was.
     contents.on('did-fail-load', (_event, code, _description, url, isMainFrame) => { if (isMainFrame && code !== ERR_ABORTED) arrived(url) })
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
