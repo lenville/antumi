@@ -122,6 +122,7 @@ export const startContent = (task: Pick<Task, 'title' | 'details' | 'images' | '
     (task.sourceSnapshot?.commentState?.comments ?? []).map((comment) => [comment.id, comment.updatedAt, comment.markdown, (comment.images ?? []).map((image) => image.id)]),
     task.repos.map((repo) => [repo.path, repo.startRef ?? null, repo.reference ?? false]), task.dependsOn,
     [task.agent, task.profileId ?? null, task.launch?.model ?? null, task.launch?.effort ?? null, task.launch?.modelProvider ?? null, task.launch?.permissionMode ?? null], ...(task.squadId ? [task.squadId] : [])])
+const REPLIES_TOO_MANY = '事项上的回复太多，一次交不完，请接手任务后自己处理'
 export const CHANGED_SINCE_SEEN = '任务内容或事项评论和你查看时不一样了，请重新查看'
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -840,7 +841,7 @@ export class SourceFixService {
           return
         }
         wait = error instanceof Rejection && REOPEN_WAITS.has(error.reason)
-        failure = error instanceof Error ? error.message : String(error)
+        failure = (error instanceof Error ? error.message : String(error)).slice(0, 500)
       }
     }
     const current = this.live(record.id)
@@ -877,6 +878,7 @@ export class SourceFixService {
     if (record.awaitsReply) {
       const pending = record.reply ? this.deps.questions?.pendingReply(record.reply.question) : null
       if (!pending) return { step: 'start', kind: 'reply', revision: null, pending: '正在读取事项上的回复' }
+      if (!fitsOneSend(pending.shown)) return { step: 'start', kind: 'reply', revision: null, pending: REPLIES_TOO_MANY }
       return this.issue(id, replyKey(record.reply!.question, pending.comments), { step: 'start', kind: 'reply', comments: pending.shown })
     }
     const step = record.reopen
@@ -979,6 +981,7 @@ export class SourceFixService {
   private approveReply(record: FixRecord, revision?: string): void {
     const pending = record.reply ? this.deps.questions?.pendingReply(record.reply.question) : null
     if (!record.reply || !pending || revision !== replyKey(record.reply.question, pending.comments)) throw new Rejection('source-fix-changed', CHANGED_SINCE_SEEN)
+    if (!fitsOneSend(pending.shown)) throw new Rejection('source-comments-too-many', REPLIES_TOO_MANY)
     this.update(record, { approval: undefined, reply: { question: record.reply.question, comments: pending.comments }, message: REPLY_GOING_ON })
     this.event(record.id, SOURCE_RUN_EVENT.userApproved, { stage: 'execution', step: 'start' })
     void this.tick()

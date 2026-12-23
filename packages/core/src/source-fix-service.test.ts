@@ -1059,6 +1059,16 @@ describe('asking on the issue', () => {
     expect(store.get(id)?.reply).toBeUndefined()
   })
 
+  it('offers no go-ahead for replies too long to hand over at once', async () => {
+    await asks()
+    service = new SourceFixService(store, { ...testDependencies(), questions: loop() })
+    for (let at = 0; at < 200; at++) issueComments.push(reply(`c-${at}`, { markdown: 'x'.repeat(49_000), sequence: 2 }))
+    await settle()
+    const view = await service.approvalView(id)
+    expect(view).toMatchObject({ kind: 'reply', revision: null, pending: expect.stringContaining('太多') })
+    expect(delivered).toEqual([])
+  })
+
   it('asks again for a reply edited after the user let it go', async () => {
     await asks()
     service = new SourceFixService(store, { ...testDependencies(), questions: loop() })

@@ -351,10 +351,11 @@ export class SourceUpdates {
       if (receipt && (receipt.state !== delivery.state || error !== delivery.error)) this.store.saveDelivery({ ...delivery, state: receipt.state, error })
     }
   }
+  // A read that failed on the old connection does not hold up the first on the new one.
   connectionsChanged(): void {
     for (const item of this.store.items()) {
       const connection = this.sources.updateConnection(item.source)
-      if (connection && (!item.binding || item.binding === connection.binding)) this.store.saveItem({ ...item, blocked: false, retryAt: 0 })
+      if (connection && (!item.binding || item.binding === connection.binding)) this.store.saveItem({ ...item, blocked: false, retryAt: 0, ...(item.problem ? { attemptedAt: 0 } : {}) })
     }
     this.changed()
     if (!this.started) return
@@ -379,9 +380,10 @@ export class SourceUpdates {
     this.hooks.changed(summaries)
   }
 
-  async refresh(target: SourceUpdateTarget): Promise<SourceUpdateSummary> { return this.refreshOwner(this.owner(target)) }
+  // asked: by the user, whom a slow read just ended does not hold up.
+  async refresh(target: SourceUpdateTarget, asked = false): Promise<SourceUpdateSummary> { return this.refreshOwner(this.owner(target), asked) }
   // For an owner just read; what it answers after a wait is read afresh.
-  private async refreshOwner(owner: SourceUpdateOwner): Promise<SourceUpdateSummary> {
+  private async refreshOwner(owner: SourceUpdateOwner, asked = false): Promise<SourceUpdateSummary> {
     const target = owner.target
     const { item } = this.records(owner)
     const connection = this.sources.updateConnection(owner.source)
@@ -391,7 +393,7 @@ export class SourceUpdates {
     const running = this.inFlight.get(item.id)
     if (running) { await running; return this.summary(target) }
     // One to be read again from earlier (attemptedAt 0) is not held up.
-    if (item.attemptedAt && this.now() - Math.max(item.attemptedAt, this.readAt.get(item.id) ?? 0) < READ_INTERVAL_MS && item.continuation === null) return this.summaryOf(owner)
+    if (item.attemptedAt && this.now() - Math.max(item.attemptedAt, asked ? 0 : this.readAt.get(item.id) ?? 0) < READ_INTERVAL_MS && item.continuation === null) return this.summaryOf(owner)
     const operation = this.limited(`${owner.source.provider}/${owner.source.instance}`, () => this.sync(this.store.item(item.id) ?? item, connection)).finally(() => {
       this.inFlight.delete(item.id)
       this.readAt.set(item.id, this.now())

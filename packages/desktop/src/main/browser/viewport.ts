@@ -11,7 +11,8 @@ export function deviceOf(viewport: BrowserViewport | null): DeviceClass {
   return viewport.width < 600 ? 'phone' : viewport.width < 1024 ? 'tablet' : 'desktop'
 }
 
-// The device part alone: safe on a page that has crashed, for its next load to come as to that device.
+// The device part alone. On a page that has crashed it is safe, and is what its next load asks the
+// site as; the page itself learns of it only from applyViewport.
 export async function applyDevice(webContents: WebContents, viewport: BrowserViewport | null): Promise<void> {
   const debug = webContents.debugger
   const device = deviceOf(viewport)

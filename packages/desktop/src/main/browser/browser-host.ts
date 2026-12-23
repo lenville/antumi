@@ -35,8 +35,8 @@ type MadePage = { contents: WebContents; url: string }
 // How long a tab whose answer was no page waits for what it was instead.
 const NO_PAGE_MS = 1_000
 const RETITLE_MS = 100
-// Chromium's code for a load given up (net::ERR_ABORTED).
-const ABORTED = -3
+// What is said of a load that brought no page.
+const NO_PAGE = 'net::ERR_ABORTED'
 const PAGE_CRASHED = '页面已停止（崩溃或占用过多资源），重新加载或打开别的网页后再继续'
 // Chromium's code for a navigation called off, which leaves the page as it was.
 const ERR_ABORTED = -3
@@ -484,25 +484,28 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let restoring: Promise<void> | null = null
     // Whether Playwright ever had its page.
     let had = !made
-    // The page was loaded without the device it is held to, and is to be loaded again for it.
-    let otherDevice = false
+    // The size the page on its way was asked for at, where it is one that may be asked for again.
+    let askedAt: { viewport: BrowserViewport | null } | null = null
     const restore = (timeout?: number) => {
       if (restoring) return restoring
       restoring = (async () => {
         if (!views.has(tab.id) || contents.isDestroyed()) return
         const resumed = await connect(timeout)
         if (!views.has(tab.id)) { await unlink(); return }
-        // A size chosen before there was a page to hold to it. Not loaded again for its device: that
-        // would send the form a second time.
-        // Again if another was chosen meanwhile.
-        let held: BrowserViewport | null = null
+        // A size chosen before there was a page to hold to it, again if another was chosen meanwhile.
+        // One that came as another device is loaded again, but not a form's answer in its new tab:
+        // that would send the form a second time.
+        let cameAt = askedAt ? askedAt.viewport : tab.viewport
+        // undefined for one not held to anything yet, though it is to be, or was.
+        let held: BrowserViewport | null | undefined = tab.viewport || cameAt ? undefined : null
         while (tab.toCome && tab.viewport !== held) {
-          held = tab.viewport
-          const previous = otherDevice ? null : held
-          otherDevice = false
-          await applyViewport(contents, held, previous).catch(async (error: unknown) => { await unlink(); throw error })
+          const next: BrowserViewport | null = tab.viewport
+          held = next
+          await applyViewport(contents, next, had ? cameAt : next).catch(async (error: unknown) => { await unlink(); throw error })
+          cameAt = next
           if (!views.has(tab.id)) { await unlink(); return }
         }
+        askedAt = null
         if (contents.isCrashed()) {
           await unlink()
           registry.crash(tab)
@@ -545,31 +548,41 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         const done = (said: string | null) => {
           clearTimeout(late)
           contents.off('did-fail-load', failed)
+          contents.off('did-stop-loading', stopped)
           resolve(said)
         }
+        // Given up for another, which is waited for in its place; or the answer was a file, or
+        // nothing at all, and no page comes of it.
+        const stopped = () => { setTimeout(() => { if (contents.isDestroyed() || !contents.isLoadingMainFrame()) done(NO_PAGE) }, 100) }
         const failed = (_event: unknown, code: number, description: string, url: string, isMainFrame: boolean) => {
           if (!isMainFrame) return
-          if (code !== ABORTED) { done(`net::${description} at ${url}`); return }
-          // Given up for another, which is waited for in its place; or for a file, and there is none.
-          setTimeout(() => { if (contents.isDestroyed() || !contents.isLoadingMainFrame()) done(`net::ERR_ABORTED at ${url}`) }, 100)
+          if (code === ERR_ABORTED) stopped()
+          else done(`net::${description} at ${url}`)
         }
         const late = setTimeout(() => done('网站没有回应'), NAVIGATION_TIMEOUT_MS)
         contents.once('did-navigate', () => { came = true; done(null) })
         contents.on('did-fail-load', failed)
+        contents.on('did-stop-loading', stopped)
         contents.once('destroyed', () => done(null))
       })
       return { failure, came: () => came }
     }
-    // The device a crashed page is held to, before it loads: a site is asked once, as that device.
-    const asItsDevice = () => {
-      if (deviceOf(tab.viewport) === 'desktop') return
+    // Holds a crashed page to its size as it loads, so the site is asked once, as that device, and
+    // its page finds itself at that size: the device first, for what is asked, and all of it once
+    // the load has begun, when there is a page again for it to reach.
+    const loadAtSize = () => {
+      const { viewport } = tab
+      askedAt = { viewport: null }
+      if (!viewport) return
       try {
         if (!contents.debugger.isAttached()) contents.debugger.attach('1.3')
-        void applyDevice(contents, tab.viewport).catch(() => {})
       } catch {
-        // DevTools has the page.
-        otherDevice = true
+        // Something else has the debugger: it comes as to a desktop, and is loaded again.
+        return
       }
+      askedAt = { viewport }
+      void applyDevice(contents, viewport).catch(() => {})
+      contents.once('did-start-navigation', () => { if (contents.debugger.isAttached()) void applyViewport(contents, viewport, viewport).catch(() => {}) })
     }
     // Has a crashed page back, answering why a step in its history did not get there.
     const revive = async (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
@@ -580,7 +593,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
       const next = step === null ? null : nextPage()
       if (step !== null) {
-        asItsDevice()
+        loadAtSize()
         const { navigationHistory } = contents
         if (step === 'back' && navigationHistory.canGoBack()) navigationHistory.goBack()
         else if (step === 'forward' && navigationHistory.canGoForward()) navigationHistory.goForward()
@@ -588,8 +601,12 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       }
       const failure = await next?.failure ?? null
       if (!views.has(tab.id) || contents.isDestroyed()) throw new HostError('browser-tab-not-found', '标签页已关闭')
-      // Nothing came: there is still no page to have back.
-      if (contents.isCrashed()) { registry.crash(tab); return failure ?? PAGE_CRASHED }
+      // Nothing came: there is still no page to have back, nor one for a size to be left on.
+      if (contents.isCrashed() || (failure === NO_PAGE && !next?.came())) {
+        if (contents.debugger.isAttached()) contents.debugger.detach()
+        registry.crash(tab)
+        return failure ?? PAGE_CRASHED
+      }
       if (contents.isDevToolsOpened()) contents.closeDevTools()
       await restore()
       // One later than it was waited for may have come by now.

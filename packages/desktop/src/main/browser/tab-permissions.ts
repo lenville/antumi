@@ -1,5 +1,5 @@
 import type { Session, WebContents } from 'electron'
-import { pageMayAsk } from './endless-page'
+import { pageLookedUp, pageMayAsk } from './endless-page'
 
 // What a page in a built-in browser tab may have without asking: going full screen and writing to
 // the clipboard, from its top frame. Electron grants every request a session has no handler for,
@@ -115,7 +115,8 @@ function devicesNamed(request: TabPermissionRequest): boolean {
 // window a page opened.
 export function guardTabPermissions(tabSession: Session, isPopup: (contents: WebContents) => boolean, ask: TabPermissionAsk | null = null): void {
   tabSession.setPermissionCheckHandler((contents, permission, _origin, details) => {
-    return pageMayAsk(contents, permission) && tabPermissionAllowed(permission, details?.isMainFrame !== false, contents !== null && isPopup(contents))
+    pageLookedUp(contents)
+    return tabPermissionAllowed(permission, details?.isMainFrame !== false, contents !== null && isPopup(contents))
   })
   tabSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     if (!pageMayAsk(contents, permission)) return callback(false)

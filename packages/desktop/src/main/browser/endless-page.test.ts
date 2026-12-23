@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import type { Rectangle, WebContents } from 'electron'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { charsIn, pageMayAsk, stopEndlessPage } from './endless-page'
+import { charsIn, pageLookedUp, pageMayAsk, stopEndlessPage } from './endless-page'
 
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
@@ -13,7 +13,7 @@ function watched(place?: (bounds: Rectangle) => void) {
   return { contents, stop }
 }
 
-const line = { message: 'a line' }
+const line = { message: 'a line', sourceId: 'http://a/b.js' }
 
 it('stops a page that never lets up, by its titles, its icons, its console or its requests', () => {
   for (const tell of [
@@ -28,11 +28,11 @@ it('stops a page that never lets up, by its titles, its icons, its console or it
 
 it('counts a long message as many', () => {
   const { contents, stop } = watched()
-  for (let at = 0; at < 100; at++) contents.emit('console-message', { message: 'x'.repeat(1_000_000) })
+  for (let at = 0; at < 100; at++) contents.emit('console-message', { message: 'x'.repeat(1_000_000), sourceId: '' })
   expect(stop).not.toHaveBeenCalled()
-  for (let at = 0; at < 100; at++) contents.emit('console-message', { message: 'x'.repeat(1_000_000) })
+  for (let at = 0; at < 100; at++) contents.emit('console-message', { message: 'x'.repeat(1_000_000), sourceId: '' })
   expect(stop).toHaveBeenCalledTimes(1)
-  expect(charsIn({ args: [{ value: 'four' }, { value: { deep: 'five.' } }], at: 1, none: null })).toBe(11)
+  expect(charsIn({ args: [{ value: 'four' }, { value: { deep: 'five.' } }], at: 1, none: null })).toBe(35)
 })
 
 it('leaves one alone that says a lot at once, or a lot for long', () => {
@@ -49,10 +49,12 @@ it('leaves one alone that says a lot at once, or a lot for long', () => {
 
 it('counts all of a message, however many parts come first or how deep it is', () => {
   const headers = { ...Object.fromEntries(Array.from({ length: 2000 }, (_, at) => [`a${at}`, '1'])), zz: 'x'.repeat(1_000_000) }
-  expect(charsIn({ request: { headers } })).toBe(1_002_000)
+  expect(charsIn({ request: { headers } })).toBe(1_010_906)
   let deep: unknown = 'x'.repeat(1000)
   for (let at = 0; at < 40; at++) deep = { parent: deep }
-  expect(charsIn(deep)).toBe(1000)
+  expect(charsIn(deep)).toBe(1000 + 40 * 'parent'.length)
+  expect(charsIn({ ['x'.repeat(1_000_000)]: '1' })).toBe(1_000_001)
+  expect(charsIn(['a', ['b']])).toBe(2)
 })
 
 it('leaves a page alone that gets a lot over a WebSocket', () => {
@@ -72,7 +74,12 @@ it('lets a page place its window, not keep moving it, and leaves it where it las
   vi.advanceTimersByTime(1000)
   expect(place.mock.calls).toEqual([[{ x: 69, y: 0, width: 400, height: 400 }]])
   expect(move(1)).toBe(true)
-  for (let at = 0; at < 250; at++) move(at)
+  for (let second = 0; second < 20; second++) {
+    for (let at = 0; at < 240; at++) move(at)
+    vi.advanceTimersByTime(1000)
+  }
+  expect(stop).not.toHaveBeenCalled()
+  for (let at = 0; at < 285; at++) move(at)
   expect(stop).toHaveBeenCalledTimes(1)
 })
 
@@ -83,7 +90,10 @@ it('lets a page write to the clipboard a few times a second', () => {
   expect(asks('geolocation')).toBe(true)
   vi.advanceTimersByTime(1000)
   expect(asks('clipboard-sanitized-write')).toBe(true)
+  for (let at = 0; at < 30; at++) pageLookedUp(contents as unknown as WebContents)
+  vi.advanceTimersByTime(1000)
+  expect(Array.from({ length: 10 }, () => asks('clipboard-sanitized-write')).every(Boolean)).toBe(true)
   for (let at = 0; at < 250; at++) asks('clipboard-sanitized-write')
   expect(stop).toHaveBeenCalledTimes(1)
-  expect(pageMayAsk(null, 'geolocation')).toBe(true)
+  pageLookedUp(null)
 })

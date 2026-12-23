@@ -11,24 +11,29 @@ const CHARS_PER_MESSAGE = 3_000
 const CHARS_PER_FRAME = 20_000
 // Moving or sizing its window, or writing to the clipboard, costs the app more than any message.
 // So many in a second are done as they come. Of the rest, a window goes where it was last asked to
-// every so often, which does for an animation, and the clipboard is left alone.
+// every so often, and the clipboard is left alone. An animation asks no more often than the screen
+// is drawn, for its place and its size each; more than that is a loop, to be stopped at once.
 const COSTLY = 200
+const PUT_OFF = 10
+const PUT_OFF_EACH_SECOND = 250
+const LOOPING = 2_000
 const PLACED_EACH_SECOND = 10
 const PLACED_EVERY_MS = 50
 const COPIED_EACH_SECOND = 10
 
-type Asked = (permission: string) => boolean
+type Asked = (permission: string | null) => boolean
 const askers = new WeakMap<WebContents, Asked>()
 
-// How many characters a message carries, down to its last part: whatever was left uncounted is
-// where a page would put them.
+// How many characters a message carries, down to its last part and the names of its parts (a page
+// names its own headers): whatever was left uncounted is where a page would put them.
 export function charsIn(value: unknown): number {
   const parts: unknown[] = [value]
   let sum = 0
   while (parts.length > 0) {
     const part = parts.pop()
     if (typeof part === 'string') sum += part.length
-    else if (typeof part === 'object' && part !== null) for (const each of Object.values(part)) parts.push(each)
+    else if (Array.isArray(part)) for (const each of part) parts.push(each)
+    else if (typeof part === 'object' && part !== null) for (const [name, each] of Object.entries(part)) { sum += name.length; parts.push(each) }
     else sum++
   }
   return sum
@@ -74,15 +79,16 @@ export function stopEndlessPage(contents: WebContents, stop: () => void, place?:
   })
   contents.on('page-title-updated', () => heard(1))
   contents.on('page-favicon-updated', (_event, icons) => heard(weigh(charsIn(icons))))
-  contents.on('console-message', ({ message }) => heard(weigh(message.length)))
+  contents.on('console-message', ({ message, sourceId }) => heard(weigh(message.length + sourceId.length)))
   contents.debugger.on('message', (_event, method, params: unknown) => {
     debugged(isWebSocketFrame(method) ? 1 + charsIn(params) / CHARS_PER_FRAME : weigh(charsIn(params)))
   })
   const placed = eachSecond(PLACED_EACH_SECOND)
+  const animated = eachSecond(PUT_OFF_EACH_SECOND)
   let last: Rectangle | null = null
   contents.on('content-bounds-updated', (event, bounds) => {
-    heard(COSTLY)
-    if (placed()) { last = null; return }
+    if (placed()) { heard(COSTLY); last = null; return }
+    heard(animated() ? PUT_OFF : LOOPING)
     event.preventDefault()
     if (!last && place) setTimeout(() => { if (last && !contents.isDestroyed()) place(last); last = null }, PLACED_EVERY_MS).unref()
     last = bounds
@@ -92,6 +98,10 @@ export function stopEndlessPage(contents: WebContents, stop: () => void, place?:
 export const isWebSocketFrame = (method: string): boolean => method.startsWith('Network.webSocketFrame')
 
 // Something the page asked the app for, which it could ask for without end too: whether it may still.
-export function pageMayAsk(contents: WebContents | null, permission: string): boolean {
-  return (contents && askers.get(contents)?.(permission)) ?? true
+export function pageMayAsk(contents: WebContents, permission: string): boolean {
+  return askers.get(contents)?.(permission) ?? true
+}
+// It only looked up whether it may, which uses up none of what it may do.
+export function pageLookedUp(contents: WebContents | null): void {
+  if (contents) askers.get(contents)?.(null)
 }

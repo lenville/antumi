@@ -1657,7 +1657,7 @@ export function createRpcHandlers(
     },
     'sources.updateSummaries': () => sourceUpdates?.summaries() ?? [],
     'sources.updates': ({ target, before }) => { if (!sourceUpdates) throw new Rejection('source-comments-unavailable'); return sourceUpdates.page(target, before) },
-    'sources.refreshUpdates': ({ target }) => { if (!sourceUpdates) throw new Rejection('source-comments-unavailable'); return sourceUpdates.refresh(target) },
+    'sources.refreshUpdates': ({ target }) => { if (!sourceUpdates) throw new Rejection('source-comments-unavailable'); return sourceUpdates.refresh(target, true) },
     'sources.setWatching': ({ target, watching }) => { if (!sourceUpdates) throw new Rejection('source-comments-unavailable'); return sourceUpdates.watching(target, watching) },
     'sources.markUpdatesSeen': ({ target, through }) => { if (!sourceUpdates) throw new Rejection('source-comments-unavailable'); return sourceUpdates.seen(target, through) },
     'sources.sendUpdates': ({ target, requestId, through }) => {

@@ -383,6 +383,25 @@ describe('after the handover, wired as core runs it', () => {
     expect(fetches).toBe(2)
   })
 
+  it('reads such a source at once when the user asks, or its connection was set right', async () => {
+    await delivered(); await round()
+    const target = { kind: 'task' as const, id: task.id }
+    commentsDown = true; slow = 30_000
+    clock += OBSERVE_INTERVAL_MS
+    await updates.refresh(target)
+    fetches = 0
+    await updates.refresh(target, true)
+    expect(fetches).toBe(1)
+    commentsDown = false; slow = 0
+    updates.connectionsChanged()
+    await updates.refresh(target)
+    expect(fetches).toBe(2)
+    expect(updates.summary(target).problem).toBeNull()
+    updates.connectionsChanged()
+    await updates.refresh(target)
+    expect(fetches).toBe(2)
+  })
+
   it('hands over every comment the user let go, however many', async () => {
     await delivered(); await round()
     issue = { ...issue, status: 'Reopened', statusCategory: 'doing', assignees: [me] }
