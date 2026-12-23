@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { WebContents } from 'electron'
 import { WebSocketServer, WebSocket } from 'ws'
+import { isWebSocketFrame } from './endless-page'
 
 export type TabProxy = {
   // The WebSocket address Playwright connects to (connectOverCDP); the token in its path is known
@@ -42,6 +43,8 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
     browserContextId: 'antumi'
   })
   const onMessage = (_event: unknown, method: string, params: unknown, sessionId?: string) => {
+    // Nothing here reads them, and there may be a great many.
+    if (isWebSocketFrame(method)) return
     send({ method, params, sessionId: sessionId || rootSession })
   }
   debug.on('message', onMessage)

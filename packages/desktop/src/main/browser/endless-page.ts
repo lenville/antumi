@@ -1,4 +1,4 @@
-import type { WebContents } from 'electron'
+import type { Rectangle, WebContents } from 'electron'
 
 // How much a page may tell the app of itself: this many messages a second for as long as it likes,
 // and so many more at once.
@@ -6,32 +6,50 @@ const EACH_SECOND = 5_000
 const AT_ONCE = 40_000
 // A long one is as many messages as it has times this many characters.
 const CHARS_PER_MESSAGE = 3_000
-// Moving or sizing its window costs the app more than any message, and a few in a second do for
-// placing it; the rest are left out.
-const PLACING = 80
+// What comes and goes over a WebSocket is told of too, but goes no further than the app's first look
+// (tab-cdp-proxy): a remote screen or a large file is no harm.
+const CHARS_PER_FRAME = 20_000
+// Moving or sizing its window, or writing to the clipboard, costs the app more than any message.
+// So many in a second are done as they come. Of the rest, a window goes where it was last asked to
+// every so often, which does for an animation, and the clipboard is left alone.
+const COSTLY = 200
 const PLACED_EACH_SECOND = 10
+const PLACED_EVERY_MS = 50
+const COPIED_EACH_SECOND = 10
 
-const heardOf = new WeakMap<WebContents, (weight: number) => void>()
+type Asked = (permission: string) => boolean
+const askers = new WeakMap<WebContents, Asked>()
 
-// How many characters a message carries, near enough: what is deep in it, or beyond the first few
-// hundred parts, is not worth the counting.
+// How many characters a message carries, down to its last part: whatever was left uncounted is
+// where a page would put them.
 export function charsIn(value: unknown): number {
-  let parts = 300
-  const count = (part: unknown, depth: number): number => {
-    if (parts-- <= 0) return 0
-    if (typeof part === 'string') return part.length
-    if (typeof part !== 'object' || part === null || depth === 0) return 0
-    let sum = 0
-    for (const each of Object.values(part)) sum += count(each, depth - 1)
-    return sum
+  const parts: unknown[] = [value]
+  let sum = 0
+  while (parts.length > 0) {
+    const part = parts.pop()
+    if (typeof part === 'string') sum += part.length
+    else if (typeof part === 'object' && part !== null) for (const each of Object.values(part)) parts.push(each)
+    else sum++
   }
-  return count(value, 5)
+  return sum
+}
+
+// Whether there is room for one more in this second.
+function eachSecond(most: number): () => boolean {
+  let count = 0
+  let since = 0
+  return () => {
+    const now = Date.now()
+    if (now - since >= 1000) { since = now; count = 0 }
+    return ++count <= most
+  }
 }
 
 // Stops a page that never stops renaming itself, changing its icon, writing in its console, making
 // requests or moving about. Each is a message to the main process, which has no say in how fast they
 // come: a loop of them fills it up until nothing in Antumi answers, and then takes it down.
-export function stopEndlessPage(contents: WebContents, stop: () => void): void {
+// place: puts the page's window where it last asked, when it asks too often for each to be done.
+export function stopEndlessPage(contents: WebContents, stop: () => void, place?: (bounds: Rectangle) => void): void {
   const limit = () => {
     let level = 0
     let last = Date.now()
@@ -48,22 +66,32 @@ export function stopEndlessPage(contents: WebContents, stop: () => void): void {
   // Apart from what the debugger tells, which has every console line again.
   const heard = limit()
   const debugged = limit()
-  heardOf.set(contents, heard)
+  const copied = eachSecond(COPIED_EACH_SECOND)
+  askers.set(contents, (permission) => {
+    const copying = permission === 'clipboard-sanitized-write'
+    heard(copying ? COSTLY : 1)
+    return !copying || copied()
+  })
   contents.on('page-title-updated', () => heard(1))
   contents.on('page-favicon-updated', (_event, icons) => heard(weigh(charsIn(icons))))
   contents.on('console-message', ({ message }) => heard(weigh(message.length)))
-  contents.debugger.on('message', (_event, _method, params: unknown) => debugged(weigh(charsIn(params))))
-  let placed = 0
-  let since = 0
-  contents.on('content-bounds-updated', (event) => {
-    heard(PLACING)
-    const now = Date.now()
-    if (now - since >= 1000) { since = now; placed = 0 }
-    if (++placed > PLACED_EACH_SECOND) event.preventDefault()
+  contents.debugger.on('message', (_event, method, params: unknown) => {
+    debugged(isWebSocketFrame(method) ? 1 + charsIn(params) / CHARS_PER_FRAME : weigh(charsIn(params)))
+  })
+  const placed = eachSecond(PLACED_EACH_SECOND)
+  let last: Rectangle | null = null
+  contents.on('content-bounds-updated', (event, bounds) => {
+    heard(COSTLY)
+    if (placed()) { last = null; return }
+    event.preventDefault()
+    if (!last && place) setTimeout(() => { if (last && !contents.isDestroyed()) place(last); last = null }, PLACED_EVERY_MS).unref()
+    last = bounds
   })
 }
 
-// Something else the page asked the app for, which it could ask for without end too.
-export function pageAsked(contents: WebContents | null): void {
-  if (contents) heardOf.get(contents)?.(1)
+export const isWebSocketFrame = (method: string): boolean => method.startsWith('Network.webSocketFrame')
+
+// Something the page asked the app for, which it could ask for without end too: whether it may still.
+export function pageMayAsk(contents: WebContents | null, permission: string): boolean {
+  return (contents && askers.get(contents)?.(permission)) ?? true
 }

@@ -48,6 +48,12 @@ export type SendOptions = { intro?: string; images?: (comment: StoredComment) =>
 // What a comment says, as the user saw it: edited since, it is another comment.
 // A dropped batch still in its chat's queue: taken out before anything else of that queue goes.
 const WITHDRAWING = '返工确认已重新发起，正在从队列撤出'
+const DISCONNECTED = '事项来源没有连接或已停用，恢复后会再读'
+const READ_INTERVAL_MS = 10_000
+const MAX_BATCH_BYTES = 8 * 1024 * 1024
+const batchBytes = (comment: SourceComment) => Buffer.byteLength(JSON.stringify(comment), 'utf8')
+// Whether comments the user is to let go can all be shown to them and go to the agent as one message.
+export const fitsOneSend = (comments: readonly SourceComment[]): boolean => comments.length <= 10_000 && comments.reduce((bytes, comment) => bytes + batchBytes(comment), 0) <= MAX_BATCH_BYTES
 export const commentDigest = ({ sequence: _sequence, ...comment }: StoredComment) => createHash('sha256').update(JSON.stringify(comment)).digest('hex').slice(0, 32)
 export type SourceUpdateQuestions = { awaiting(): readonly SourceUpdateTarget[]; synced(targets: readonly SourceUpdateTarget[], startedAt: number): void }
 
@@ -56,6 +62,8 @@ export class SourceUpdates {
   private questionTimer: ReturnType<typeof setInterval> | undefined
   private questions: SourceUpdateQuestions | undefined
   private readonly inFlight = new Map<string, Promise<void>>()
+  // When each item's last read ended: one slow to fail is not read again at once.
+  private readonly readAt = new Map<string, number>()
   private readonly sends = new Map<string, Promise<SourceDelivery>>()
   private readonly continuations = new Map<string, ReturnType<typeof setTimeout>>()
   private running = 0
@@ -223,14 +231,16 @@ export class SourceUpdates {
   }
   summary(target: SourceUpdateTarget): SourceUpdateSummary { return this.summaryOf(this.owner(target)) }
   // The comments a send would hand the target's agent now, by what each says, and whether the issue
-  // was read since `since` (a source that keeps no comments always was), with what kept it from that.
+  // was read since `since` (a source that keeps no comments always was; one not connected never
+  // was, whatever it keeps), with what kept it from that.
   pending(target: SourceUpdateTarget, since: number): { synced: boolean; problem: string | null; comments: Record<string, string>; shown: SourceComment[] } {
     const owner = this.owner(target)
     const connection = this.sources.updateConnection(owner.source)
     const { item, comments, reserved } = this.records(owner)
-    const synced = !connection?.supported || (item.problem === null && item.continuation === null && (item.refreshedAt ?? 0) >= since)
+    const rebound = this.rebound(item, connection)
+    const synced = !!connection && (!connection.supported || (!rebound && item.problem === null && item.continuation === null && (item.refreshedAt ?? 0) >= since))
     const kept = comments.filter((comment) => !reserved.has(comment.id)).sort(byTime)
-    return { synced, problem: synced ? null : this.rebound(item, connection) ? REBOUND : item.problem, comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
+    return { synced, problem: synced ? null : !connection ? DISCONNECTED : rebound ? REBOUND : item.problem, comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
   }
   // Whether every comment the user let go that is still there says what it did when they did.
   unchanged(target: SourceUpdateTarget, approved: Record<string, string>): boolean {
@@ -380,8 +390,13 @@ export class SourceUpdates {
     if (item.binding && item.binding !== connection.binding) return this.summaryOf(owner)
     const running = this.inFlight.get(item.id)
     if (running) { await running; return this.summary(target) }
-    if (this.now() - item.attemptedAt < 10_000 && item.continuation === null) return this.summaryOf(owner)
-    const operation = this.limited(`${owner.source.provider}/${owner.source.instance}`, () => this.sync(this.store.item(item.id) ?? item, connection)).finally(() => { this.inFlight.delete(item.id); this.emit() })
+    // One to be read again from earlier (attemptedAt 0) is not held up.
+    if (item.attemptedAt && this.now() - Math.max(item.attemptedAt, this.readAt.get(item.id) ?? 0) < READ_INTERVAL_MS && item.continuation === null) return this.summaryOf(owner)
+    const operation = this.limited(`${owner.source.provider}/${owner.source.instance}`, () => this.sync(this.store.item(item.id) ?? item, connection)).finally(() => {
+      this.inFlight.delete(item.id)
+      this.readAt.set(item.id, this.now())
+      this.emit()
+    })
     this.inFlight.set(item.id, operation)
     this.emit()
     await operation
@@ -612,8 +627,9 @@ export class SourceUpdates {
       const selected: StoredComment[] = []
       let bytes = 0
       for (const comment of candidates) {
-        const size = Buffer.byteLength(JSON.stringify(comment), 'utf8')
-        if (selected.length >= 100 || bytes + size > 8 * 1024 * 1024) break
+        const size = batchBytes(comment)
+        // What the user let go was seen to fit (fitsOneSend) and goes whole.
+        if (!approved && (selected.length >= 100 || bytes + size > MAX_BATCH_BYTES)) break
         selected.push(comment)
         bytes += size
       }

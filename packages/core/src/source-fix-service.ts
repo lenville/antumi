@@ -10,6 +10,7 @@ import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerd
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, REVIEW_MESSAGE, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
+import { fitsOneSend } from './source-updates'
 import { HANDBACK_IDS, PULL_VERDICTS, decide, handoffFacts, pullKey, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
 
 export type Delivery = { urls: string[]; local: string[] }
@@ -860,7 +861,8 @@ export class SourceFixService {
     if (!step) return { key: startContent(task) }
     if (step.kind === 'pull') return { key: digest([step.ref, step.ids]) }
     const pending = this.deps.reworkComments ? this.deps.reworkComments(task, step.at ?? 0) : { synced: true, comments: {} }
-    if (pending && !pending.synced) throw new Rejection('source-comments-syncing', pending.problem ? `还没能读到打回之后的评论，会再试：${pending.problem}` : '还在读取打回之后的评论，请稍后再确认')
+    if (pending && !pending.synced) throw new Rejection('source-comments-syncing', pending.problem ? `还没能读到打回之后的评论，会再试：${pending.problem.slice(0, 500)}` : '还在读取打回之后的评论，请稍后再确认')
+    if (pending?.shown && !fitsOneSend(pending.shown)) throw new Rejection('source-comments-too-many', '打回之后的评论太多，一次交不完，请接手任务后自己处理')
     const comments = pending?.comments ?? {}
     return { key: digest(Object.entries(comments).sort(([a], [b]) => a.localeCompare(b, 'en'))), comments, shown: pending?.shown ?? [] }
   }
@@ -881,7 +883,7 @@ export class SourceFixService {
     if (!step) return { step: 'start', kind: 'task', revision: record.startKey ?? null }
     if (step.kind === 'pull') {
       const text = this.deps.pullText ? await this.deps.pullText(task, step).catch((error: unknown) => error instanceof Error ? error : new Error(String(error))) : null
-      if (text instanceof Error) return { step: 'start', kind: 'pull', revision: null, pending: text.message }
+      if (text instanceof Error) return { step: 'start', kind: 'pull', revision: null, pending: text.message.slice(0, 500) }
       if (text !== null && text.length > 500_000) return { step: 'start', kind: 'pull', revision: null, pending: 'PR 的反馈太长，这里显示不下，请到 PR 页面处理后接手任务' }
       return this.issue(id, this.seen(record, task).key, { step: 'start', kind: 'pull', pull: { number: step.number, handoff: step.handoff, ids: step.ids, ...(step.more ? { more: step.more } : {}), ...(text !== null ? { text } : {}) } }, text !== null ? handoffDigest(text) : undefined)
     }

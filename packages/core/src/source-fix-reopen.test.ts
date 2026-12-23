@@ -16,7 +16,8 @@ function reopener(unchanged: boolean) {
     say: async () => {},
     prs: () => null,
     updates: () => ({
-      refresh: async () => ({ supported: true, problem: null, refreshedAt: 10 }) as never,
+      refresh: async () => ({}) as never,
+      pending: () => ({ synced: true, problem: null, comments: {}, shown: [] }),
       unchanged: () => unchanged,
       send: async (_target, requestId) => { sent.push(requestId); return { state: 'submitted' } as never }
     })

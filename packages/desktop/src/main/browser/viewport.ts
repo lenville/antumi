@@ -11,6 +11,20 @@ export function deviceOf(viewport: BrowserViewport | null): DeviceClass {
   return viewport.width < 600 ? 'phone' : viewport.width < 1024 ? 'tablet' : 'desktop'
 }
 
+// The device part alone: safe on a page that has crashed, for its next load to come as to that device.
+export async function applyDevice(webContents: WebContents, viewport: BrowserViewport | null): Promise<void> {
+  const debug = webContents.debugger
+  const device = deviceOf(viewport)
+  const mobile = device !== 'desktop'
+  await Promise.all([
+    debug.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: mobile, ...(mobile ? { maxTouchPoints: 5 } : {}) }),
+    // An empty user agent lifts the override: the tab's own again, which follows the site it is on.
+    debug.sendCommand('Emulation.setUserAgentOverride', mobile
+      ? { userAgent: mobileUserAgent(process.versions.chrome, device === 'phone'), platform: 'Linux armv8l', userAgentMetadata: mobileClientHints(process.versions.chrome, device === 'phone') }
+      : { userAgent: '' })
+  ])
+}
+
 // Holds the page at a size of its own, or lets it fill its view again. The debugger is the
 // tab's (attached by its proxy); deviceScaleFactor 0 keeps the screen's own density. A phone or a
 // tablet is that device, as DevTools' device mode makes it: Android Chrome's user agent and client
@@ -29,11 +43,7 @@ export async function applyViewport(webContents: WebContents, viewport: BrowserV
     await debug.sendCommand('Emulation.clearDeviceMetricsOverride')
   }
   if (webContents.isCrashed()) return
-  await debug.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: mobile, ...(mobile ? { maxTouchPoints: 5 } : {}) })
-  // An empty user agent lifts the override: the tab's own again, which follows the site it is on.
-  await debug.sendCommand('Emulation.setUserAgentOverride', mobile
-    ? { userAgent: mobileUserAgent(process.versions.chrome, device === 'phone'), platform: 'Linux armv8l', userAgentMetadata: mobileClientHints(process.versions.chrome, device === 'phone') }
-    : { userAgent: '' })
+  await applyDevice(webContents, viewport)
   if (device !== deviceOf(previous) && /^https?:\/\//i.test(webContents.getURL())) webContents.reload()
 }
 

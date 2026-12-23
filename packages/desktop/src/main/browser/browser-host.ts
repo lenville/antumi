@@ -13,7 +13,7 @@ import { startTabProxy, type TabProxy } from './tab-cdp-proxy'
 import { askingOnce, guardTabPermissions, type TabPermissionAsk } from './tab-permissions'
 import { pageToCome, TabRegistry, type Tab } from './tabs'
 import { chromeUserAgent, mobileClientHints, mobileRequestHeaders, mobileUserAgent, siteUserAgent, type SiteUserAgent } from './user-agent'
-import { applyViewport, deviceOf } from './viewport'
+import { applyDevice, applyViewport, deviceOf } from './viewport'
 import type { WindowSlot } from './window-slot'
 import { bindBrowserShortcuts } from './browser-shortcuts'
 import { browserContextMenuTemplate, type BrowserContextMenuLabels } from './browser-context-menu'
@@ -35,6 +35,8 @@ type MadePage = { contents: WebContents; url: string }
 // How long a tab whose answer was no page waits for what it was instead.
 const NO_PAGE_MS = 1_000
 const RETITLE_MS = 100
+// Chromium's code for a load given up (net::ERR_ABORTED).
+const ABORTED = -3
 const PAGE_CRASHED = '页面已停止（崩溃或占用过多资源），重新加载或打开别的网页后再继续'
 // Chromium's code for a navigation called off, which leaves the page as it was.
 const ERR_ABORTED = -3
@@ -358,7 +360,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     })
     // The user closing it closes it, whatever its page would rather.
     contents.on('will-prevent-unload', (event) => event.preventDefault())
-    stopEndlessPage(contents, () => { if (!popup.isDestroyed()) popup.destroy() })
+    stopEndlessPage(contents, () => { if (!popup.isDestroyed()) popup.destroy() }, (bounds) => { if (!popup.isDestroyed()) popup.setBounds(bounds) })
     popup.once('ready-to-show', () => { if (!popup.isDestroyed()) popup.show() })
     const contentsId = contents.id
     const entry: Popup = { window: popup, contentsId, tab }
@@ -482,8 +484,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let restoring: Promise<void> | null = null
     // Whether Playwright ever had its page.
     let had = !made
-    // again: the page was loaded without the device it is held to, so it is loaded again for it.
-    const restore = (timeout?: number, again = false) => {
+    // The page was loaded without the device it is held to, and is to be loaded again for it.
+    let otherDevice = false
+    const restore = (timeout?: number) => {
       if (restoring) return restoring
       restoring = (async () => {
         if (!views.has(tab.id) || contents.isDestroyed()) return
@@ -495,7 +498,9 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         let held: BrowserViewport | null = null
         while (tab.toCome && tab.viewport !== held) {
           held = tab.viewport
-          await applyViewport(contents, held, again ? null : held).catch(async (error: unknown) => { await unlink(); throw error })
+          const previous = otherDevice ? null : held
+          otherDevice = false
+          await applyViewport(contents, held, previous).catch(async (error: unknown) => { await unlink(); throw error })
           if (!views.has(tab.id)) { await unlink(); return }
         }
         if (contents.isCrashed()) {
@@ -533,24 +538,38 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       try { contents.openDevTools({ mode: 'detach', activate: true }) }
       catch (error) { await restore(); throw error }
     }
-    // The next page there, or why there is none.
-    const nextPage = (): { came: Promise<string | null>; forget(): void } => {
-      let forget = () => {}
-      const came = new Promise<string | null>((resolve) => {
-        const done = (failure: string | null) => {
+    // Why the page on its way did not come, null once it has.
+    const nextPage = () => {
+      let came = false
+      const failure = new Promise<string | null>((resolve) => {
+        const done = (said: string | null) => {
           clearTimeout(late)
-          contents.off('did-navigate', arrived)
           contents.off('did-fail-load', failed)
-          resolve(failure)
+          resolve(said)
         }
-        const arrived = () => done(null)
-        const failed = (_event: unknown, _code: number, description: string, url: string, isMainFrame: boolean) => { if (isMainFrame) done(`net::${description} at ${url}`) }
+        const failed = (_event: unknown, code: number, description: string, url: string, isMainFrame: boolean) => {
+          if (!isMainFrame) return
+          if (code !== ABORTED) { done(`net::${description} at ${url}`); return }
+          // Given up for another, which is waited for in its place; or for a file, and there is none.
+          setTimeout(() => { if (contents.isDestroyed() || !contents.isLoadingMainFrame()) done(`net::ERR_ABORTED at ${url}`) }, 100)
+        }
         const late = setTimeout(() => done('网站没有回应'), NAVIGATION_TIMEOUT_MS)
-        contents.on('did-navigate', arrived)
+        contents.once('did-navigate', () => { came = true; done(null) })
         contents.on('did-fail-load', failed)
-        forget = () => done(null)
+        contents.once('destroyed', () => done(null))
       })
-      return { came, forget }
+      return { failure, came: () => came }
+    }
+    // The device a crashed page is held to, before it loads: a site is asked once, as that device.
+    const asItsDevice = () => {
+      if (deviceOf(tab.viewport) === 'desktop') return
+      try {
+        if (!contents.debugger.isAttached()) contents.debugger.attach('1.3')
+        void applyDevice(contents, tab.viewport).catch(() => {})
+      } catch {
+        // DevTools has the page.
+        otherDevice = true
+      }
     }
     // Has a crashed page back, answering why a step in its history did not get there.
     const revive = async (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
@@ -558,27 +577,23 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       // Playwright's own word that the page has gone is not the tab's end.
       registry.standIn(tab, pageToCome(contents, address))
       await unlink()
-      let failure: string | null = null
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
-      else {
-        const { came } = nextPage()
+      const next = step === null ? null : nextPage()
+      if (step !== null) {
+        asItsDevice()
         const { navigationHistory } = contents
         if (step === 'back' && navigationHistory.canGoBack()) navigationHistory.goBack()
         else if (step === 'forward' && navigationHistory.canGoForward()) navigationHistory.goForward()
         else reloadCrashed(contents)
-        failure = await came
       }
+      const failure = await next?.failure ?? null
       if (!views.has(tab.id) || contents.isDestroyed()) throw new HostError('browser-tab-not-found', '标签页已关闭')
       // Nothing came: there is still no page to have back.
       if (contents.isCrashed()) { registry.crash(tab); return failure ?? PAGE_CRASHED }
       if (contents.isDevToolsOpened()) contents.closeDevTools()
-      const again = step !== null && failure === null && deviceOf(tab.viewport) !== 'desktop'
-      const next = again ? nextPage() : null
-      try { await restore(undefined, again) }
-      catch (error) { next?.forget(); throw error }
-      if (!next) return failure
-      if (!contents.isLoadingMainFrame()) next.forget()
-      return next.came
+      await restore()
+      // One later than it was waited for may have come by now.
+      return next?.came() ? null : failure
     }
     const close = async () => {
       if (!views.has(tab.id)) return
@@ -756,7 +771,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       const message = error instanceof Error ? error.message : String(error)
       // A slow page still shows what it has; anything else is a failure the agent should know,
       // in Chromium's words (net::ERR_NAME_NOT_RESOLVED at https://…), without Playwright's.
-      if (!/Timeout/i.test(message)) throw new HostError('browser-navigation-failed', (message.split('\n')[0] ?? message).replace(/^page\.\w+: /, ''))
+      if (!(error instanceof Error && error.name === 'TimeoutError')) throw new HostError('browser-navigation-failed', (message.split('\n')[0] ?? message).replace(/^page\.\w+: /, ''))
     }
     await registry.refreshTitle(tab)
     return { tab: registry.describe(tab), outcome: 'done', snapshot: withDialogs(tab, dialogsBefore, await actions.snapshot(page)) }

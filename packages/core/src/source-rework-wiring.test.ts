@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, resolveLane, type PullRequestEligibility, type PullRequestLink, type PullRequestStatus, type SourceComment, type SourceCommentOptions, type SourceCommentPage, type SourceDelivery, type SourceReport, type SourceSnapshot, type SourceTransitions, type SourceUser, type Task, type TaskSource, type TaskStatus, type WritebackLane } from '@antumi/protocol'
+import { AutoInvestigationConfig, Conversation, EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, SourceFixApproval, resolveLane, type PullRequestEligibility, type PullRequestLink, type PullRequestStatus, type SourceComment, type SourceCommentOptions, type SourceCommentPage, type SourceDelivery, type SourceReport, type SourceSnapshot, type SourceTransitions, type SourceUser, type Task, type TaskSource, type TaskStatus, type WritebackLane } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { GitHubClient } from './github-client'
 import { ProjectRegistry } from './project-registry'
@@ -66,6 +66,11 @@ describe('after the handover, wired as core runs it', () => {
   let refuse: boolean
   // Whether reading the issue's comments fails.
   let commentsDown: boolean
+  let connected: boolean
+  // What reading it then says, and how long that takes.
+  let failure: string
+  let slow: number
+  let fetches: number
   // Whether the tracker hands a resolved bug to QA on its own.
   let toQa: boolean
   // The chat: what it was sent, its agent's turn and latest report.
@@ -140,7 +145,7 @@ describe('after the handover, wired as core runs it', () => {
     events = new SourceRunEvents(db)
     clock = 1_000_000
     issue = { status: 'In Progress', statusCategory: 'doing', options: [], viewer: me, assignees: [me], reporter: qa, type: bug }
-    tracker = []; moves = []; chat = []; turn = 'idle'; refuse = false; commentsDown = false; toQa = true; pushed = []
+    tracker = []; moves = []; chat = []; turn = 'idle'; refuse = false; commentsDown = false; connected = true; failure = 'tracker down'; slow = 0; fetches = 0; toQa = true; pushed = []
     report = { text: 'Fixed the redirect.', updatedAt: 10, outcome: 'delivered' }
     task = tasks.create('Fix redirect', { agent: 'codex', source, sourceSnapshot: snapshot(), repos: [{ path: '/repo', worktreePath: '/wt', branch: 'antumi/fix', startRef: null, start: null }] })
     // Its chat, as starting it made one.
@@ -168,14 +173,15 @@ describe('after the handover, wired as core runs it', () => {
     taskService = new TaskService(tasks, projects, dir, () => {}, new AttachmentStore(dir))
     taskService.setStatusJournal((before, status) => writeback.journal(before, status))
 
-    updates = new SourceUpdates(updateStore, { updateConnection: () => ({
+    updates = new SourceUpdates(updateStore, { updateConnection: () => !connected ? null : ({
       binding: 'account', supported: true,
-      fetch: async () => { if (commentsDown) throw new Error('tracker down'); return snapshot() },
+      fetch: async () => { fetches++; clock += slow; if (commentsDown) throw new Error(failure); return snapshot() },
       image: async () => null,
-      comments: async ({ checkpoint }: SourceCommentOptions): Promise<SourceCommentPage> => {
+      comments: async ({ checkpoint, continuation }: SourceCommentOptions): Promise<SourceCommentPage> => {
         const comments = tracker.filter((comment) => comment.createdAt > checkpoint.createdAt || (comment.createdAt === checkpoint.createdAt && !checkpoint.ids.includes(comment.id)))
         const createdAt = Math.max(checkpoint.createdAt, ...tracker.map((comment) => comment.createdAt))
-        return { comments, continuation: null, checkpoint: { createdAt, ids: tracker.filter((comment) => comment.createdAt === createdAt).map((comment) => comment.id) } }
+        const at = Number(continuation ?? 0)
+        return { comments: comments.slice(at, at + 50), continuation: at + 50 < comments.length ? String(at + 50) : null, checkpoint: { createdAt, ids: tracker.filter((comment) => comment.createdAt === createdAt).map((comment) => comment.id) } }
       }
     }) }, {
       // As main.ts gives a task: in review it takes nothing until it goes on.
@@ -334,6 +340,67 @@ describe('after the handover, wired as core runs it', () => {
     expect(await fixes.approvalView(runId)).toMatchObject({ kind: 'rework', revision: null, pending: expect.stringMatching(/^还没能读到打回之后的评论，会再试：/) as string })
     await settled()
     expect(reads).toHaveBeenCalledTimes(1)
+  })
+
+  it('lets nothing go of a return whose source was signed out before it was read', async () => {
+    await delivered(); await round()
+    issue = { ...issue, status: 'Reopened', statusCategory: 'doing', assignees: [me] }
+    qaComment('Still broken on Safari')
+    commentsDown = true
+    clock += OBSERVE_INTERVAL_MS
+    await fixes.tick(); await settled()
+    connected = false
+    expect(await fixes.approvalView(runId)).toMatchObject({ kind: 'rework', revision: null, pending: expect.stringContaining('事项来源没有连接') as string })
+    expect(() => fixes.approve(runId, 'start', fixStore.get(runId)!.startKey)).toThrow('还没能读到打回之后的评论')
+    expect(chat).toEqual([])
+    connected = true; commentsDown = false
+    clock += 60_000
+    await fixes.approvalView(runId); await settled()
+    await fixes.tick(); await settled()
+    expect(chat).toHaveLength(1)
+    expect(chat[0]?.text).toContain('Still broken on Safari')
+  })
+
+  it('tells of a source\'s long error in a card a client can read', async () => {
+    await delivered(); await round()
+    issue = { ...issue, status: 'Reopened', statusCategory: 'doing', assignees: [me] }
+    commentsDown = true; failure = 'x'.repeat(5000)
+    clock += OBSERVE_INTERVAL_MS
+    await fixes.tick(); await settled()
+    const view = SourceFixApproval.parse(await fixes.approvalView(runId))
+    expect(view.pending).toContain('xxx')
+  })
+
+  it('does not read a source slow to fail again as soon as it has', async () => {
+    await delivered(); await round()
+    commentsDown = true; slow = 30_000
+    clock += OBSERVE_INTERVAL_MS
+    fetches = 0
+    for (let at = 0; at < 5; at++) await updates.refresh({ kind: 'task', id: task.id })
+    expect(fetches).toBe(1)
+    clock += 10_000
+    await updates.refresh({ kind: 'task', id: task.id })
+    expect(fetches).toBe(2)
+  })
+
+  it('hands over every comment the user let go, however many', async () => {
+    await delivered(); await round()
+    issue = { ...issue, status: 'Reopened', statusCategory: 'doing', assignees: [me] }
+    for (let at = 0; at < 120; at++) qaComment(`noise ${at}`)
+    qaComment('Still broken on Safari')
+    await round(); await round()
+    expect(chat).toHaveLength(1)
+    expect(chat[0]?.text).toContain('noise 0\n')
+    expect(chat[0]?.text).toContain('Still broken on Safari')
+  })
+
+  it('says so when there is more than one message can take', async () => {
+    await delivered(); await round()
+    issue = { ...issue, status: 'Reopened', statusCategory: 'doing', assignees: [me] }
+    for (let at = 0; at < 180; at++) qaComment('x'.repeat(50_000))
+    await round(); await round()
+    expect(chat).toEqual([])
+    expect(await fixes.approvalView(runId)).toMatchObject({ revision: null, pending: expect.stringContaining('评论太多') as string })
   })
 
   it.each([
