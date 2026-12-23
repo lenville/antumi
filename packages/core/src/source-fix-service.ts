@@ -74,7 +74,7 @@ type Deps = {
   // whether the issue was read since the task was sent back (read again where it was not); null
   // where no comments are kept for the task.
   // shown: those comments as they read, for the card that asks the go-ahead.
-  reworkComments?(task: Task, since: number): { synced: boolean; comments: Record<string, string>; shown?: SourceComment[] } | null
+  reworkComments?(task: Task, since: number): { synced: boolean; problem?: string | null; comments: Record<string, string>; shown?: SourceComment[] } | null
   // The task's commits and changed files as of the commit named for each repo by its path, for a
   // delivery's go-ahead.
   // What handing a pull request's feedback back would tell the agent, read now (PullRequestService.handoffText).
@@ -860,7 +860,7 @@ export class SourceFixService {
     if (!step) return { key: startContent(task) }
     if (step.kind === 'pull') return { key: digest([step.ref, step.ids]) }
     const pending = this.deps.reworkComments ? this.deps.reworkComments(task, step.at ?? 0) : { synced: true, comments: {} }
-    if (pending && !pending.synced) throw new Rejection('source-comments-syncing', '还在读取打回之后的评论，请稍后再确认')
+    if (pending && !pending.synced) throw new Rejection('source-comments-syncing', pending.problem ? `还没能读到打回之后的评论，会再试：${pending.problem}` : '还在读取打回之后的评论，请稍后再确认')
     const comments = pending?.comments ?? {}
     return { key: digest(Object.entries(comments).sort(([a], [b]) => a.localeCompare(b, 'en'))), comments, shown: pending?.shown ?? [] }
   }

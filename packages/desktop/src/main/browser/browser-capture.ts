@@ -4,15 +4,22 @@ import { BrowserPageContext, type BrowserCaptureMode } from '@antumi/protocol'
 import { HostError } from './host-error'
 import { captureBrowserPage } from './browser-capture-page.js'
 
+const CANCEL_MS = 1_000
+
 export class BrowserCapture {
   private key: string | null = null
   get active(): boolean { return this.key !== null }
 
   constructor(private readonly page: () => Page) {}
 
+  // A page that never yields does not hold up whoever waits for this.
   async cancel(): Promise<void> {
     const key = this.key
     if (!key) return
+    await Promise.race([this.callOff(key), new Promise<void>((resolve) => setTimeout(resolve, CANCEL_MS).unref())])
+  }
+
+  private async callOff(key: string): Promise<void> {
     await this.page().locator(':root').evaluate((_root, key) => { const cancel: unknown = Reflect.get(globalThis, key); if (typeof cancel === 'function') cancel() }, key).catch(() => {})
   }
 

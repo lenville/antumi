@@ -4,6 +4,7 @@ import { WechatRemoteStore } from './wechat-remote-store'
 import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
 import { SourceFixService, revisionHeads, sourceTaskDetails, sourceTaskTitle } from './source-fix-service'
 import { deliverSourceFix } from './source-fix-delivery'
+import { reworkCommentsReader } from './source-rework-comments'
 import { sourceFixReopener } from './source-fix-reopen'
 import { SourceFixStore } from './source-fix-store'
 import { SourceRunChecks, sendSourceRunMessage, sourceRunSent } from './source-run-reconcile'
@@ -1504,18 +1505,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     if (!prs) throw new Error('PR 服务尚未连接')
     return (await prs.handoffText(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ...(step.more ? { more: step.more } : {}) })).text
   },
-  reworkComments: (task, since) => {
-    const target = { kind: 'task' as const, id: task.id }
-    try {
-      const pending = sourceUpdates?.pending(target, since) ?? null
-      // Read now, for the user's next go-ahead, where the return is not yet among what was read.
-      if (pending && !pending.synced) void sourceUpdates?.refresh(target).catch(() => {}).finally(() => sourceFixes?.refreshSeen(task.id))
-      return pending
-    } catch (error) {
-      if (error instanceof Rejection && error.reason === 'source-none') return null
-      throw error
-    }
-  },
+  reworkComments: reworkCommentsReader({ updates: () => sourceUpdates ?? null, seen: (taskId) => sourceFixes?.refreshSeen(taskId) }),
   reopen: sourceFixReopener({
     session: (conversationId) => conversations.get(conversationId).sessionId,
     delivered: sourceRunDelivered,

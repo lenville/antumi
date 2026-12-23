@@ -88,6 +88,16 @@ describe('TabRegistry', () => {
     } finally { vi.useRealTimers() }
   })
 
+  it('closes a page Playwright has lost, along with its tab', () => {
+    const close = vi.fn(async () => {})
+    const registry = new TabRegistry(() => {})
+    const page = new FakePage('https://example.com/')
+    registry.add('conv', page.asPage(), { ...attachment, close })
+    page.emit('close')
+    expect(registry.all()).toEqual([])
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
   it('says a page crashed until it goes somewhere', () => {
     const registry = new TabRegistry(() => {})
     const tab = registry.add('conv', new FakePage('https://example.com/').asPage(), attachment)

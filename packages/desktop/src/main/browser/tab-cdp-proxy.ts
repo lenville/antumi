@@ -10,6 +10,10 @@ export type TabProxy = {
   close(): void
 }
 
+// What a page sends with a request comes with word of it, whole or, past this, not at all: with no
+// limit a page sending large ones in a loop fills up the app.
+const MAX_POST_DATA = 64 * 1024
+
 type Frame = { id?: number; method?: string; params?: unknown; sessionId?: string }
 
 // A CDP endpoint for one tab: Playwright sees a browser holding exactly that page, so it can
@@ -108,7 +112,12 @@ export async function startTabProxy(webContents: WebContents): Promise<TabProxy>
           browserLevel(id, method)
           return
         }
-        debug.sendCommand(method, params ?? {}, sessionId === rootSession ? undefined : sessionId).then(
+        // Holding a crashed page to a size, as a screenshot does, takes the whole app down.
+        if (method.startsWith('Emulation.') && webContents.isCrashed()) {
+          send({ id, sessionId, error: { code: -32000, message: 'Target crashed' } })
+          return
+        }
+        debug.sendCommand(method, method === 'Network.enable' ? { ...params as object, maxPostDataSize: MAX_POST_DATA } : params ?? {}, sessionId === rootSession ? undefined : sessionId).then(
           (result) => send({ id, sessionId, result }),
           (error: unknown) => {
             const message = error instanceof Error ? error.message : String(error)

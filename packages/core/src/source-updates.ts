@@ -37,6 +37,7 @@ const byTime = (one: StoredComment, other: StoredComment) => one.createdAt - oth
 const earlier = (one: CommentCheckpoint, other: CommentCheckpoint | null) => !!other && other.createdAt < one.createdAt ? other : one
 const newer = (comment: StoredComment, baseline: CommentCheckpoint | null) => !!baseline && (comment.createdAt > baseline.createdAt || (comment.createdAt === baseline.createdAt && !baseline.ids.includes(comment.id)))
 const POLL_MS = 15 * 60_000
+const REBOUND = '来源站点或账号已改变，请使用原来源恢复连接'
 // An issue an automatic run asked on and waits for is read this often, within the same limits.
 export const QUESTION_POLL_MS = 2 * 60_000
 // What waits on an issue's replies (SourceQuestionLoop): which targets to read sooner, and word of
@@ -129,7 +130,14 @@ export class SourceUpdates {
     if (existing) {
       if (existing.generation === (owner.generation ?? '')) return existing
       const comments = this.store.comments(existing.itemId)
-      const previous = this.store.item(existing.itemId)?.checkpoint ?? owner.snapshot?.commentState?.checkpoint ?? { createdAt: 0, ids: [] }
+      const known = this.store.item(existing.itemId)?.checkpoint ?? owner.snapshot?.commentState?.checkpoint
+      // With nothing read yet, the first read tells where it begins, by when its text was kept (baseline).
+      if (!known && comments.length === 0) {
+        const unread = { ...existing, generation: owner.generation ?? '', baseline: null }
+        this.store.saveTarget(unread)
+        return unread
+      }
+      const previous = known ?? { createdAt: 0, ids: [] }
       const createdAt = comments.reduce((latest, comment) => Math.max(latest, comment.createdAt), previous.createdAt)
       const baseline = { createdAt, ids: [...new Set([...(previous.createdAt === createdAt ? previous.ids : []), ...comments.filter((comment) => comment.createdAt === createdAt).map((comment) => comment.id)])] }
       const reset = { ...existing, generation: owner.generation ?? '', baseline, seen: comments.at(-1)?.sequence ?? existing.seen }
@@ -215,14 +223,14 @@ export class SourceUpdates {
   }
   summary(target: SourceUpdateTarget): SourceUpdateSummary { return this.summaryOf(this.owner(target)) }
   // The comments a send would hand the target's agent now, by what each says, and whether the issue
-  // was read since `since` (a source that keeps no comments always was).
-  pending(target: SourceUpdateTarget, since: number): { synced: boolean; comments: Record<string, string>; shown: SourceComment[] } {
+  // was read since `since` (a source that keeps no comments always was), with what kept it from that.
+  pending(target: SourceUpdateTarget, since: number): { synced: boolean; problem: string | null; comments: Record<string, string>; shown: SourceComment[] } {
     const owner = this.owner(target)
     const connection = this.sources.updateConnection(owner.source)
     const { item, comments, reserved } = this.records(owner)
     const synced = !connection?.supported || (item.problem === null && item.continuation === null && (item.refreshedAt ?? 0) >= since)
     const kept = comments.filter((comment) => !reserved.has(comment.id)).sort(byTime)
-    return { synced, comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
+    return { synced, problem: synced ? null : this.rebound(item, connection) ? REBOUND : item.problem, comments: Object.fromEntries(kept.map((comment) => [comment.id, commentDigest(comment)])), shown: kept.map(({ sequence: _sequence, ...comment }) => comment) }
   }
   // Whether every comment the user let go that is still there says what it did when they did.
   unchanged(target: SourceUpdateTarget, approved: Record<string, string>): boolean {
@@ -272,17 +280,21 @@ export class SourceUpdates {
     const record = this.store.target(target)
     return record ? this.store.comments(record.itemId) : []
   }
+  // Whether the source is now another account or site than the one the issue was read with.
+  private rebound(item: SourceItem, connection: ReturnType<SourceService['updateConnection']>): boolean {
+    return !!connection && !!item.binding && connection.binding !== item.binding
+  }
   private summaryOf(owner: SourceUpdateOwner): SourceUpdateSummary {
     const data = this.records(owner)
     const connection = this.sources.updateConnection(owner.source)
-    const rebound = !!connection && !!data.item.binding && connection.binding !== data.item.binding
+    const rebound = this.rebound(data.item, connection)
     const revision = createHash('sha256').update(JSON.stringify([data.item.refreshedAt, data.deliveries.map((batch) => [batch.id, batch.state, batch.error])])).digest('hex')
     return { revision, target: owner.target, watching: data.target.watching, active: owner.active && data.target.watching && !!connection && !rebound && !data.item.blocked,
       supported: connection?.supported ?? false,
       unread: data.comments.filter((comment) => comment.sequence > data.target.seen).length,
       pending: data.comments.filter((comment) => !data.reserved.has(comment.id)).length,
       through: data.comments.at(-1)?.sequence ?? 0, refreshedAt: data.item.refreshedAt,
-      refreshing: this.inFlight.has(data.item.id), problem: rebound ? '来源站点或账号已改变，请使用原来源恢复连接' : data.item.problem,
+      refreshing: this.inFlight.has(data.item.id), problem: rebound ? REBOUND : data.item.problem,
       sendBlocker: owner.sendBlocker }
   }
   summaries(): SourceUpdateSummary[] {

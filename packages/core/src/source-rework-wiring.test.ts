@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoInvestigationConfig, Conversation, EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, resolveLane, type PullRequestEligibility, type PullRequestLink, type PullRequestStatus, type SourceComment, type SourceCommentOptions, type SourceCommentPage, type SourceDelivery, type SourceReport, type SourceSnapshot, type SourceTransitions, type SourceUser, type Task, type TaskSource, type TaskStatus, type WritebackLane } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { GitHubClient } from './github-client'
@@ -23,6 +23,7 @@ import { deliverSourceFix } from './source-fix-delivery'
 import { sourceFixReopener } from './source-fix-reopen'
 import { InvestigationRun } from './source-investigation-store'
 import { reworkIntro } from './source-rework'
+import { reworkCommentsReader } from './source-rework-comments'
 import { Rejection } from './rejection'
 import { ApprovingFixService } from './fix-fixtures'
 
@@ -241,12 +242,7 @@ describe('after the handover, wired as core runs it', () => {
       accept: (current) => { taskService.acceptFinished(current.id) },
       now: () => clock,
       // As main.ts reads what a rework would send for the user's go-ahead, read again where it is behind.
-      reworkComments: (current, since) => {
-        const target = { kind: 'task' as const, id: current.id }
-        const pending = updates.pending(target, since)
-        if (!pending.synced) void updates.refresh(target).catch(() => {}).finally(() => fixes.refreshSeen(current.id))
-        return pending
-      },
+      reworkComments: reworkCommentsReader({ updates: () => updates, seen: (taskId) => fixes.refreshSeen(taskId) }),
       // As main.ts sends what is owed: the reopener it builds, the task going on as resumeChat does.
       reopen: sourceFixReopener({
         session: () => 'session',
@@ -316,14 +312,28 @@ describe('after the handover, wired as core runs it', () => {
     expect(chat).toEqual([])
     // Not to be let go before what QA wrote is read: the go-ahead waits for it.
     expect(fixStore.get(runId)).toMatchObject({ state: 'waiting-user', approval: 'start' })
-    expect(() => fixes.approve(runId, 'start', fixStore.get(runId)!.startKey)).toThrow('还在读取')
+    await settled()
+    expect(() => fixes.approve(runId, 'start', fixStore.get(runId)!.startKey)).toThrow('还没能读到打回之后的评论')
     commentsDown = false
     clock += 60_000
     // The user going ahead again reads the issue, and the card then names what came.
-    expect(() => fixes.approve(runId, 'start', fixStore.get(runId)!.startKey)).toThrow('还在读取')
+    expect(() => fixes.approve(runId, 'start', fixStore.get(runId)!.startKey)).toThrow('还没能读到打回之后的评论')
     await settled(); await fixes.tick(); await settled()
     expect(chat).toHaveLength(1)
     expect(chat[0]?.text).toContain('Still broken on Safari')
+  })
+
+  it('says why the comments of a return cannot be read, and leaves everything else its turn', async () => {
+    await delivered(); await round()
+    issue = { ...issue, status: 'Reopened', statusCategory: 'doing', assignees: [me] }
+    commentsDown = true
+    clock += OBSERVE_INTERVAL_MS
+    await fixes.tick(); await settled()
+    // Read a moment ago, so not read again yet.
+    const reads = vi.spyOn(updates, 'refresh')
+    expect(await fixes.approvalView(runId)).toMatchObject({ kind: 'rework', revision: null, pending: expect.stringMatching(/^还没能读到打回之后的评论，会再试：/) as string })
+    await settled()
+    expect(reads).toHaveBeenCalledTimes(1)
   })
 
   it.each([

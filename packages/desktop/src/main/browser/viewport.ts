@@ -17,6 +17,8 @@ export function deviceOf(viewport: BrowserViewport | null): DeviceClass {
 // hints, the page's <meta viewport> honoured, touch. A site that chose its layout from the user
 // agent chose it when it was loaded, so a change of device loads the page again.
 export async function applyViewport(webContents: WebContents, viewport: BrowserViewport | null, previous: BrowserViewport | null = null): Promise<void> {
+  // Holding a page that has crashed to a size takes the whole app down; it is held once it is back.
+  if (webContents.isCrashed()) return
   const debug = webContents.debugger
   if (!debug.isAttached()) debug.attach('1.3')
   const device = deviceOf(viewport)
@@ -26,6 +28,7 @@ export async function applyViewport(webContents: WebContents, viewport: BrowserV
   } else {
     await debug.sendCommand('Emulation.clearDeviceMetricsOverride')
   }
+  if (webContents.isCrashed()) return
   await debug.sendCommand('Emulation.setTouchEmulationEnabled', { enabled: mobile, ...(mobile ? { maxTouchPoints: 5 } : {}) })
   // An empty user agent lifts the override: the tab's own again, which follows the site it is on.
   await debug.sendCommand('Emulation.setUserAgentOverride', mobile

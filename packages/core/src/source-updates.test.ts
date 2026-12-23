@@ -355,6 +355,14 @@ describe('watched issue updates', () => {
       await updates.refresh(held)
       expect(seen()).toEqual(since.map(({ id }) => id))
     })
+    it('begins one redone before its first read by when its text was kept, not at the issue\'s first comment', async () => {
+      owners.push(approved())
+      updates.changed()
+      owners.splice(owners.findIndex((owner) => owner.target.id === 'held'), 1, { ...approved(), generation: 'again' })
+      updates.changed()
+      await updates.refresh(held)
+      expect(seen()).toEqual(since.map(({ id }) => id))
+    })
     it('does not say it has read them all while some are still to come', async () => {
       owners.push({ target: other, source: itsSource, snapshot, active: true, conversationId: 'chat', sendBlocker: null })
       await updates.refresh(other)

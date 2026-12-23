@@ -34,9 +34,8 @@ const NAVIGATION_TIMEOUT_MS = 35_000
 type MadePage = { contents: WebContents; url: string }
 // How long a tab whose answer was no page waits for what it was instead.
 const NO_PAGE_MS = 1_000
-// How long closing a tab waits for a pick under way in its page to be called off.
-const CANCEL_PICK_MS = 1_000
 const RETITLE_MS = 100
+const PAGE_CRASHED = '页面已停止（崩溃或占用过多资源），重新加载或打开别的网页后再继续'
 // Chromium's code for a navigation called off, which leaves the page as it was.
 const ERR_ABORTED = -3
 const READY: BrowserStatus = { state: 'ready', running: true }
@@ -98,6 +97,17 @@ function followSiteUserAgent(contents: WebContents, heldAtSize: () => boolean): 
       contents.loadURL(details.url).catch(() => {})
     })
   })
+}
+
+// Electron's own asks whether to send a form again, which nobody would answer; the debugger's does not.
+function reloadCrashed(contents: WebContents): void {
+  try {
+    if (!contents.debugger.isAttached()) contents.debugger.attach('1.3')
+    void contents.debugger.sendCommand('Page.reload').catch(() => {})
+  } catch {
+    // DevTools has the page.
+    contents.reload()
+  }
 }
 
 export type BrowserHost = {
@@ -321,13 +331,11 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       popup.setTitle(title)
       if (bounds.width < least) popup.setBounds({ ...bounds, width: least, x: Math.max(area.x, Math.min(bounds.x, area.x + area.width - least)) })
     }
-    popup.on('resize', retitle)
     // The page can call for this without end, and a window is slow to ask and to name.
     let naming: NodeJS.Timeout | null = null
-    popup.on('page-title-updated', (event) => {
-      event.preventDefault()
-      naming ??= setTimeout(() => { naming = null; retitle() }, RETITLE_MS)
-    })
+    const retitleSoon = () => { naming ??= setTimeout(() => { naming = null; retitle() }, RETITLE_MS) }
+    popup.on('resize', retitleSoon)
+    popup.on('page-title-updated', (event) => { event.preventDefault(); retitleSoon() })
     contents.on('did-navigate', retitle)
     retitle()
     // Its page's dialogs hold this window alone, and name the frame they are from. From the second on
@@ -472,7 +480,10 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     let address = made ? '' : 'about:blank'
     const capture = new BrowserCapture(() => tab.page)
     let restoring: Promise<void> | null = null
-    const restore = (timeout?: number) => {
+    // Whether Playwright ever had its page.
+    let had = !made
+    // again: the page was loaded without the device it is held to, so it is loaded again for it.
+    const restore = (timeout?: number, again = false) => {
       if (restoring) return restoring
       restoring = (async () => {
         if (!views.has(tab.id) || contents.isDestroyed()) return
@@ -484,9 +495,16 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
         let held: BrowserViewport | null = null
         while (tab.toCome && tab.viewport !== held) {
           held = tab.viewport
-          await applyViewport(contents, held, held).catch(async (error: unknown) => { await unlink(); throw error })
+          await applyViewport(contents, held, again ? null : held).catch(async (error: unknown) => { await unlink(); throw error })
           if (!views.has(tab.id)) { await unlink(); return }
         }
+        if (contents.isCrashed()) {
+          await unlink()
+          registry.crash(tab)
+          throw new HostError('browser-page-crashed', PAGE_CRASHED)
+        }
+        had = true
+        openedBy.delete(tab.id)
         registry.replacePage(tab, resumed, contents.isLoading())
       })().finally(() => { restoring = null })
       return restoring
@@ -498,7 +516,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     // user's own say, which is better refused than kept waiting on a server.
     const ready = async (now = false) => {
       // Linked, but its page not in place yet: there is still the size to hold it to.
-      if (tab.crashed) throw new HostError('browser-page-crashed', '页面已停止（崩溃或占用过多资源），重新加载或打开别的网页后再继续')
+      if (tab.crashed) throw new HostError('browser-page-crashed', PAGE_CRASHED)
       if ((link && !tab.toCome) || tab.debugging) return
       if (now && awaited()) throw new HostError('browser-unavailable', '页面还在等待网站回应，打开后再试')
       await restore()
@@ -515,38 +533,56 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       try { contents.openDevTools({ mode: 'detach', activate: true }) }
       catch (error) { await restore(); throw error }
     }
-    const revive = async (step: 'back' | 'forward' | 'reload' | null) => {
-      if (!tab.crashed) return
+    // The next page there, or why there is none.
+    const nextPage = (): { came: Promise<string | null>; forget(): void } => {
+      let forget = () => {}
+      const came = new Promise<string | null>((resolve) => {
+        const done = (failure: string | null) => {
+          clearTimeout(late)
+          contents.off('did-navigate', arrived)
+          contents.off('did-fail-load', failed)
+          resolve(failure)
+        }
+        const arrived = () => done(null)
+        const failed = (_event: unknown, _code: number, description: string, url: string, isMainFrame: boolean) => { if (isMainFrame) done(`net::${description} at ${url}`) }
+        const late = setTimeout(() => done('网站没有回应'), NAVIGATION_TIMEOUT_MS)
+        contents.on('did-navigate', arrived)
+        contents.on('did-fail-load', failed)
+        forget = () => done(null)
+      })
+      return { came, forget }
+    }
+    // Has a crashed page back, answering why a step in its history did not get there.
+    const revive = async (step: 'back' | 'forward' | 'reload' | null): Promise<string | null> => {
+      if (!tab.crashed) return null
       // Playwright's own word that the page has gone is not the tab's end.
       registry.standIn(tab, pageToCome(contents, address))
       await unlink()
+      let failure: string | null = null
       if (step === null) await contents.loadURL('about:blank').catch(() => {})
       else {
-        const arrived = new Promise<void>((resolve) => {
-          const done = () => {
-            clearTimeout(late)
-            contents.off('did-navigate', done)
-            contents.off('did-fail-load', done)
-            resolve()
-          }
-          const late = setTimeout(done, NAVIGATION_TIMEOUT_MS)
-          contents.on('did-navigate', done)
-          contents.on('did-fail-load', done)
-        })
+        const { came } = nextPage()
         const { navigationHistory } = contents
         if (step === 'back' && navigationHistory.canGoBack()) navigationHistory.goBack()
         else if (step === 'forward' && navigationHistory.canGoForward()) navigationHistory.goForward()
-        else contents.reload()
-        await arrived
+        else reloadCrashed(contents)
+        failure = await came
       }
       if (!views.has(tab.id) || contents.isDestroyed()) throw new HostError('browser-tab-not-found', '标签页已关闭')
+      // Nothing came: there is still no page to have back.
+      if (contents.isCrashed()) { registry.crash(tab); return failure ?? PAGE_CRASHED }
       if (contents.isDevToolsOpened()) contents.closeDevTools()
-      await restore()
+      const again = step !== null && failure === null && deviceOf(tab.viewport) !== 'desktop'
+      const next = again ? nextPage() : null
+      try { await restore(undefined, again) }
+      catch (error) { next?.forget(); throw error }
+      if (!next) return failure
+      if (!contents.isLoadingMainFrame()) next.forget()
+      return next.came
     }
     const close = async () => {
       if (!views.has(tab.id)) return
-      // A page that never yields does not hold up its own closing.
-      await unasked(tab.id, () => Promise.race([capture.cancel(), new Promise<void>((resolve) => setTimeout(resolve, CANCEL_PICK_MS).unref())]))
+      await unasked(tab.id, () => capture.cancel())
       forget(tab)
       await unlink()
       if (!contents.isDestroyed()) contents.close()
@@ -563,7 +599,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
       revive,
       cancelCapture: () => unasked(tab.id, () => capture.cancel()),
       setViewport: (next) => unasked(tab.id, async () => {
-        if (!tab.toCome) await applyViewport(contents, next, tab.viewport)
+        // One that crashes meanwhile takes the size once it is back.
+        if (!tab.toCome && !tab.crashed) await applyViewport(contents, next, tab.viewport).catch((error: unknown) => { if (contents.isDestroyed() || !contents.isCrashed()) throw error })
         registry.setViewport(tab, next)
         slot.setViewport(tab.id, next)
       }),
@@ -578,7 +615,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     contents.on('render-process-gone', (_event, { reason }) => {
       if (reason === 'clean-exit' || !views.has(tab.id)) return
       // One Playwright never had has nothing to come back to.
-      if (tab.toCome) void close()
+      if (!had) void close()
       else registry.crash(tab)
     })
     stopEndlessPage(contents, () => { if (!contents.isDestroyed() && !contents.isCrashed()) contents.forcefullyCrashRenderer() })
@@ -699,11 +736,14 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     if (tab.toCome && 'history' in to && views.get(tab.id)?.webContents.getURL() === '') return { tab: registry.describe(tab), outcome: 'done', snapshot: null }
     if ('url' in to) await tab.attachment.leaveAwaited?.()
     const revived = tab.crashed
-    if (revived) await tab.attachment.revive?.('url' in to ? null : to.history)
-    await tab.attachment.ready?.()
+    // One of an earlier navigation nobody waited for.
+    gate.takeOutcome(tab.id)
+    const failed = revived ? await tab.attachment.revive?.('url' in to ? null : to.history) : null
+    if (!failed) await tab.attachment.ready?.()
     stillWanted(since)
     const { page } = tab
     try {
+      if (failed) throw new Error(failed)
       if (revived && 'history' in to) await page.waitForLoadState('load', { timeout: NAVIGATION_TIMEOUT_MS })
       else if ('url' in to) await page.goto(normalizeBrowserUrl(to.url), { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS })
       else if (to.history === 'back') await page.goBack({ waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS })

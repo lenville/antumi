@@ -27,7 +27,7 @@ export type TabAttachment = {
   leaveAwaited?(): Promise<void>
   // Brings a tab whose page crashed back to life, with Playwright on it: on a blank page, for an
   // address to be opened from, or where the step in its history leads.
-  revive?(step: 'back' | 'forward' | 'reload' | null): Promise<void>
+  revive?(step: 'back' | 'forward' | 'reload' | null): Promise<string | null>
   cancelCapture?(): Promise<void>
   // Where the tab is and what it is called, as the app has it, for while DevTools has taken the page
   // from Playwright.
@@ -68,6 +68,9 @@ export type Tab = {
   // Where the console stood when the tab last navigated, for reading only what came after.
   navigationMark: { messages: number; errors: number; failedRequests: number }
 }
+
+// The start of a long text, on its own: a slice would keep all of it in memory.
+const cut = (text: string, length: number) => text.length <= length ? text : Buffer.from(text.slice(0, length), 'utf16le').toString('utf16le')
 
 // What stands for a page before Playwright has it (one Chromium made for a form, its answer still
 // on the way): where it is and what it is called, and nothing else of it can be asked. Until
@@ -146,15 +149,20 @@ export class TabRegistry {
       void this.refreshTitle(tab)
     })
     page.on('console', (message) => {
-      push(tab, tab.messages, { level: message.type(), text: message.text().slice(0, 4000), at: Date.now() }, 'messages')
+      push(tab, tab.messages, { level: message.type(), text: cut(message.text(), 4000), at: Date.now() }, 'messages')
     })
     // Heard so that Playwright leaves them alone; the app answers them (takePageDialogs).
     page.on('dialog', () => {})
-    page.on('pageerror', (error) => push(tab, tab.errors, error.message.slice(0, 4000), 'errors'))
+    page.on('pageerror', (error) => push(tab, tab.errors, cut(error.message, 4000), 'errors'))
     page.on('requestfailed', (request) => {
-      push(tab, tab.failedRequests, { method: request.method(), url: request.url().slice(0, 4096), failure: request.failure()?.errorText.slice(0, 500) ?? '' }, 'failedRequests')
+      push(tab, tab.failedRequests, { method: request.method(), url: cut(request.url(), 4096), failure: request.failure()?.errorText.slice(0, 500) ?? '' }, 'failedRequests')
     })
-    page.on('close', () => { if (tab.page === page && !tab.debugging) this.remove(tab.id) })
+    page.on('close', () => {
+      if (tab.page !== page || tab.debugging) return
+      this.remove(tab.id)
+      // Playwright may lose a page that is still there, which nobody could close once its tab is gone.
+      void tab.attachment.close().catch(() => {})
+    })
   }
 
   replacePage(tab: Tab, page: Page, loading = false): void {

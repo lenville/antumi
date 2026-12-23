@@ -36,7 +36,7 @@ export class BrowserNetwork {
 
   attach(page: NetworkEvents): void {
     page.on('request', (request) => {
-      const entry: Entry = { request, response: null, summary: { id: randomUUID(), method: request.method().slice(0, 20), url: request.url().slice(0, 4096), resourceType: request.resourceType().slice(0, 50), status: null, statusText: '', startedAt: Date.now(), durationMs: null, failure: null } }
+      const entry: Entry = { request, response: null, summary: { id: randomUUID(), method: request.method().slice(0, 20), url: request.url().length > 4096 ? Buffer.from(request.url().slice(0, 4096)).toString() : request.url(), resourceType: request.resourceType().slice(0, 50), status: null, statusText: '', startedAt: Date.now(), durationMs: null, failure: null } }
       this.requests.set(request, entry)
       this.entries.push(entry)
       if (this.entries.length > LIMIT) this.entries.shift()
